@@ -1,0 +1,17 @@
+{
+  "name": "@obelisk/native-scriptc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Thin Stage 1 macOS native viewer for Obelisk compiled with vercel-labs/scriptc and backed by AppKit + system libsqlite3 FFI.",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "bash ./scripts/build.sh",
+    "build:dev": "bash ./scripts/build.sh --dev",
+    "coverage": "bash ./scripts/build.sh --coverage",
+    "test": "bash ./scripts/test-headless.sh"
+  },
+  "devDependencies": {
+    "scriptc": "0.6.0"
+  }
+}

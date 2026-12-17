@@ -1,0 +1,138 @@
+name: Scriptc Native Viewer
+
+on:
+  push:
+    branches: [scriptc]
+    paths:
+      - 'native/scriptc/**'
+      - 'tests/*scriptc*'
+      - '.github/workflows/scriptc.yml'
+  pull_request:
+    branches: [scriptc]
+    paths:
+      - 'native/scriptc/**'
+      - 'tests/*scriptc*'
+      - '.github/workflows/scriptc.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scriptc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-arm64:
+    name: macOS arm64 (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install repository dependencies
+        run: npm ci
+
+      - name: Install app test dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm --prefix app ci
+
+      - name: Build core, CLI, and plugin workspaces
+        run: |
+          npm run build:core
+          npm run build:cli
+          npm run build --workspace @obelisk/dsh-obelisk-plugin
+
+      - name: Install pinned scriptc compiler
+        run: npm --prefix native/scriptc ci
+
+      - name: Check scriptc static coverage
+        run: bash native/scriptc/scripts/build.sh --coverage
+
+      - name: Build macOS arm64 native binary and Obelisk.app
+        run: bash native/scriptc/scripts/build.sh
+
+      - name: Inspect Mach-O linkage, binary size, and cold launch time
+        run: |
+          file native/scriptc/dist/obelisk-scriptc
+          otool -L native/scriptc/dist/obelisk-scriptc
+          BYTES=$(stat -f '%z' native/scriptc/dist/obelisk-scriptc)
+          echo "MACOS_ARM64_BINARY_BYTES=$BYTES"
+          ls -lh native/scriptc/dist/obelisk-scriptc
+          du -sh native/scriptc/dist/Obelisk.app
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const samples = [];
+            for (let i = 0; i < 10; i++) {
+              const t0 = process.hrtime.bigint();
+              execFileSync("native/scriptc/dist/obelisk-scriptc", ["--version"]);
+              samples.push(Number(process.hrtime.bigint() - t0) / 1e6);
+            }
+            samples.sort((a, b) => a - b);
+            console.log("MACOS_COLD_START_SAMPLES_MS=" + JSON.stringify(samples.map(n => Number(n.toFixed(2)))));
+            console.log("MACOS_COLD_START_MEDIAN_MS=" + samples[5].toFixed(2));
+          '
+
+      - name: Run native headless tests and repository verification gates
+        run: |
+          bash native/scriptc/scripts/test-headless.sh
+          node --experimental-test-module-mocks --test tests/provider-schema-stability.test.mjs tests/temp-dirs.test.mjs tests/empty-catch-lint.test.mjs tests/app-source-budgets.test.mjs
+          npm run typecheck
+          npm run lint
+
+      - name: Package Obelisk.app bundle zip
+        run: ditto -c -k --keepParent native/scriptc/dist/Obelisk.app native/scriptc/dist/Obelisk-macos-arm64.app.zip
+
+      - name: Upload macOS arm64 Obelisk.app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Obelisk-scriptc-macos-arm64
+          path: native/scriptc/dist/Obelisk-macos-arm64.app.zip
+          retention-days: 7
+
+  linux-headless:
+    name: Linux x86_64 Headless (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install system SQLite headers
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+
+      - name: Install repository dependencies
+        run: npm ci
+
+      - name: Install app test dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm --prefix app ci
+
+      - name: Build core, CLI, and plugin workspaces
+        run: |
+          npm run build:core
+          npm run build:cli
+          npm run build --workspace @obelisk/dsh-obelisk-plugin
+
+      - name: Install pinned scriptc compiler and build headless binary
+        run: |
+          npm --prefix native/scriptc ci
+          bash native/scriptc/scripts/build.sh --coverage
+          bash native/scriptc/scripts/build.sh
+
+      - name: Run native headless tests and repository verification gates
+        run: |
+          bash native/scriptc/scripts/test-headless.sh
+          npm run typecheck
+          npm run lint
