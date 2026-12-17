@@ -1,0 +1,10 @@
+{
+  "id": "obelisk-main",
+  "title": "Obelisk",
+  "width": 1180,
+  "height": 760,
+  "minWidth": 860,
+  "minHeight": 540,
+  "material": false,
+  "appearanceMenu": true
+}

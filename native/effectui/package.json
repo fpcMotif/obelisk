@@ -1,0 +1,26 @@
+{
+  "name": "@obelisk-apps/effectui",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    "./app": "./src/app/index.ts",
+    "./hosts/swiftui": "./src/hosts/swiftui/entry.ts"
+  },
+  "scripts": {
+    "typecheck:app": "tsc -p tsconfig.app.json --noEmit",
+    "typecheck:all": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "bun run typecheck:app && bun run typecheck:all",
+    "test": "bun test",
+    "build:bundle": "bun build src/hosts/swiftui/entry.ts --target=browser --format=iife --conditions=production --minify --outfile=mac/Sources/ObeliskMac/Resources/App.jsbundle"
+  },
+  "dependencies": {
+    "effect": "4.2.1",
+    "effect-swiftui": "0.8.5"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.10",
+    "typescript": "5.9.3"
+  }
+}
