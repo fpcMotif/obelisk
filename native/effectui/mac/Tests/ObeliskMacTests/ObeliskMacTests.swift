@@ -41,13 +41,11 @@ final class ObeliskMacTests: XCTestCase {
         }
         defer { sqlite3_close_v2(db) }
 
-        let schemaURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("packages/core/src/schema.sql")
+        var repoRootURL = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 {
+            repoRootURL.deleteLastPathComponent()
+        }
+        let schemaURL = repoRootURL.appendingPathComponent("packages/core/src/schema.sql")
         let schemaSQL = try String(contentsOf: schemaURL, encoding: .utf8)
 
         let seedSQL = """

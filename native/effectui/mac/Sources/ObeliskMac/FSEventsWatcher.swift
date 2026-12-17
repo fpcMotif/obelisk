@@ -6,73 +6,97 @@ import CoreServices
 import Foundation
 import ObeliskSQLiteCore
 
-/// Zero-polling macOS `FSEvents` watcher monitoring `obelisk.sqlite*` and
-/// `settings.json` with a 75 ms debounce and cancellable `CheckedContinuation`
-/// revision waiters (`0.0%` idle CPU, zero background timers).
-@MainActor
-public final class FSEventsWatcher {
-    private final class StreamCallbackTarget: @unchecked Sendable {
-        let watchedTargets: Set<String>
-        let watchedDirs: Set<String>
-        let notifyMatch: @Sendable () -> Void
+/// Top-level `nonisolated` callback target and `@convention(c)` functions so
+/// Swift 6 (SE-0423) never synthesizes a `@MainActor` runtime isolation check
+/// when `CoreServices` invokes `FSEvents` callbacks on `watcherQueue`.
+private final class FSEventsCallbackBox: Sendable {
+    let watchedTargets: Set<String>
+    let watchedDirs: Set<String>
+    let notifyMatch: @Sendable () -> Void
 
-        init(
-            watchedTargets: Set<String>,
-            watchedDirs: Set<String>,
-            notifyMatch: @escaping @Sendable () -> Void
-        ) {
-            self.watchedTargets = watchedTargets
-            self.watchedDirs = watchedDirs
-            self.notifyMatch = notifyMatch
-        }
+    init(
+        watchedTargets: Set<String>,
+        watchedDirs: Set<String>,
+        notifyMatch: @escaping @Sendable () -> Void
+    ) {
+        self.watchedTargets = watchedTargets
+        self.watchedDirs = watchedDirs
+        self.notifyMatch = notifyMatch
+    }
 
-        func handleEvents(paths: [String], flags: UnsafePointer<FSEventStreamEventFlags>, count: Int) {
-            let forceMask = FSEventStreamEventFlags(
-                kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMustScanSubDirs
-            )
-            for idx in 0..<count {
-                guard idx < paths.count else { continue }
-                let rawPath = paths[idx]
-                let normalized = ObeliskPaths.normalizePosixPath(rawPath)
-                if (flags[idx] & forceMask) != 0 && overlapsWatchedDirectory(normalized) {
-                    notifyMatch()
-                    return
-                }
-                if matchesWatchedFile(normalized) {
-                    notifyMatch()
-                    return
-                }
+    func handleEvents(paths: [String], flags: UnsafePointer<FSEventStreamEventFlags>, count: Int) {
+        let forceMask = FSEventStreamEventFlags(
+            kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMustScanSubDirs
+        )
+        for idx in 0..<count {
+            guard idx < paths.count else { continue }
+            let rawPath = paths[idx]
+            let normalized = ObeliskPaths.normalizePosixPath(rawPath)
+            if (flags[idx] & forceMask) != 0 && overlapsWatchedDirectory(normalized) {
+                notifyMatch()
+                return
             }
-        }
-
-        private func overlapsWatchedDirectory(_ normalized: String) -> Bool {
-            for dir in watchedDirs {
-                if normalized == dir
-                    || normalized.hasPrefix(dir + "/")
-                    || dir.hasPrefix(normalized + "/")
-                    || normalized == "/" {
-                    return true
-                }
+            if matchesWatchedFile(normalized) {
+                notifyMatch()
+                return
             }
-            return false
-        }
-
-        private func matchesWatchedFile(_ normalized: String) -> Bool {
-            if watchedDirs.contains(normalized) || watchedTargets.contains(normalized) {
-                return true
-            }
-            let dir = (normalized as NSString).deletingLastPathComponent
-            guard watchedDirs.contains(dir) else { return false }
-            let base = (normalized as NSString).lastPathComponent
-            if base == "obelisk.sqlite"
-                || base == "obelisk.sqlite-wal"
-                || base == "settings.json" {
-                return true
-            }
-            return false
         }
     }
 
+    private func overlapsWatchedDirectory(_ normalized: String) -> Bool {
+        for dir in watchedDirs {
+            if normalized == dir
+                || normalized.hasPrefix(dir + "/")
+                || dir.hasPrefix(normalized + "/")
+                || normalized == "/" {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func matchesWatchedFile(_ normalized: String) -> Bool {
+        if watchedDirs.contains(normalized) || watchedTargets.contains(normalized) {
+            return true
+        }
+        let dir = (normalized as NSString).deletingLastPathComponent
+        guard watchedDirs.contains(dir) else { return false }
+        let base = (normalized as NSString).lastPathComponent
+        if base == "obelisk.sqlite"
+            || base == "obelisk.sqlite-wal"
+            || base == "settings.json" {
+            return true
+        }
+        return false
+    }
+}
+
+private func fsEventsContextRelease(_ ptr: UnsafeRawPointer?) {
+    guard let ptr else { return }
+    Unmanaged<FSEventsCallbackBox>.fromOpaque(ptr).release()
+}
+
+private func fsEventsStreamCallback(
+    _ streamRef: ConstFSEventStreamRef,
+    _ clientCallBackInfo: UnsafeMutableRawPointer?,
+    _ numEvents: Int,
+    _ eventPaths: UnsafeMutableRawPointer,
+    _ eventFlags: UnsafePointer<FSEventStreamEventFlags>,
+    _ eventIds: UnsafePointer<FSEventStreamEventId>
+) {
+    _ = streamRef
+    _ = eventIds
+    guard let clientCallBackInfo else { return }
+    let box = Unmanaged<FSEventsCallbackBox>.fromOpaque(clientCallBackInfo).takeUnretainedValue()
+    let cfPaths = unsafeBitCast(eventPaths, to: NSArray.self) as? [String] ?? []
+    box.handleEvents(paths: cfPaths, flags: eventFlags, count: numEvents)
+}
+
+/// Zero-polling macOS `FSEvents` watcher monitoring `obelisk.sqlite`,
+/// `obelisk.sqlite-wal`, and `settings.json` with a 75 ms debounce and
+/// cancellable `CheckedContinuation` revision waiters (`0.0%` idle CPU).
+@MainActor
+public final class FSEventsWatcher {
     public private(set) var revision: Int = 0
 
     private let paths: ObeliskResolvedPaths
@@ -138,7 +162,7 @@ public final class FSEventsWatcher {
         guard !streamRoots.isEmpty else { return }
         watchingFallbackAncestor = usedAncestor
 
-        let target = StreamCallbackTarget(
+        let target = FSEventsCallbackBox(
             watchedTargets: watchedTargets,
             watchedDirs: watchedDirs,
             notifyMatch: { [weak self] in
@@ -153,26 +177,9 @@ public final class FSEventsWatcher {
             version: 0,
             info: retainedInfo,
             retain: nil,
-            release: { ptr in
-                guard let ptr else { return }
-                Unmanaged<StreamCallbackTarget>.fromOpaque(ptr).release()
-            },
+            release: fsEventsContextRelease,
             copyDescription: nil
         )
-
-        let callback: FSEventStreamCallback = { (
-            _,
-            clientCallBackInfo,
-            numEvents,
-            eventPaths,
-            eventFlags,
-            _
-        ) in
-            guard let clientCallBackInfo else { return }
-            let box = Unmanaged<StreamCallbackTarget>.fromOpaque(clientCallBackInfo).takeUnretainedValue()
-            let cfPaths = unsafeBitCast(eventPaths, to: NSArray.self) as? [String] ?? []
-            box.handleEvents(paths: cfPaths, flags: eventFlags, count: numEvents)
-        }
 
         let createFlags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagUseCFTypes
@@ -182,14 +189,14 @@ public final class FSEventsWatcher {
 
         guard let created = FSEventStreamCreate(
             kCFAllocatorDefault,
-            callback,
+            fsEventsStreamCallback,
             &context,
             streamRoots as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
             0.05,
             createFlags
         ) else {
-            Unmanaged<StreamCallbackTarget>.fromOpaque(retainedInfo).release()
+            Unmanaged<FSEventsCallbackBox>.fromOpaque(retainedInfo).release()
             return
         }
 
