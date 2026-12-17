@@ -10,7 +10,7 @@ GUI_BIN := $(BIN_DIR)/obelisk-mygo
 TUI_BIN := $(BIN_DIR)/obelisk-tui
 LDFLAGS := -s -w
 
-.PHONY: all test test-race vet bench build build-gui build-tui build-darwin iterate clean
+.PHONY: all test test-race vet bench build build-gui build-tui build-darwin bundle-macos e2e iterate clean
 
 all: vet test build
 
@@ -43,8 +43,14 @@ build-darwin:
 	GOOS=darwin GOARCH=amd64 $(GO) build -trimpath -tags mygo_noinspector -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/obelisk-mygo-darwin-amd64 ./cmd/obelisk-mygo
 	GOOS=darwin GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/obelisk-tui-darwin-amd64 ./cmd/obelisk-tui
 
+bundle-macos:
+	$(GO) tool mygo build -platform darwin/arm64 -skip-dmg .
+
+e2e:
+	./scripts/e2e-live.sh
+
 iterate:
 	./scripts/iterate.sh
 
 clean:
-	rm -rf $(BIN_DIR)
+	rm -rf $(BIN_DIR) dist
