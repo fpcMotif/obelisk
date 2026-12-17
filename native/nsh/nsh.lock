@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "obelisk-store",
+      "version": "0.2.0",
+      "path": "ext/obelisk-store",
+      "module": "obelisk-store"
+    }
+  ]
+}

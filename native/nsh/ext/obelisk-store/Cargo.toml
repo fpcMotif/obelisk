@@ -1,0 +1,25 @@
+# Copyright (C) 2026 tommy0103 and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[package]
+name = "obelisk-store"
+description = "Read-only WAL SQLite store, ADR-0007 canonical session-detail assembler, sync-ready memory reader, and live file watcher for the Obelisk NSH viewer."
+version = "0.2.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+nsh-core = "0.10.0"
+rusqlite = { version = "0.37", features = ["bundled", "functions"] }
+notify = "8.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tokio = { version = "1", features = ["sync", "time", "rt"] }
+log = "0.4"
+
+[dev-dependencies]
+tempfile = "3.20"

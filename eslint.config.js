@@ -38,6 +38,8 @@ export default tseslint.config(
       '.dev.docs/**',
       '.obelisk/**',
       '.claude/**',
+      'native/nsh/.nsh/**',
+      'native/nsh/**/target/**',
     ],
   },
   {

@@ -1,0 +1,20 @@
+{
+  "name": "Obelisk",
+  "id": "com.obelisk.viewer",
+  "version": "0.2.0",
+  "build": 1,
+  "appearance": "system",
+  "theme": "./theme.json",
+  "window": {
+    "title": "Obelisk",
+    "titleBar": {
+      "style": "hidden",
+      "height": 40
+    }
+  },
+  "dependencies": {
+    "obelisk-store": {
+      "path": "ext/obelisk-store"
+    }
+  }
+}
