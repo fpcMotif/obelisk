@@ -1,0 +1,101 @@
+# Copyright (C) 2026 tommy0103 and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Rust GPUI Native Viewer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [rust-gpui]
+    paths: &rust-gpui-paths
+      - '.github/workflows/rust-gpui-macos.yml'
+      - 'native/rust-gpui/**'
+      - 'packages/core/src/schema.sql'
+  pull_request:
+    branches: [rust-gpui]
+    paths: *rust-gpui-paths
+
+permissions:
+  contents: read
+
+jobs:
+  verify-macos:
+    name: macOS 14 Apple Silicon (AppKit / Metal / FSEvents / System SQLite)
+    runs-on: macos-14
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native/rust-gpui
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/rust-gpui -> target
+
+      - name: Run headless store, ADR 0007, FTS5, Memories, and FSEvents WAL tests
+        run: cargo test --workspace --all-targets -- --nocapture
+
+      - name: Build stripped release binary
+        run: cargo build --release -p obelisk-gpui
+
+      - name: Verify system SQLite, AppKit, Metal, and CoreServices (FSEvents) linkage
+        run: |
+          set -euo pipefail
+          BIN="target/release/obelisk-gpui"
+          otool -L "$BIN"
+          otool -L "$BIN" | grep -q "/usr/lib/libsqlite3.dylib"
+          otool -L "$BIN" | grep -q "AppKit.framework"
+          otool -L "$BIN" | grep -q "CoreServices.framework"
+          BYTES=$(stat -f %z "$BIN")
+          MIB=$(awk "BEGIN { printf \"%.2f\", $BYTES / 1048576 }")
+          echo "macOS arm64 release binary size: ${BYTES} bytes (${MIB} MiB)"
+
+      - name: Run headless smoke and micro-benchmark check
+        run: ./target/release/obelisk-gpui --smoke-check
+
+  verify-linux:
+    name: Ubuntu 24.04 Linux (X11 / Wayland / inotify / System SQLite)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native/rust-gpui
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux graphics and SQLite development headers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libsqlite3-dev pkg-config clang \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libvulkan-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb-randr0-dev libxcb-xkb-dev libxcb-icccm4-dev libxcb-image0-dev \
+            libxcb-keysyms1-dev libxcb-util-dev libx11-xcb-dev \
+            libfontconfig-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/rust-gpui -> target
+
+      - name: Run headless store and integration tests
+        run: cargo test --workspace --all-targets -- --nocapture
+
+      - name: Build stripped release binary
+        run: cargo build --release -p obelisk-gpui
+
+      - name: Verify system SQLite linkage and run headless smoke check
+        run: |
+          set -euo pipefail
+          BIN="target/release/obelisk-gpui"
+          ldd "$BIN" | grep -q "libsqlite3.so"
+          BYTES=$(stat -c %s "$BIN")
+          MIB=$(awk "BEGIN { printf \"%.2f\", $BYTES / 1048576 }")
+          echo "Linux x86_64 release binary size: ${BYTES} bytes (${MIB} MiB)"
+          "$BIN" --smoke-check

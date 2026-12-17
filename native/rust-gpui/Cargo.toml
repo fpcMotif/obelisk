@@ -1,0 +1,36 @@
+# Copyright (C) 2026 tommy0103 and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/obelisk-store",
+    "crates/obelisk-gpui",
+]
+default-members = [
+    "crates/obelisk-store",
+    "crates/obelisk-gpui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+rusqlite = { version = "0.38.0", default-features = false, features = ["cache", "functions"] }
+notify = { version = "9.0.0", default-features = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+gpui = { version = "0.3.0", default-features = false }
+gpui_platform = { version = "0.3.0", default-features = false }
+unicode-segmentation = "1.10"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
