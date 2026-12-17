@@ -114,10 +114,10 @@ jobs:
           go-version: '1.27.x'
           cache-dependency-path: native/mygo/go.sum
 
-      - name: Install Xvfb and GTK3 runtime for live headless GUI E2E
+      - name: Install Xvfb and GTK4 runtime for live headless GUI E2E
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb libgtk-3-0t64
+          sudo apt-get install -y -qq xvfb libgtk-4-1 libgl1 libegl1
 
       - name: Run mygo vet (CGO_ENABLED=0)
         env:
