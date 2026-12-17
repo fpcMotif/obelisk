@@ -20,8 +20,8 @@ permissions:
 
 jobs:
   verify-macos:
-    name: macOS Apple Silicon (AppKit / Metal / FSEvents / System SQLite, target 14.0+)
-    runs-on: macos-15
+    name: macOS (AppKit / Metal / FSEvents / System SQLite + arm64 Mach-O, target 14.0+)
+    runs-on: macos-15-intel
     timeout-minutes: 30
     env:
       MACOSX_DEPLOYMENT_TARGET: '14.0'
@@ -32,21 +32,29 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/rust-gpui -> target
 
-      - name: Run headless store, ADR 0007, FTS5, Memories, and FSEvents WAL tests
+      - name: Run headless store, ADR 0007, FTS5, Memories, and macOS FSEvents WAL tests
         run: cargo test --workspace --all-targets -- --nocapture
 
-      - name: Build stripped release binary
-        run: cargo build --release -p obelisk-gpui
-
-      - name: Verify system SQLite, AppKit, Metal, and CoreServices (FSEvents) linkage
+      - name: Build native macOS release binary and run smoke check
         run: |
           set -euo pipefail
-          BIN="target/release/obelisk-gpui"
+          cargo build --release -p obelisk-gpui
+          ./target/release/obelisk-gpui --smoke-check
+
+      - name: Build and verify Apple Silicon (aarch64-apple-darwin) stripped release binary
+        run: |
+          set -euo pipefail
+          cargo build --release -p obelisk-gpui --target aarch64-apple-darwin
+          BIN="target/aarch64-apple-darwin/release/obelisk-gpui"
+          file "$BIN"
+          file "$BIN" | grep -q "arm64"
           otool -L "$BIN"
           otool -L "$BIN" | grep -q "/usr/lib/libsqlite3.dylib"
           otool -L "$BIN" | grep -q "AppKit.framework"
@@ -54,9 +62,6 @@ jobs:
           BYTES=$(stat -f %z "$BIN")
           MIB=$(awk "BEGIN { printf \"%.2f\", $BYTES / 1048576 }")
           echo "macOS arm64 release binary size: ${BYTES} bytes (${MIB} MiB)"
-
-      - name: Run headless smoke and micro-benchmark check
-        run: ./target/release/obelisk-gpui --smoke-check
 
   verify-linux:
     name: Ubuntu 24.04 Linux (X11 / Wayland / inotify / System SQLite)
