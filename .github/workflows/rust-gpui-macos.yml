@@ -20,9 +20,11 @@ permissions:
 
 jobs:
   verify-macos:
-    name: macOS 14 Apple Silicon (AppKit / Metal / FSEvents / System SQLite)
-    runs-on: macos-14
+    name: macOS Apple Silicon (AppKit / Metal / FSEvents / System SQLite, target 14.0+)
+    runs-on: macos-15
     timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
     defaults:
       run:
         working-directory: native/rust-gpui
