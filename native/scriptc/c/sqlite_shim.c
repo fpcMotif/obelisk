@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #ifndef SQLITE_DETERMINISTIC
 #define SQLITE_DETERMINISTIC 0x000000800
@@ -123,6 +124,119 @@ static int ob_exec_pragma(sqlite3 *db, const char *sql) {
     return rc;
 }
 
+static int ob_build_immutable_uri(const char *cpath, char *out_uri, size_t out_cap) {
+    size_t pos = 0;
+    const char *prefix = "file:";
+    const char *suffix = "?immutable=1";
+    const size_t prefix_len = strlen(prefix);
+    const size_t suffix_len = strlen(suffix);
+    if (prefix_len + suffix_len + 2 >= out_cap) {
+        return 0;
+    }
+    memcpy(out_uri, prefix, prefix_len);
+    pos = prefix_len;
+
+    for (size_t i = 0; cpath[i] != '\0'; i++) {
+        unsigned char ch = (unsigned char)cpath[i];
+        const char *esc = NULL;
+        if (ch == '%') esc = "%25";
+        else if (ch == '?') esc = "%3F";
+        else if (ch == '#') esc = "%23";
+        else if (ch == ' ') esc = "%20";
+
+        if (esc != NULL) {
+            if (pos + 3 + suffix_len >= out_cap) {
+                return 0;
+            }
+            memcpy(out_uri + pos, esc, 3);
+            pos += 3;
+        } else {
+            if (pos + 1 + suffix_len >= out_cap) {
+                return 0;
+            }
+            out_uri[pos++] = (char)ch;
+        }
+    }
+
+    memcpy(out_uri + pos, suffix, suffix_len);
+    pos += suffix_len;
+    out_uri[pos] = '\0';
+    return 1;
+}
+
+static sqlite3 *ob_try_open_configured(const char *target, int flags, int *out_rc) {
+    sqlite3 *db = NULL;
+    int rc = sqlite3_open_v2(target, &db, flags, NULL);
+    if (rc != SQLITE_OK || db == NULL) {
+        if (out_rc != NULL) *out_rc = rc;
+        ob_set_sqlite_error(db, rc);
+        if (db != NULL) {
+            sqlite3_close_v2(db);
+        }
+        return NULL;
+    }
+
+    rc = sqlite3_busy_timeout(db, 250);
+    if (rc != SQLITE_OK) {
+        if (out_rc != NULL) *out_rc = rc;
+        ob_set_sqlite_error(db, rc);
+        sqlite3_close_v2(db);
+        return NULL;
+    }
+
+    if ((rc = ob_exec_pragma(db, "PRAGMA query_only = ON;")) != SQLITE_OK ||
+        (rc = ob_exec_pragma(db, "PRAGMA temp_store = MEMORY;")) != SQLITE_OK ||
+        (rc = ob_exec_pragma(db, "PRAGMA cache_size = -16384;")) != SQLITE_OK ||
+        (rc = ob_exec_pragma(db, "PRAGMA mmap_size = 67108864;")) != SQLITE_OK) {
+        if (out_rc != NULL) *out_rc = rc;
+        sqlite3_close_v2(db);
+        return NULL;
+    }
+
+    rc = sqlite3_create_function_v2(
+        db,
+        "catalogue_contains",
+        4,
+        SQLITE_UTF8 | SQLITE_DETERMINISTIC,
+        NULL,
+        ob_catalogue_contains_fn,
+        NULL,
+        NULL,
+        NULL
+    );
+    if (rc != SQLITE_OK) {
+        if (out_rc != NULL) *out_rc = rc;
+        ob_set_sqlite_error(db, rc);
+        sqlite3_close_v2(db);
+        return NULL;
+    }
+
+    sqlite3_stmt *probe = NULL;
+    rc = sqlite3_prepare_v2(db, "SELECT count(*) FROM sqlite_master;", -1, &probe, NULL);
+    if (rc != SQLITE_OK || probe == NULL) {
+        if (out_rc != NULL) *out_rc = rc;
+        ob_set_sqlite_error(db, rc);
+        if (probe != NULL) {
+            sqlite3_finalize(probe);
+        }
+        sqlite3_close_v2(db);
+        return NULL;
+    }
+
+    rc = sqlite3_step(probe);
+    if (rc != SQLITE_ROW && rc != SQLITE_DONE) {
+        if (out_rc != NULL) *out_rc = rc;
+        ob_set_sqlite_error(db, rc);
+        sqlite3_finalize(probe);
+        sqlite3_close_v2(db);
+        return NULL;
+    }
+    sqlite3_finalize(probe);
+
+    if (out_rc != NULL) *out_rc = SQLITE_OK;
+    return db;
+}
+
 void *ob_sqlite_open_readonly(const uint8_t *path_ptr, size_t path_len) {
     g_last_error[0] = '\0';
 
@@ -143,69 +257,46 @@ void *ob_sqlite_open_readonly(const uint8_t *path_ptr, size_t path_len) {
     memcpy(cpath, path_ptr, path_len);
     cpath[path_len] = '\0';
 
-    sqlite3 *db = NULL;
-    int rc = sqlite3_open_v2(cpath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, NULL);
-    if (rc != SQLITE_OK || db == NULL) {
-        ob_set_sqlite_error(db, rc);
+    struct stat st;
+    if (stat(cpath, &st) != 0 || !S_ISREG(st.st_mode)) {
+        ob_set_error_msg("unable to open database file");
+        return NULL;
+    }
+
+    int rc = SQLITE_OK;
+    sqlite3 *db = ob_try_open_configured(cpath, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, &rc);
+    if (db != NULL) {
+        return (void *)db;
+    }
+
+    // On macOS system libsqlite3, a WAL-mode database whose -wal/-shm files were
+    // cleanly removed when the last writer closed fails SQLITE_OPEN_READONLY with
+    // SQLITE_CANTOPEN because unixOpenSharedMemory opens -shm without O_CREAT.
+    // Retry without SQLITE_OPEN_CREATE while immediately enforcing PRAGMA query_only = ON
+    // so -shm can be mapped for live WAL coordination without permitting any SQL writes.
+    if ((rc & 0xff) == SQLITE_CANTOPEN || (rc & 0xff) == SQLITE_READONLY) {
+        int rc_rw = SQLITE_OK;
+        db = ob_try_open_configured(cpath, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, &rc_rw);
         if (db != NULL) {
-            sqlite3_close_v2(db);
+            return (void *)db;
         }
-        return NULL;
-    }
 
-    rc = sqlite3_busy_timeout(db, 250);
-    if (rc != SQLITE_OK) {
-        ob_set_sqlite_error(db, rc);
-        sqlite3_close_v2(db);
-        return NULL;
-    }
-
-    if (ob_exec_pragma(db, "PRAGMA query_only = ON;") != SQLITE_OK ||
-        ob_exec_pragma(db, "PRAGMA temp_store = MEMORY;") != SQLITE_OK ||
-        ob_exec_pragma(db, "PRAGMA cache_size = -16384;") != SQLITE_OK ||
-        ob_exec_pragma(db, "PRAGMA mmap_size = 67108864;") != SQLITE_OK) {
-        sqlite3_close_v2(db);
-        return NULL;
-    }
-
-    rc = sqlite3_create_function_v2(
-        db,
-        "catalogue_contains",
-        4,
-        SQLITE_UTF8 | SQLITE_DETERMINISTIC,
-        NULL,
-        ob_catalogue_contains_fn,
-        NULL,
-        NULL,
-        NULL
-    );
-    if (rc != SQLITE_OK) {
-        ob_set_sqlite_error(db, rc);
-        sqlite3_close_v2(db);
-        return NULL;
-    }
-
-    sqlite3_stmt *probe = NULL;
-    rc = sqlite3_prepare_v2(db, "SELECT count(*) FROM sqlite_master;", -1, &probe, NULL);
-    if (rc != SQLITE_OK || probe == NULL) {
-        ob_set_sqlite_error(db, rc);
-        if (probe != NULL) {
-            sqlite3_finalize(probe);
+        // Final fallback for quiescent WAL databases on strictly read-only mounts/directories.
+        char uri[OB_SQLITE_MAX_PATH * 3 + 32];
+        if (ob_build_immutable_uri(cpath, uri, sizeof(uri))) {
+            int rc_imm = SQLITE_OK;
+            db = ob_try_open_configured(
+                uri,
+                SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX,
+                &rc_imm
+            );
+            if (db != NULL) {
+                return (void *)db;
+            }
         }
-        sqlite3_close_v2(db);
-        return NULL;
     }
 
-    rc = sqlite3_step(probe);
-    if (rc != SQLITE_ROW && rc != SQLITE_DONE) {
-        ob_set_sqlite_error(db, rc);
-        sqlite3_finalize(probe);
-        sqlite3_close_v2(db);
-        return NULL;
-    }
-    sqlite3_finalize(probe);
-
-    return (void *)db;
+    return NULL;
 }
 
 void ob_sqlite_close(void *db_ptr) {
