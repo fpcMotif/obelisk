@@ -239,21 +239,31 @@ mod tests {
         let (handle, rx) =
             watch_obelisk_wal(&db_path, Duration::from_millis(40)).expect("start wal watcher");
 
+        // On macOS, FSEvents delivers recent pre-watch directory journal entries (such as
+        // `seed db` above) asynchronously shortly after FSEventStreamStart. Allow that initial
+        // seed flush to settle and drain before testing unrelated-file filtering.
+        std::thread::sleep(Duration::from_millis(350));
+        while rx.try_recv().is_ok() {}
+
         // Unrelated file writes in the same directory must not trigger a WalWatchEvent.
         std::fs::write(&unrelated_path, b"noise").expect("write unrelated");
-        assert!(
-            rx.recv_timeout(Duration::from_millis(90)).is_err(),
-            "unrelated file must be filtered out"
-        );
+        if let Ok(unexpected) = rx.recv_timeout(Duration::from_millis(150)) {
+            panic!(
+                "unrelated file must be filtered out, but received event: {:?}",
+                unexpected.changed_paths
+            );
+        }
 
-        // Multiple rapid WAL & markdown writes within debounce window coalesce into one event.
+        // Multiple rapid WAL & markdown writes within debounce window coalesce into one event,
+        // and any preceding unrelated file must still never appear in changed_paths.
         let note_path = dir.path().join("memory.md");
+        std::fs::write(&unrelated_path, b"more-noise").expect("write unrelated 2");
         std::fs::write(&wal_path, b"frame-1").expect("write wal 1");
         std::fs::write(&wal_path, b"frame-2").expect("write wal 2");
         std::fs::write(&note_path, b"# note").expect("write md");
 
         let event = rx
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(4))
             .expect("receive coalesced wal watch event");
 
         let names: Vec<String> = event
@@ -261,6 +271,10 @@ mod tests {
             .iter()
             .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
             .collect();
+        assert!(
+            !names.iter().any(|n| n == "unrelated.tmp"),
+            "unrelated.tmp must never leak into changed_paths, got {names:?}"
+        );
         assert!(
             names.iter().any(|n| n == "obelisk.sqlite-wal"),
             "expected obelisk.sqlite-wal in changed_paths, got {names:?}"

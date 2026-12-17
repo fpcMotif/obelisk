@@ -1947,6 +1947,10 @@ fn wal_watcher_and_open_read_store_never_block_concurrent_cli_writer_and_observe
     let (_watcher_handle, rx) =
         watch_obelisk_wal(&db_path, Duration::from_millis(60)).expect("start WAL live watcher");
 
+    // Allow macOS FSEvents CFRunLoop stream registration and initial seed journal flush to drain.
+    std::thread::sleep(Duration::from_millis(300));
+    while rx.try_recv().is_ok() {}
+
     // Simulate concurrent `obelisk --build` CLI writer acquiring an IMMEDIATE write transaction
     // with zero busy-wait tolerance while `store` remains open in the same process.
     let cli_writer = Connection::open(&db_path).expect("open concurrent CLI writer");
