@@ -38,6 +38,9 @@ export default tseslint.config(
       '.dev.docs/**',
       '.obelisk/**',
       '.claude/**',
+      '**/zig-pkg/**',
+      '**/.zig-cache/**',
+      '**/zig-out/**',
     ],
   },
   {

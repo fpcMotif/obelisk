@@ -1,0 +1,18 @@
+.{
+    .name = .obelisk_native,
+    .version = "0.1.0",
+    .fingerprint = 0x42e87be763e7e368,
+    .minimum_zig_version = "0.18.0-dev.1385+f20d3fbca",
+    .dependencies = .{
+        .nanoui = .{
+            .url = "https://github.com/fpcMotif/nanoui/archive/9abb472aa6ac80b63ef9c62eb2baf3db0d9b7689.tar.gz",
+            .hash = "nanoui-0.14.13-we0KMd8WaQAauhCxb-UqOJQdF65_SJQVoHPUjGgK4gE6",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "README.md",
+    },
+}
