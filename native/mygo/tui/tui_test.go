@@ -521,8 +521,10 @@ func TestSettingsViewActionsNeverIndexRevealAndBuild(t *testing.T) {
 	}
 
 	settingsText := stripANSI(m.settingsVP.GetContent())
+	if !containsWrappedPath(settingsText, fix.DBPath) {
+		t.Errorf("settings view missing DB path %q:\n%s", fix.DBPath, settingsText)
+	}
 	for _, want := range []string{
-		fix.DBPath,
 		"github.com/liustack/sqlite",
 		"v0.10.0",
 		"wal",
@@ -710,8 +712,8 @@ func TestMissingDBOnboardingAndReopenAfterBuild(t *testing.T) {
 		t.Fatalf("expected missing-DB mode to open on TabSettings, got %v", m.ActiveTab())
 	}
 	onboard := stripANSI(m.View().Content)
-	if !strings.Contains(onboard, "INDEX NOT FOUND YET") || !strings.Contains(onboard, dbPath) {
-		t.Errorf("expected calm onboarding guidance with dbPath, got:\n%s", onboard)
+	if !strings.Contains(onboard, "INDEX NOT FOUND YET") || !containsWrappedPath(onboard, dbPath) {
+		t.Errorf("expected calm onboarding guidance with dbPath %q, got:\n%s", dbPath, onboard)
 	}
 
 	// Run build via 'b' -> automatically opens newly seeded store!
@@ -726,6 +728,38 @@ func TestMissingDBOnboardingAndReopenAfterBuild(t *testing.T) {
 	if len(m.sessions) != 4 {
 		t.Fatalf("expected 4 sessions loaded after onboarding build, got %d", len(m.sessions))
 	}
+}
+
+// containsWrappedPath checks whether target appears verbatim or wrapped across
+// consecutive lines inside a bordered card column (as happens with long macOS
+// /var/folders/... temporary paths).
+func containsWrappedPath(rendered, target string) bool {
+	if strings.Contains(rendered, target) {
+		return true
+	}
+	columns := map[int]*strings.Builder{}
+	for _, line := range strings.Split(rendered, "\n") {
+		parts := strings.Split(line, "│")
+		for idx, part := range parts {
+			compact := strings.Join(strings.Fields(part), "")
+			if compact == "" {
+				continue
+			}
+			b := columns[idx]
+			if b == nil {
+				b = &strings.Builder{}
+				columns[idx] = b
+			}
+			b.WriteString(compact)
+		}
+	}
+	compactTarget := strings.Join(strings.Fields(target), "")
+	for _, b := range columns {
+		if strings.Contains(b.String(), compactTarget) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestSanitizeUntrustedStripsEscapeSequences(t *testing.T) {
