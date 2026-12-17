@@ -718,6 +718,8 @@ final class ObeliskSQLiteCoreTests: XCTestCase {
         }
 
         // Replace `obelisk.sqlite` atomically via rename (changing inode) and assert actor reopens transparently!
+        // Checkpoint `stagedDbPath` first because Apple's system `libsqlite3.dylib` sets
+        // `SQLITE_FCNTL_PERSIST_WAL = 1` by default (keeping pages in `-wal` across `sqlite3_close`).
         let stagedDbPath = ObeliskPaths.joinPosixPath(root, "staged-obelisk.sqlite")
         try createSeededWALDatabase(at: stagedDbPath) { db in
             try execSQL(
@@ -725,6 +727,7 @@ final class ObeliskSQLiteCoreTests: XCTestCase {
                 """
                 INSERT INTO sessions (id, title, project, started_at, source)
                 VALUES ('sess-replaced', 'Replaced Inode Session', 'proj', '2026-12-17T05:00:00Z', 'codex');
+                PRAGMA wal_checkpoint(TRUNCATE);
                 """
             )
         }

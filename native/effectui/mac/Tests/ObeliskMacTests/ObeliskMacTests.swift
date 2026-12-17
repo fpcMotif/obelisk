@@ -180,10 +180,18 @@ final class ObeliskMacTests: XCTestCase {
         let immediate = try await watcher.wait(sinceRevision: 0)
         XCTAssertEqual(immediate.revision, watcher.revision)
 
-        // Cancellation cleans up pending continuation cleanly.
-        let currentRev = watcher.revision
+        // Cancellation cleans up pending continuation cleanly (use a quiet directory
+        // so trailing APFS `.atomic` rename events from the write above cannot race).
+        let idleDir = try makeTempDirectory(prefix: "obelisk-mac-fsevents-cancel-")
+        defer { try? FileManager.default.removeItem(atPath: idleDir) }
+        let idlePaths = try ObeliskPaths.resolve(
+            env: ["OBELISK_HOME": idleDir],
+            homeDir: idleDir
+        )
+        let idleWatcher = FSEventsWatcher(paths: idlePaths, debounceMilliseconds: 30)
+        defer { idleWatcher.stop() }
         let cancelledTask = Task { @MainActor in
-            try await watcher.wait(sinceRevision: currentRev)
+            try await idleWatcher.wait(sinceRevision: 0)
         }
         try await Task.sleep(nanoseconds: 20_000_000)
         cancelledTask.cancel()

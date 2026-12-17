@@ -97,6 +97,7 @@ private final class SQLiteConnectionBox {
     let ino: UInt64
     let schema: SchemaCapabilities
     var statements: [String: OpaquePointer] = [:]
+    private var isClosed: Bool = false
 
     init(db: OpaquePointer, dev: UInt64, ino: UInt64, schema: SchemaCapabilities) {
         self.db = db
@@ -112,9 +113,15 @@ private final class SQLiteConnectionBox {
         statements.removeAll()
     }
 
-    deinit {
+    func close() {
+        guard !isClosed else { return }
+        isClosed = true
         clearStatements()
         sqlite3_close_v2(db)
+    }
+
+    deinit {
+        close()
     }
 }
 
@@ -158,6 +165,7 @@ public actor ObeliskSQLiteActor {
     /// Closes the current read-only connection so subsequent queries reopen
     /// `dbPath` and re-read `PRAGMA table_info`.
     public func invalidateConnection() {
+        connection?.close()
         connection = nil
     }
 
@@ -170,6 +178,7 @@ public actor ObeliskSQLiteActor {
               stat.dev == conn.dev,
               stat.ino == conn.ino
         else {
+            conn.close()
             connection = nil
             return
         }
@@ -1382,6 +1391,7 @@ public actor ObeliskSQLiteActor {
         guard let stat = ObeliskPaths.posixStat(paths.dbPath),
               stat.isRegularFile
         else {
+            connection?.close()
             connection = nil
             return nil
         }
@@ -1390,6 +1400,7 @@ public actor ObeliskSQLiteActor {
             if existing.dev == stat.dev && existing.ino == stat.ino {
                 return existing
             }
+            existing.close()
             connection = nil
         }
 
