@@ -1405,8 +1405,42 @@ public actor ObeliskSQLiteActor {
         }
 
         var rawDb: OpaquePointer?
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
-        let openRc = sqlite3_open_v2(paths.dbPath, &rawDb, flags, nil)
+        let readOnlyFlags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+        var openRc = sqlite3_open_v2(paths.dbPath, &rawDb, readOnlyFlags, nil)
+        if openRc == SQLITE_OK, let candidateDb = rawDb {
+            // Verify the read-only handle can read `sqlite_master`. On macOS, a
+            // standalone WAL-header `.sqlite` file whose `-wal`/`-shm` were removed
+            // (e.g. atomic replace or copied backup) returns `SQLITE_CANTOPEN` under
+            // `SQLITE_OPEN_READONLY` because `-shm` cannot be initialized read-only.
+            var probeStmt: OpaquePointer?
+            let probeRc = sqlite3_prepare_v2(
+                candidateDb,
+                "SELECT 1 FROM sqlite_master LIMIT 1;",
+                -1,
+                &probeStmt,
+                nil
+            )
+            if let probeStmt {
+                sqlite3_finalize(probeStmt)
+            }
+            if probeRc != SQLITE_OK {
+                var rwDb: OpaquePointer?
+                let rwRc = sqlite3_open_v2(
+                    paths.dbPath,
+                    &rwDb,
+                    SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX,
+                    nil
+                )
+                if rwRc == SQLITE_OK, let validRwDb = rwDb {
+                    sqlite3_close_v2(candidateDb)
+                    rawDb = validRwDb
+                    openRc = SQLITE_OK
+                } else if let rwDb {
+                    sqlite3_close_v2(rwDb)
+                }
+            }
+        }
+
         guard openRc == SQLITE_OK, let db = rawDb else {
             let msg = rawDb.flatMap { sqlite3_errmsg($0) }.map { String(cString: $0) } ?? "code \(openRc)"
             if let rawDb {
@@ -1415,10 +1449,11 @@ public actor ObeliskSQLiteActor {
             throw ObeliskSQLiteError.openFailed("Unable to open SQLite database at \(paths.dbPath): \(msg)")
         }
 
-        // Apply read-only WAL performance & bounded memory pragmas.
+        // Apply read-only WAL performance & bounded memory pragmas (`query_only = ON`
+        // strictly forbids all SQL mutations even on the `-shm` recovery fallback).
         let pragmas = [
-            "PRAGMA busy_timeout = \(Self.defaultBusyTimeoutMs);",
             "PRAGMA query_only = ON;",
+            "PRAGMA busy_timeout = \(Self.defaultBusyTimeoutMs);",
             "PRAGMA cache_size = \(Self.defaultCacheSizeKiB);",
             "PRAGMA mmap_size = \(Self.defaultMmapSizeBytes);",
             "PRAGMA temp_store = MEMORY;",
