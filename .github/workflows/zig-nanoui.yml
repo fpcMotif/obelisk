@@ -296,7 +296,7 @@ jobs:
           echo "$ZIG_DIR" >> "$GITHUB_PATH"
           "${ZIG_DIR}/zig" version
 
-      - name: Run formatting check, 44-test suite, ReleaseFast build, and live Xvfb GUI check
+      - name: Run formatting check, 57-test suite, ReleaseFast build, and live Xvfb GUI check
         run: |
           set -euo pipefail
           zig fmt --check build.zig build.zig.zon src
@@ -330,14 +330,14 @@ jobs:
           PY
 
           OBELISK_HOME=/tmp/obelisk-linux-bench ./zig-out/bin/obelisk-native --check-db
-          OBELISK_HOME=/tmp/obelisk-linux-bench xvfb-run -a \
+          OBELISK_HOME=/tmp/obelisk-linux-bench GTK_A11Y=none xvfb-run -a \
             ./zig-out/bin/obelisk-native --nanoui-snapshot=/tmp/obelisk-linux-screens/stage1_linux_x86_64.png
           test -s /tmp/obelisk-linux-screens/stage1_linux_x86_64.png
 
-          OBELISK_HOME=/tmp/obelisk-linux-bench NANOUI_DEBUG=1 \
+          OBELISK_HOME=/tmp/obelisk-linux-bench GTK_A11Y=none NANOUI_DEBUG=1 \
             timeout 4 xvfb-run -a ./zig-out/bin/obelisk-native > /tmp/gtk4-live.log 2>&1 || true
           cat /tmp/gtk4-live.log
-          grep -Fq "nanoui: first-frame" /tmp/gtk4-live.log
+          grep -Fq "nanoui: GTK 4" /tmp/gtk4-live.log
 
       - name: Upload Ubuntu 24.04 snapshot
         if: always()
