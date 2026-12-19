@@ -330,12 +330,12 @@ jobs:
           PY
 
           OBELISK_HOME=/tmp/obelisk-linux-bench ./zig-out/bin/obelisk-native --check-db
-          OBELISK_HOME=/tmp/obelisk-linux-bench GTK_A11Y=none xvfb-run -a \
+          OBELISK_HOME=/tmp/obelisk-linux-bench \
             ./zig-out/bin/obelisk-native --nanoui-snapshot=/tmp/obelisk-linux-screens/stage1_linux_x86_64.png
           test -s /tmp/obelisk-linux-screens/stage1_linux_x86_64.png
 
           OBELISK_HOME=/tmp/obelisk-linux-bench GTK_A11Y=none NANOUI_DEBUG=1 \
-            timeout 4 xvfb-run -a ./zig-out/bin/obelisk-native > /tmp/gtk4-live.log 2>&1 || true
+            xvfb-run -a ./zig-out/bin/obelisk-native --nanoui-wait=1 --nanoui-eval=0 > /tmp/gtk4-live.log 2>&1
           cat /tmp/gtk4-live.log
           grep -Fq "nanoui: GTK 4" /tmp/gtk4-live.log
 
