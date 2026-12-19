@@ -105,60 +105,58 @@ jobs:
           schema_path = os.path.abspath("../../packages/core/src/schema.sql")
           bench_home = "/tmp/obelisk-macos-bench"
           db_path = os.path.join(bench_home, "obelisk.sqlite")
-          if os.path.exists(db_path):
-              os.remove(db_path)
+          for suffix in ("", "-wal", "-shm"):
+              if os.path.exists(db_path + suffix):
+                  os.remove(db_path + suffix)
 
           conn = sqlite3.connect(db_path)
           conn.execute("PRAGMA journal_mode = WAL;")
           with open(schema_path, "r", encoding="utf-8") as fh:
               conn.executescript(fh.read())
 
-          now = 1766000000.0
           sessions = []
           messages = []
-          fts_rows = []
           for s in range(2000):
               sid = f"sess-bench-{s:04d}"
               src = ("claude", "codex", "opencode", "antigravity")[s % 4]
-              proj = f"/Users/dev/work/repo-{s % 25:02d}"
-              started = now - (2000 - s) * 60.0
-              ended = started + 45.0
+              proj = f"repo-{s % 25:02d}"
+              proj_path = f"/Users/dev/work/{proj}"
+              started = f"2026-12-18T10:{(s // 60) % 24:02d}:{s % 60:02d}.000Z"
+              ended = f"2026-12-18T11:{(s // 60) % 24:02d}:{s % 60:02d}.000Z"
               sessions.append((
-                  sid, src, proj, f"Stage 1 WAL benchmark session {s}",
-                  started, ended, 10, "claude-opus-4-6", "main",
-                  f"{proj}/{sid}.jsonl", 1200, 640
+                  sid, f"Stage 1 WAL benchmark session {s}", proj, proj_path,
+                  started, ended, "main", 10, f"{proj_path}/{sid}.jsonl", src,
               ))
               for m in range(10):
-                  mid = f"{sid}:msg:{m}"
+                  mid = f"{sid}:msg:{m:02d}"
                   role = "user" if m % 2 == 0 else "assistant"
                   txt = f"Turn {m} in {sid}: read-only SQLite WAL latency and NanoUI Metal projection check."
-                  ts = started + m * 4.0
-                  messages.append((mid, sid, m, role, txt, ts, "visible", 0))
-                  fts_rows.append((txt, mid, sid, role))
+                  ts = f"2026-12-18T10:{(s // 60) % 24:02d}:{m:02d}.000Z"
+                  messages.append((
+                      mid, sid, role, ts, role, txt, "visible", "claude-opus-4-6",
+                      0, 120, 64, src,
+                  ))
 
           conn.executemany(
               """INSERT INTO sessions (
-                   id, source, project, title, started_at, ended_at, message_count,
-                   model, git_branch, source_path, total_input_tokens, total_output_tokens
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   id, title, project, project_path, started_at, ended_at,
+                   git_branch, message_count, jsonl_path, source
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
               sessions,
           )
           conn.executemany(
               """INSERT INTO messages (
-                   uuid, session_id, seq, role, text, timestamp, visibility, is_sidechain
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   uuid, session_id, type, timestamp, role, text, visibility,
+                   model, is_sidechain, input_tokens, output_tokens, source
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
               messages,
           )
-          conn.executemany(
-              "INSERT INTO messages_fts (text, message_uuid, session_id, role) VALUES (?, ?, ?, ?)",
-              fts_rows,
-          )
           conn.execute(
-              """INSERT INTO tool_calls (id, message_uuid, session_id, seq, name, input)
-                 VALUES (?, ?, ?, 0, 'Edit', ?)""",
+              """INSERT INTO tool_calls (id, message_uuid, session_id, name, presentation, input_json, file_path)
+                 VALUES (?, ?, ?, 'Edit', 'diff', ?, 'native/zig-nanoui/src/store.zig')""",
               (
                   "tc-bench-1",
-                  "sess-bench-1999:msg:1",
+                  "sess-bench-1999:msg:01",
                   "sess-bench-1999",
                   json.dumps({
                       "file_path": "native/zig-nanoui/src/store.zig",
@@ -168,16 +166,16 @@ jobs:
               ),
           )
           conn.execute(
-              """INSERT INTO tool_results (tool_call_id, message_uuid, session_id, content, is_error)
-                 VALUES ('tc-bench-1', 'sess-bench-1999:msg:1', 'sess-bench-1999', 'Applied bounded 16 MiB WAL cache.', 0)"""
+              """INSERT INTO tool_results (tool_use_id, message_uuid, session_id, content, file_path, is_error)
+                 VALUES ('tc-bench-1', 'sess-bench-1999:msg:01', 'sess-bench-1999',
+                         'Applied bounded 16 MiB WAL cache.', 'native/zig-nanoui/src/store.zig', 0)"""
           )
           conn.execute(
-              """INSERT INTO memories (id, scope, project, topic, title, summary, file_path, source_sessions, created_at)
-                 VALUES ('mem-bench-1', 'project', '/Users/dev/work/repo-24', 'architecture',
-                         'Bounded read-only WAL viewer contract',
+              """INSERT INTO memories (id, session_id, project, path, summary, created_at)
+                 VALUES ('mem-bench-1', 'sess-bench-1999', 'repo-24',
+                         '/tmp/nonexistent-synced.md',
                          'Keep Stage 1 native viewers strictly read-only with bounded 16 MiB page cache.',
-                         '/tmp/nonexistent-synced.md', '["sess-bench-1999"]', ?)""",
-              (now,),
+                         '2026-12-18T12:00:00.000Z')"""
           )
           conn.commit()
           conn.close()
@@ -310,17 +308,22 @@ jobs:
           import os, sqlite3
           schema_path = os.path.abspath("../../packages/core/src/schema.sql")
           db_path = "/tmp/obelisk-linux-bench/obelisk.sqlite"
+          for suffix in ("", "-wal", "-shm"):
+              if os.path.exists(db_path + suffix):
+                  os.remove(db_path + suffix)
           conn = sqlite3.connect(db_path)
           conn.execute("PRAGMA journal_mode = WAL;")
           with open(schema_path, "r", encoding="utf-8") as fh:
               conn.executescript(fh.read())
           conn.execute(
-              """INSERT INTO sessions (id, source, project, title, started_at, ended_at, message_count)
-                 VALUES ('sess-ci-1', 'claude', '/workspace/obelisk', 'Linux Xvfb GTK4 verification', 1766000000, 1766000030, 1)"""
+              """INSERT INTO sessions (id, title, project, project_path, started_at, ended_at, message_count, source)
+                 VALUES ('sess-ci-1', 'Linux Xvfb GTK4 verification', 'obelisk', '/workspace/obelisk',
+                         '2026-12-18T10:00:00.000Z', '2026-12-18T10:00:30.000Z', 1, 'claude')"""
           )
           conn.execute(
-              """INSERT INTO messages (uuid, session_id, seq, role, text, timestamp, visibility, is_sidechain)
-                 VALUES ('sess-ci-1:msg:0', 'sess-ci-1', 0, 'assistant', 'Stage 1 GTK4 live frame check.', 1766000010, 'visible', 0)"""
+              """INSERT INTO messages (uuid, session_id, type, timestamp, role, text, visibility, is_sidechain, source)
+                 VALUES ('sess-ci-1:msg:0', 'sess-ci-1', 'assistant', '2026-12-18T10:00:10.000Z',
+                         'assistant', 'Stage 1 GTK4 live frame check.', 'visible', 0, 'claude')"""
           )
           conn.commit()
           conn.close()
