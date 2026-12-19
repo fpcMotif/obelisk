@@ -69,6 +69,8 @@ pub const CatalogueFilter = struct {
     project: ?[]const u8 = null,
     source: ?[]const u8 = null,
     include_quiet: bool = false,
+    quiet_only: bool = false,
+    metadata_only: bool = false,
     descending: bool = true,
     limit: u32 = 100,
     offset: u32 = 0,
@@ -272,7 +274,15 @@ pub const MemoryFilter = struct {
     query: []const u8 = "",
     project: ?[]const u8 = null,
     include_deleted: bool = false,
+    deleted_only: bool = false,
+    descending: bool = true,
     limit: u32 = 100,
+};
+
+pub const MemoryProjectCount = struct {
+    project: []const u8,
+    active: u32 = 0,
+    archived: u32 = 0,
 };
 
 /// Sync-ready memory record contract (Track 3 / Stage 1):

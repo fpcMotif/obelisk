@@ -1455,3 +1455,59 @@ test "memories (sync-ready columns): prefers inline body even when path is null 
     try std.testing.expectEqualStrings("2026-12-17T09:45:00Z", got_tomb.deleted_at.?);
     try std.testing.expectEqualStrings("2026-12-17T09:45:00Z", got_tomb.updated_at);
 }
+
+test "catalogue and memories: quiet_only, metadata_only and deleted_only narrow reads, and memory projects count active and archived rows" {
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const dir_abs = try fixture_sql.tmpDirPathAlloc(gpa, &tmp);
+    defer gpa.free(dir_abs);
+
+    const db_path = try std.fs.path.join(gpa, &.{ dir_abs, "filters.sqlite" });
+    defer gpa.free(db_path);
+    try fixture_sql.createSeededFixtureDb(gpa, db_path, .{});
+
+    var store_inst = try Store.openReadOnly(gpa, db_path, .{});
+    defer store_inst.close();
+
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const quiet = try store_inst.listCatalogue(arena, .{ .quiet_only = true });
+    try std.testing.expectEqual(@as(u32, 2), quiet.total);
+    for (quiet.rows) |row| try std.testing.expectEqualStrings("", row.title orelse "");
+
+    const body_hit = try store_inst.listCatalogue(arena, .{ .query = "buildSafeFtsQuery" });
+    try std.testing.expect(body_hit.used_fts);
+    try std.testing.expectEqual(@as(u32, 1), body_hit.total);
+    const body_only = try store_inst.listCatalogue(arena, .{ .query = "buildSafeFtsQuery", .metadata_only = true });
+    try std.testing.expect(!body_only.used_fts);
+    try std.testing.expectEqual(@as(u32, 0), body_only.total);
+    const title_hit = try store_inst.listCatalogue(arena, .{ .query = "FTS5 safe token", .metadata_only = true });
+    try std.testing.expect(!title_hit.used_fts);
+    try std.testing.expectEqual(@as(u32, 1), title_hit.total);
+    try std.testing.expectEqualStrings("sess-codex-fts", title_hit.rows[0].id);
+
+    const archived = try store_inst.listMemories(arena, .{ .deleted_only = true });
+    try std.testing.expectEqual(@as(usize, 1), archived.len);
+    try std.testing.expectEqualStrings("mem-tombstoned-draft", archived[0].id);
+    const archived_search = try store_inst.listMemories(arena, .{ .deleted_only = true, .query = "forbids" });
+    try std.testing.expectEqual(@as(usize, 0), archived_search.len);
+    try std.testing.expectEqual(@as(u32, 1), try store_inst.countArchivedMemories());
+
+    const projects = try store_inst.listMemoryProjects(arena);
+    var active_total: u32 = 0;
+    var archived_total: u32 = 0;
+    for (projects) |p| {
+        active_total += p.active;
+        archived_total += p.archived;
+        if (std.mem.eql(u8, p.project, "pi-mono")) {
+            try std.testing.expectEqual(@as(u32, 0), p.active);
+            try std.testing.expectEqual(@as(u32, 1), p.archived);
+        }
+    }
+    try std.testing.expectEqual(@as(u32, 2), active_total);
+    try std.testing.expectEqual(@as(u32, 1), archived_total);
+}

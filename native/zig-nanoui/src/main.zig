@@ -229,6 +229,7 @@ pub fn main(init: std.process.Init) !void {
         .min_width = 860,
         .min_height = 540,
         .theme = theme.dark(),
+        .title_bar = if (@import("builtin").os.tag == .macos) .hidden else .default,
         .content = .{ .view = nanoui.ui.View.init(&viewer, ui_app.ViewerApp.view) },
     });
 

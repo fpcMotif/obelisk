@@ -185,18 +185,63 @@ test "cli: buildDiagnosticsJson emits read-only WAL pragmas, counts, and sources
     }
 }
 
-// ============================================================================
-// 2. Sessions Workspace (`ui.Tester`, `1240x820`)
-// ============================================================================
+fn findMainTextContaining(t: *ui.Tester, needle: []const u8) ?ui.Rect {
+    for (t.ctx.nodes.items) |n| switch (n.content) {
+        .text => |tx| if (n.rect.x >= 225 and n.rect.y > 60 and std.mem.indexOf(u8, tx.str, needle) != null) return n.rect,
+        .icon, .image, .texture, .hole, .canvas, .none => {},
+    };
+    return null;
+}
 
-test "ui sessions: renders catalogue in order, filters by source and project pills, toggles Include untitled, and renders live FTS5 search snippets" {
+fn clickMainAndSync(t: *ui.Tester, needle: []const u8) !void {
+    const r = findMainTextContaining(t, needle) orelse return error.TextNotFound;
+    t.click(r.x + r.w / 2, r.y + r.h / 2);
+    t.frame();
+    t.settle(0.3);
+}
+
+fn openSessions(t: *ui.Tester, viewer: *ViewerApp) !void {
+    try std.testing.expect(t.shortcut(.{ .key = '1', .cmd = true }));
+    t.settle(0.3);
+    try std.testing.expectEqual(ui_app.Route.sessions, viewer.route);
+}
+
+fn revealAndClick(t: *ui.Tester, label: []const u8) !void {
+    try scrollDetailAndClick(t, label);
+    t.settle(0.3);
+}
+
+test "ported screen modules run their embedded tests" {
+    _ = @import("kit.zig");
+    _ = @import("format.zig");
+    _ = @import("source_catalog.zig");
+    _ = @import("shell.zig");
+    _ = @import("view_sessions.zig");
+    _ = @import("view_detail.zig");
+    _ = @import("markdown_parse.zig");
+    _ = @import("markdown_view.zig");
+    _ = @import("view_memory.zig");
+    _ = @import("activity_calc.zig");
+    _ = @import("activity_ledger.zig");
+    _ = @import("store_activity.zig");
+    _ = @import("view_activity.zig");
+    _ = @import("recap_data.zig");
+    _ = @import("recap_seals.zig");
+    _ = @import("recap_paint.zig");
+    _ = @import("recap_style.zig");
+    _ = @import("recap_cards.zig");
+    _ = @import("recap_export.zig");
+    _ = @import("view_recap.zig");
+    _ = @import("settings_io.zig");
+    _ = @import("view_settings.zig");
+}
+
+test "ui sessions: lists the catalogue in order, filters by source and project, reveals quiet sessions, and shows full-text search snippets" {
     const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-
     const dir_abs = try fixture_sql.tmpDirPathAlloc(gpa, &tmp);
     defer gpa.free(dir_abs);
-
     var resolved = try resolveIsolatedObeliskPaths(gpa, dir_abs);
     defer resolved.deinit(gpa);
     try fixture_sql.createSeededFixtureDb(gpa, resolved.db_path, .{});
@@ -208,78 +253,78 @@ test "ui sessions: renders catalogue in order, filters by source and project pil
     try initTester(gpa, &viewer, &t);
     defer t.deinit();
 
-    // 1. Default catalogue order (`COALESCE(ended_at, started_at) DESC`, quiet hidden: 7 titled sessions).
+    try std.testing.expectEqual(ui_app.Route.memory, viewer.route);
+    try clickAndSync(&t, "Sessions");
+    t.settle(0.3);
+    try std.testing.expectEqual(ui_app.Route.sessions, viewer.route);
     try std.testing.expect(t.hasText("Obelisk"));
-    try std.testing.expect(t.hasText("Read-Only WAL"));
-    try std.testing.expect(t.hasText("7 total"));
-    try std.testing.expect(!t.hasText("(untitled session)"));
+    try std.testing.expectEqual(@as(u32, 7), viewer.normal_total);
+    try std.testing.expectEqual(@as(u32, 2), viewer.quiet_total);
+    try std.testing.expect(t.hasText("2 quiet sessions hidden — untitled, likely tests or incomplete runs."));
+    try std.testing.expect(!t.hasText("(untitled)"));
 
-    const r_claude = findSidebarTextContaining(&t, "Audit SQLite WAL").?;
-    const r_agy = findSidebarTextContaining(&t, "Design sync-ready").?;
-    const r_codex = findSidebarTextContaining(&t, "Implement FTS5 safe").?;
+    const r_claude = findMainTextContaining(&t, "Audit SQLite WAL").?;
+    const r_agy = findMainTextContaining(&t, "Design sync-ready").?;
+    const r_codex = findMainTextContaining(&t, "Implement FTS5 safe").?;
     try std.testing.expect(r_claude.y < r_agy.y);
     try std.testing.expect(r_agy.y < r_codex.y);
 
-    // 2. Source filter pill (`codex` -> 1 titled session; `All` -> restores 7).
-    try clickAndSync(&t, "codex");
-    try std.testing.expect(t.hasText("1 total"));
+    try clickAndSync(&t, "All sources");
+    t.settle(0.3);
+    try clickAndSync(&t, "Codex");
+    t.settle(0.3);
+    try std.testing.expectEqualStrings("codex", viewer.selected_source.items);
+    try std.testing.expectEqual(@as(u32, 1), viewer.normal_total);
     try std.testing.expect(t.containsText("Implement FTS5 safe"));
-    try std.testing.expectEqual(@as(usize, 1), viewer.catalogue_page.rows.len);
+    try std.testing.expect(findMainTextContaining(&t, "Audit SQLite WAL") == null);
 
-    try clickAndSync(&t, "All");
-    try std.testing.expect(t.hasText("7 total"));
+    try clickAndSync(&t, "Codex");
+    t.settle(0.3);
+    try clickAndSync(&t, "All sources");
+    t.settle(0.3);
+    try std.testing.expectEqualStrings("", viewer.selected_source.items);
+    try std.testing.expectEqual(@as(u32, 7), viewer.normal_total);
 
-    // 3. Project filter pill (`pi-mono` -> 1 session; `All Projects` -> restores 7).
     try clickAndSync(&t, "pi-mono");
-    try std.testing.expect(t.hasText("1 total"));
+    t.settle(0.3);
+    try std.testing.expectEqualStrings("pi-mono", viewer.selected_project.items);
+    try std.testing.expectEqual(@as(u32, 1), viewer.normal_total);
     try std.testing.expect(t.containsText("Explore Pi tree branch"));
 
-    try clickAndSync(&t, "All Projects");
-    try std.testing.expect(t.hasText("7 total"));
+    try openSessions(&t, &viewer);
+    try std.testing.expectEqualStrings("", viewer.selected_project.items);
+    try std.testing.expectEqual(@as(u32, 7), viewer.normal_total);
 
-    // 4. Toggle `"Include untitled"` reveals quiet sessions (`9 total` + `(untitled session)` row).
-    try clickAndSync(&t, "Include untitled");
-    try std.testing.expect(viewer.include_quiet);
-    try std.testing.expect(t.hasText("9 total"));
-    // Scroll the left sessions virtual list to the bottom if needed so the oldest untitled rows mount.
-    if (!t.hasText("(untitled session)")) {
-        t.scroll(180, 500, -320);
-    }
-    try std.testing.expect(t.hasText("(untitled session)"));
+    try clickAndSync(&t, "Show all");
+    t.settle(0.3);
+    try std.testing.expect(viewer.show_quiet);
+    try std.testing.expect(t.hasText("2 SESSIONS · UNTITLED"));
+    try std.testing.expect(t.hasText("(untitled)"));
 
-    // Toggle `"Include untitled"` back off.
-    try clickAndSync(&t, "Include untitled");
-    try std.testing.expect(!viewer.include_quiet);
-    try std.testing.expect(t.hasText("7 total"));
+    try clickAndSync(&t, "Collapse");
+    t.settle(0.3);
+    try std.testing.expect(!viewer.show_quiet);
+    try std.testing.expect(!t.hasText("(untitled)"));
 
-    // 5. Live FTS5 search (`messages_fts`) via `⌘F` focus + typing: renders `FTS5` badge & `fts_snippet`.
     try std.testing.expect(t.shortcut(.{ .key = 'f', .cmd = true }));
     t.typeText("buildSafeFtsQuery");
-    t.frame();
-
-    try std.testing.expect(viewer.catalogue_page.used_fts);
-    try std.testing.expect(t.hasText("FTS5"));
-    try std.testing.expect(t.hasText("1 matching sessions"));
+    t.settle(0.3);
+    try std.testing.expect(viewer.search_is_fulltext);
+    try std.testing.expectEqual(@as(u32, 1), viewer.normal_total);
     try std.testing.expect(t.containsText("«buildSafeFtsQuery»"));
 
-    // Clear search restores full catalogue.
-    try clickAndSync(&t, "Clear");
-    try std.testing.expect(!viewer.catalogue_page.used_fts);
-    try std.testing.expect(t.hasText("7 total"));
+    viewer.clearQuery();
+    t.settle(0.3);
+    try std.testing.expect(!viewer.search_is_fulltext);
+    try std.testing.expectEqual(@as(u32, 7), viewer.normal_total);
 }
 
-// ============================================================================
-// 3. Session Detail Timeline (ADR 0007 Disclosures, Diffs, Subagents, Workflows)
-// ============================================================================
-
-test "ui session detail: expands Thinking, Skill Instructions, Tool Call commands and Unified Diffs, nested Subagent timeline, Workflow agents, and copies session ID to clipboard" {
+test "ui session detail: expands thinking, skill instructions, tool cards and diffs, opens the subagent timeline, and shows workflow agents" {
     const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-
     const dir_abs = try fixture_sql.tmpDirPathAlloc(gpa, &tmp);
     defer gpa.free(dir_abs);
-
     var resolved = try resolveIsolatedObeliskPaths(gpa, dir_abs);
     defer resolved.deinit(gpa);
     try fixture_sql.createSeededFixtureDb(gpa, resolved.db_path, .{});
@@ -291,73 +336,61 @@ test "ui session detail: expands Thinking, Skill Instructions, Tool Call command
     try initTester(gpa, &viewer, &t);
     defer t.deinit();
 
-    // `sess-claude-stage1` is selected as the newest session.
+    try openSessions(&t, &viewer);
+    try clickMainAndSync(&t, "Audit SQLite WAL");
+    try std.testing.expectEqual(ui_app.Route.session_detail, viewer.route);
     try std.testing.expectEqualStrings("sess-claude-stage1", viewer.selected_session_id.items);
     try std.testing.expect(t.containsText("Audit the Stage 1 SQLite WAL pragmas"));
     try std.testing.expect(t.containsText("I will update the WAL pragma configuration"));
     try std.testing.expect(!t.containsText("HIDDEN_ONLY_SENTINEL_TOKEN_W82"));
     try std.testing.expect(!t.containsText("SIDECHAIN_ONLY_TOKEN_S63"));
 
-    // 1. Copy ID writes exact session ID to `t.clipboard`.
-    try clickAndSync(&t, "Copy ID");
-    try std.testing.expectEqualStrings("sess-claude-stage1", t.clipboard.items);
-
-    // 2. Thinking disclosure starts collapsed, then reveals coalesced reasoning when clicked.
-    try std.testing.expect(t.hasText("Thinking"));
+    try std.testing.expect(t.hasText("THINKING"));
     try std.testing.expect(!t.containsText("Checking read-only WAL connection pragmas first."));
-    try scrollDetailAndClick(&t, "Thinking");
+    try revealAndClick(&t, "THINKING");
     try std.testing.expect(t.containsText("Checking read-only WAL connection pragmas first."));
     try std.testing.expect(t.containsText("Next I will patch store.zig"));
 
-    // 3. Expand `Edit` tool call card -> reveals `Unified Diff` (`+3` / `-2`, `+` & `-` lines) and tool output.
-    try std.testing.expect(!t.hasText("Unified Diff"));
-    try scrollDetailAndClick(&t, "Edit");
-    try std.testing.expect(t.hasText("Unified Diff"));
+    try std.testing.expect(!t.hasText("DIFF"));
+    try revealAndClick(&t, "Edit");
+    try std.testing.expect(t.hasText("DIFF"));
     try std.testing.expect(t.hasText("+3"));
-    try std.testing.expect(t.hasText("-2"));
-    try std.testing.expect(t.hasText("const busy_ms = 0;"));
-    try std.testing.expect(t.hasText("const busy_ms = 250;"));
-    try std.testing.expect(t.hasText("const temp_mem = true;"));
+    try std.testing.expect(t.hasText("−2"));
+    try std.testing.expect(t.containsText("const busy_ms = 0;"));
+    try std.testing.expect(t.containsText("const busy_ms = 250;"));
+    try std.testing.expect(t.containsText("const temp_mem = true;"));
     try std.testing.expect(t.containsText("Edited native/zig-nanoui/src/store.zig (+3 -2)"));
-    // Collapse `Edit` so lower cards stay compact in the scroll viewport.
-    try scrollDetailAndClick(&t, "Edit");
+    try revealAndClick(&t, "Edit");
+    try std.testing.expect(!t.hasText("DIFF"));
 
-    // 4. Expand `Bash` tool call card -> reveals `$ <command>` terminal block and test summary output.
-    try scrollDetailAndClick(&t, "Bash");
-    try std.testing.expect(t.hasText("$ zig build test --summary all"));
+    try revealAndClick(&t, "Bash");
+    try std.testing.expect(t.hasText("$"));
+    try std.testing.expect(t.hasText("Run headless Zig store tests"));
     try std.testing.expect(t.containsText("24/24 tests passed"));
-    try scrollDetailAndClick(&t, "Bash");
+    try revealAndClick(&t, "Bash");
 
-    // 5. Click `"Inspect Subagent Timeline"` -> loads and renders nested subagent messages inline.
-    try std.testing.expect(!t.containsText("Running pragma inspection in subagent."));
-    try scrollDetailAndClick(&t, "Inspect Subagent Timeline");
-    try std.testing.expect(t.hasText("Hide Subagent Timeline"));
-    try std.testing.expect(t.containsText("Running pragma inspection in subagent."));
-    try scrollDetailAndClick(&t, "Hide Subagent Timeline");
-
-    // 6. Expand `"Skill Instructions"` disclosure -> reveals attached `skill_md` markdown instructions.
     try std.testing.expect(!t.containsText("Adapter Review Skill"));
-    try scrollDetailAndClick(&t, "Skill Instructions");
+    try revealAndClick(&t, "SKILL.md");
     try std.testing.expect(t.containsText("Adapter Review Skill"));
     try std.testing.expect(t.containsText("Verify ADR 0007 canonical round-trip invariants."));
 
-    // 7. Verify attached Workflow card & phase agents (`stage1-gate`: `verify`/`schema-checker`, `bench`/`frame-bencher`).
-    if (!t.hasText("frame-bencher")) {
-        t.scroll(820, 460, -360);
-    }
-    try std.testing.expect(t.hasText("Workflow"));
     try std.testing.expect(t.hasText("stage1-gate"));
-    try std.testing.expect(t.hasText("completed"));
+    try std.testing.expect(t.hasText("COMPLETED"));
     try std.testing.expect(t.hasText("2 agents"));
     try std.testing.expect(t.hasText("schema-checker"));
     try std.testing.expect(t.hasText("frame-bencher"));
+
+    try std.testing.expect(!t.containsText("Running pragma inspection in subagent."));
+    try revealAndClick(&t, "View conversation →");
+    try std.testing.expectEqual(ui_app.Route.subagent, viewer.route);
+    try std.testing.expectEqualStrings("agent-claude-verifier", viewer.subagent_id.items);
+    try std.testing.expect(t.containsText("Running pragma inspection in subagent."));
+    try clickAndSync(&t, "← Back to session");
+    t.settle(0.3);
+    try std.testing.expectEqual(ui_app.Route.session_detail, viewer.route);
 }
 
-// ============================================================================
-// 4. Memories Workspace (Stock & Sync-Ready `id`, `body`, `updated_at`, `deleted_at`)
-// ============================================================================
-
-test "ui memories: inspects stock and sync-ready memories, toggles tombstones, searches memories_fts, and jumps to source session" {
+test "ui memories: inspects stock and sync-ready memories, lists archived ones, searches memories_fts, and jumps to source session" {
     const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -365,7 +398,6 @@ test "ui memories: inspects stock and sync-ready memories, toggles tombstones, s
     const dir_abs = try fixture_sql.tmpDirPathAlloc(gpa, &tmp);
     defer gpa.free(dir_abs);
 
-    // Part A: Stock `schema.sql` memories (`local_file`, `summary_fallback`, tombstones, FTS, jump to session)
     {
         const stock_dir = try std.fs.path.join(gpa, &.{ dir_abs, "stock-home" });
         defer gpa.free(stock_dir);
@@ -382,59 +414,54 @@ test "ui memories: inspects stock and sync-ready memories, toggles tombstones, s
         try initTester(gpa, &viewer, &t);
         defer t.deinit();
 
-        // Switch via top-bar tab click, then back via `⌘1`, then to Memories via `⌘2`.
-        try clickAndSync(&t, "Memories");
-        try std.testing.expectEqual(ui_app.Workspace.memories, viewer.workspace);
-
-        try std.testing.expect(t.shortcut(.{ .key = '1', .cmd = true }));
-        t.frame();
-        try std.testing.expectEqual(ui_app.Workspace.sessions, viewer.workspace);
-
+        try std.testing.expectEqual(ui_app.Route.memory, viewer.route);
+        try openSessions(&t, &viewer);
         try std.testing.expect(t.shortcut(.{ .key = '2', .cmd = true }));
-        t.frame();
-        try std.testing.expectEqual(ui_app.Workspace.memories, viewer.workspace);
+        t.settle(0.3);
+        try std.testing.expectEqual(ui_app.Route.memory, viewer.route);
+        try std.testing.expect(!viewer.show_archived);
 
-        // Verify sync-ready provenance inspector fields on `mem-local-wal` (`.local_file` markdown body).
         try std.testing.expectEqual(@as(usize, 2), viewer.memories.len);
-        try std.testing.expect(t.hasText("Sync Contract & Provenance"));
-        try std.testing.expect(t.hasText("mem-local-wal"));
-        try std.testing.expect(t.hasText("2026-12-17T09:16:00Z"));
-        try std.testing.expect(t.hasText("null (active)"));
-        try std.testing.expect(t.hasText("local markdown file"));
+        try std.testing.expect(!t.containsText("Superseded Pi branch"));
+
+        try clickMainAndSync(&t, "memory-stage1-wal-contract.md");
+        try std.testing.expectEqual(ui_app.Route.memory_detail, viewer.route);
+        try std.testing.expectEqualStrings("mem-local-wal", viewer.selected_memory_id.items);
         try std.testing.expect(t.containsText("Stage 1 WAL Read-Only Contract"));
         try std.testing.expect(t.containsText("SQLITE_OPEN_READONLY"));
-        try std.testing.expect(!t.hasText("Tombstoned"));
+        try clickAndSync(&t, "Provenance");
+        t.settle(0.3);
+        try std.testing.expect(t.hasText("mem-local-wal"));
+        try std.testing.expect(t.hasText("2026-12-17T09:16:00Z"));
+        try std.testing.expect(t.hasText("local markdown file"));
 
-        // Toggle `"Show tombstoned (deleted_at)"` -> reveals `mem-tombstoned-draft` and inspect its tombstone fields.
-        try clickAndSync(&t, "Show tombstoned (deleted_at)");
-        try std.testing.expect(viewer.include_deleted_memories);
-        try std.testing.expectEqual(@as(usize, 3), viewer.memories.len);
-        try std.testing.expect(t.hasText("Tombstoned"));
-
-        try clickContainingAndSync(&t, "Superseded Pi branch");
+        try clickAndSync(&t, "Archived");
+        t.settle(0.3);
+        try std.testing.expect(viewer.show_archived);
+        try std.testing.expectEqual(@as(usize, 1), viewer.memories.len);
+        try clickMainAndSync(&t, "Superseded Pi branch");
         try std.testing.expectEqualStrings("mem-tombstoned-draft", viewer.selected_memory_id.items);
         try std.testing.expect(t.hasText("2026-12-17T09:45:00Z"));
         try std.testing.expect(t.containsText("Superseded by ADR 0007 visibility contract"));
 
-        // Exercise `memories_fts` search via `⌘F` + typing `"forbids"` -> narrows list to `mem-remote-adr0007`.
+        try clickAndSync(&t, "Active");
+        t.settle(0.3);
         try std.testing.expect(t.shortcut(.{ .key = 'f', .cmd = true }));
         t.typeText("forbids");
-        t.frame();
+        t.settle(0.3);
 
         try std.testing.expectEqual(@as(usize, 1), viewer.memories.len);
         try std.testing.expectEqualStrings("mem-remote-adr0007", viewer.memories[0].id);
-        try clickContainingAndSync(&t, "ADR 0007 canonical");
+        try clickMainAndSync(&t, "ADR 0007 canonical");
         try std.testing.expectEqualStrings("mem-remote-adr0007", viewer.selected_memory_id.items);
         try std.testing.expect(t.hasText("summary fallback"));
 
-        // Click `"Jump to Source Session"` -> switches workspace back to `.sessions` with `sess-codex-fts` loaded!
-        try clickAndSync(&t, "Jump to Source Session");
-        try std.testing.expectEqual(ui_app.Workspace.sessions, viewer.workspace);
+        try clickMainAndSync(&t, "Implement FTS5 safe token quoting");
+        try std.testing.expectEqual(ui_app.Route.session_detail, viewer.route);
         try std.testing.expectEqualStrings("sess-codex-fts", viewer.selected_session_id.items);
-        try std.testing.expect(t.hasText("Implement FTS5 safe token quoting for zig-nanoui"));
+        try std.testing.expect(t.containsText("Implement FTS5 safe token quoting for zig-nanoui"));
     }
 
-    // Part B: Sync-ready `memories` schema (`body`, `updated_at`, `content_hash` inline columns)
     {
         const sync_dir = try std.fs.path.join(gpa, &.{ dir_abs, "sync-home" });
         defer gpa.free(sync_dir);
@@ -451,30 +478,28 @@ test "ui memories: inspects stock and sync-ready memories, toggles tombstones, s
         try initTester(gpa, &viewer, &t);
         defer t.deinit();
 
-        try std.testing.expect(t.shortcut(.{ .key = '2', .cmd = true }));
-        t.frame();
-
         try std.testing.expectEqual(@as(usize, 3), viewer.memories.len);
+        try std.testing.expectEqualStrings("mem-sync-pathless", viewer.memories[0].id);
+        const first = findMainTextContaining(&t, "/").?;
+        t.click(first.x + 120, first.y + first.h / 2);
+        t.frame();
+        t.settle(0.3);
         try std.testing.expectEqualStrings("mem-sync-pathless", viewer.selected_memory_id.items);
+        try std.testing.expect(t.containsText("Cross-Device Synced Memory"));
+        try clickAndSync(&t, "Provenance");
+        t.settle(0.3);
         try std.testing.expect(t.hasText("inline (sync-ready)"));
         try std.testing.expect(t.hasText("2026-12-17T11:00:00Z"));
         try std.testing.expect(t.hasText("sha256:4b227777d4dd1fc61c6f884f48641d02"));
-        try std.testing.expect(t.containsText("Cross-Device Synced Memory"));
     }
 }
-
-// ============================================================================
-// 5. Settings Workspace (`.metadata_never_index` & Async `obelisk --build`)
-// ============================================================================
 
 test "ui settings: renders WAL pragma diagnostics, creates .metadata_never_index guard, and runs async obelisk --build rebuild with store reopen" {
     const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-
     const dir_abs = try fixture_sql.tmpDirPathAlloc(gpa, &tmp);
     defer gpa.free(dir_abs);
-
     var resolved = try resolveIsolatedObeliskPaths(gpa, dir_abs);
     defer resolved.deinit(gpa);
     try fixture_sql.createSeededFixtureDb(gpa, resolved.db_path, .{});
@@ -486,32 +511,22 @@ test "ui settings: renders WAL pragma diagnostics, creates .metadata_never_index
     try initTester(gpa, &viewer, &t);
     defer t.deinit();
 
-    // 1. Switch to `Settings` and verify resolved `db_path` + read-only WAL pragma diagnostics.
     try clickAndSync(&t, "Settings");
-    try std.testing.expectEqual(ui_app.Workspace.settings, viewer.workspace);
+    t.settle(0.3);
+    try std.testing.expectEqual(ui_app.Route.settings, viewer.route);
+    try std.testing.expect(t.hasText("Data Sources"));
     try std.testing.expect(t.hasText(resolved.db_path));
     try std.testing.expect(t.hasText("Missing"));
-
-    // Scroll down slightly if needed to inspect all SQLite pragma rows.
-    if (!t.hasText("250 ms")) {
-        t.scroll(820, 460, -260);
-    }
     try std.testing.expect(t.hasText("wal"));
     try std.testing.expect(t.hasText("250 ms"));
     try std.testing.expect(t.hasText("-16000 KiB"));
     try std.testing.expect(t.hasText("2 (MEMORY)"));
 
-    // Scroll back to top of Settings for action buttons.
-    t.scroll(820, 460, 400);
-
-    // 2. Click `"Create .metadata_never_index"` -> creates file on disk & updates UI badge to Active.
     try std.testing.expect(!store.paths.hasMetadataNeverIndex(resolved.data_dir));
-    try scrollDetailAndClick(&t, "Create .metadata_never_index");
+    try revealAndClick(&t, "Create .metadata_never_index");
     try std.testing.expect(store.paths.hasMetadataNeverIndex(resolved.data_dir));
     try std.testing.expect(t.hasText("Active — Spotlight excluded"));
 
-    // 3. Commit an external WAL session row, run async `"Rebuild Index (obelisk --build)"` via
-    //    `viewer.rebuild_argv_override`, pump `Tester` until completion, and verify captured output + reopen!
     {
         var writer = try fixture_sql.WritableDb.openWal(gpa, resolved.db_path);
         defer writer.close();
@@ -524,8 +539,7 @@ test "ui settings: renders WAL pragma diagnostics, creates .metadata_never_index
     const custom_argv = [_][]const u8{ "/bin/sh", "-c", "echo 'Rebuilt 42 sessions'" };
     viewer.rebuild_argv_override = &custom_argv;
 
-    t.scroll(820, 460, 400);
-    try scrollDetailAndClick(&t, "Rebuild Index (obelisk --build)");
+    try revealAndClick(&t, "Rebuild Index (obelisk --build)");
 
     var spins: usize = 0;
     while (viewer.last_rebuild_ok == null and spins < 200) : (spins += 1) {
@@ -539,10 +553,6 @@ test "ui settings: renders WAL pragma diagnostics, creates .metadata_never_index
     try std.testing.expectEqual(@as(u32, 10), viewer.total_indexed_sessions);
 }
 
-// ============================================================================
-// 6. Missing DB Onboarding & Offscreen CPU Pixel Rasterization
-// ============================================================================
-
 test "ui onboarding and rasterizer: opens cleanly when obelisk.sqlite is missing and rasterizes populated frames to non-empty pixels" {
     const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -551,7 +561,6 @@ test "ui onboarding and rasterizer: opens cleanly when obelisk.sqlite is missing
     const dir_abs = try fixture_sql.tmpDirPathAlloc(gpa, &tmp);
     defer gpa.free(dir_abs);
 
-    // 1. Missing DB onboarding state (`obelisk.sqlite` does not exist yet).
     {
         const empty_dir = try std.fs.path.join(gpa, &.{ dir_abs, "fresh-install" });
         defer gpa.free(empty_dir);
@@ -568,16 +577,15 @@ test "ui onboarding and rasterizer: opens cleanly when obelisk.sqlite is missing
         defer t.deinit();
 
         try std.testing.expect(viewer.db_missing);
-        try std.testing.expect(t.hasText("No Index DB"));
+        try std.testing.expectEqual(ui_app.Route.sessions, viewer.route);
         try std.testing.expect(t.hasText("No Obelisk SQLite database found yet"));
 
-        // Navigating to Settings via onboarding button works cleanly without a database file.
         try clickAndSync(&t, "Open Settings");
-        try std.testing.expectEqual(ui_app.Workspace.settings, viewer.workspace);
+        t.settle(0.3);
+        try std.testing.expectEqual(ui_app.Route.settings, viewer.route);
         try std.testing.expect(t.hasText(fresh_paths.db_path));
     }
 
-    // 2. Full offscreen pixel rasterization (`t.render(gpa)`) on a populated frame with expanded diff.
     {
         const pop_dir = try std.fs.path.join(gpa, &.{ dir_abs, "populated" });
         defer gpa.free(pop_dir);
@@ -594,8 +602,10 @@ test "ui onboarding and rasterizer: opens cleanly when obelisk.sqlite is missing
         try initTester(gpa, &viewer, &t);
         defer t.deinit();
 
-        try scrollDetailAndClick(&t, "Thinking");
-        try scrollDetailAndClick(&t, "Edit");
+        try openSessions(&t, &viewer);
+        try clickMainAndSync(&t, "Audit SQLite WAL");
+        try revealAndClick(&t, "THINKING");
+        try revealAndClick(&t, "Edit");
 
         const pixels = try t.render(gpa);
         defer pixels.deinit(gpa);
@@ -604,7 +614,6 @@ test "ui onboarding and rasterizer: opens cleanly when obelisk.sqlite is missing
         try std.testing.expect(pixels.height >= 820);
         try std.testing.expectEqual(pixels.width * pixels.height * 4, pixels.bytes.len);
 
-        // Verify the rasterized BGRA buffer contains painted UI geometry & glyphs beyond a flat canvas fill.
         const bg0 = pixels.bytes[0..4];
         var differing_pixels: usize = 0;
         var px_idx: usize = 4;
@@ -617,14 +626,12 @@ test "ui onboarding and rasterizer: opens cleanly when obelisk.sqlite is missing
     }
 }
 
-test "ui resilience: >200-turn timeline windowing, >20-line tool output disclosure, slash search shortcut, and Light/Dark theme switch" {
+test "ui resilience: a 225-turn timeline mounts only the rows near the viewport, long tool output and raw input open, and slash focuses search" {
     const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-
     const dir_abs = try fixture_sql.tmpDirPathAlloc(gpa, &tmp);
     defer gpa.free(dir_abs);
-
     var resolved = try resolveIsolatedObeliskPaths(gpa, dir_abs);
     defer resolved.deinit(gpa);
     try fixture_sql.createSeededFixtureDb(gpa, resolved.db_path, .{});
@@ -681,43 +688,33 @@ test "ui resilience: >200-turn timeline windowing, >20-line tool output disclosu
     try initTester(gpa, &viewer, &t);
     defer t.deinit();
 
-    // 1. `sess-long-225` is auto-selected as newest; verify >200-turn windowing controls!
+    try openSessions(&t, &viewer);
+    try clickMainAndSync(&t, "Large 225-turn stress session");
     try std.testing.expectEqualStrings("sess-long-225", viewer.selected_session_id.items);
-    try std.testing.expect(t.hasText("Showing turns 1–100 of 225"));
+    try std.testing.expect(t.containsText("/ 225"));
+    try std.testing.expect(t.hasText("Turn payload #1"));
+    try std.testing.expect(!t.hasText("Turn payload #225"));
+    try std.testing.expect(!t.hasText("Turn payload #120"));
 
-    // Expand `Bash` tool call on turn #2 -> >20-line output shows `"Show full output"` button & `"Raw input_json"`.
-    try scrollDetailAndClick(&t, "Bash");
-    try std.testing.expect(t.hasText("Show full output"));
     try std.testing.expect(!t.containsText("out-line-26"));
-
-    try scrollDetailAndClick(&t, "Show full output");
+    try revealAndClick(&t, "Bash");
     try std.testing.expect(t.containsText("out-line-26"));
-
-    try scrollDetailAndClick(&t, "Raw input_json");
+    try std.testing.expect(!t.containsText("\"command\""));
+    try revealAndClick(&t, "{ } Raw");
+    try std.testing.expect(t.containsText("\"command\""));
     try std.testing.expect(t.containsText("seq 1 26"));
 
-    // Jump across timeline windows (`Next 100` -> `101–200`, `Latest` -> `126–225`, `First` -> `1–100`).
-    try clickAndSync(&t, "Next 100");
-    try std.testing.expect(t.hasText("Showing turns 101–200 of 225"));
+    t.scroll(820, 460, -1000000);
+    t.settle(0.5);
+    try std.testing.expect(t.hasText("225 / 225"));
+    try std.testing.expect(t.hasText("Turn payload #225"));
+    try std.testing.expect(!t.hasText("Turn payload #1"));
 
-    try clickAndSync(&t, "Latest");
-    try std.testing.expect(t.hasText("Showing turns 126–225 of 225"));
-    try std.testing.expect(t.containsText("Turn payload #225"));
-
-    try clickAndSync(&t, "First");
-    try std.testing.expect(t.hasText("Showing turns 1–100 of 225"));
-
-    // 2. Light / Dark theme toggle switches `c.theme.dark` cleanly.
-    try std.testing.expect(!viewer.light_mode);
-    try clickAndSync(&t, "Light");
-    try std.testing.expect(viewer.light_mode);
-    try std.testing.expect(!t.ctx.theme.dark);
-    try clickAndSync(&t, "Dark");
-    try std.testing.expect(!viewer.light_mode);
-    try std.testing.expect(t.ctx.theme.dark);
-
-    // 3. Pressing `'/'` when unfocused focuses the session search input without inserting a stray `'/'`.
+    try openSessions(&t, &viewer);
     t.typeText("/");
     t.frame();
-    try std.testing.expectEqualStrings("", viewer.session_search_buf.text());
+    try std.testing.expectEqualStrings("", viewer.search_buf.text());
+    t.typeText("stress");
+    t.settle(0.3);
+    try std.testing.expectEqualStrings("stress", viewer.search_buf.text());
 }

@@ -1328,13 +1328,13 @@ pub const Store = struct {
         }
     }
 
-    fn ensureHandle(self: *Store) StoreError!*c.sqlite3 {
+    pub fn ensureHandle(self: *Store) StoreError!*c.sqlite3 {
         if (self.db) |h| return h;
         self.setErrorText("store handle is closed");
         return error.SqliteOpenFailed;
     }
 
-    fn prepareSql(self: *Store, sql: []const u8) StoreError!*c.sqlite3_stmt {
+    pub fn prepareSql(self: *Store, sql: []const u8) StoreError!*c.sqlite3_stmt {
         const handle = try self.ensureHandle();
         var stmt: ?*c.sqlite3_stmt = null;
         const rc = c.sqlite3_prepare_v2(handle, sql.ptr, @intCast(sql.len), &stmt, null);
@@ -1345,7 +1345,7 @@ pub const Store = struct {
         return stmt.?;
     }
 
-    fn stepRow(self: *Store, stmt: *c.sqlite3_stmt) StoreError!bool {
+    pub fn stepRow(self: *Store, stmt: *c.sqlite3_stmt) StoreError!bool {
         const handle = try self.ensureHandle();
         const rc = c.sqlite3_step(stmt);
         if (rc == c.SQLITE_ROW) return true;
@@ -1354,7 +1354,7 @@ pub const Store = struct {
         return error.SqliteStepFailed;
     }
 
-    fn bindText(self: *Store, stmt: *c.sqlite3_stmt, idx: c_int, val: []const u8) StoreError!void {
+    pub fn bindText(self: *Store, stmt: *c.sqlite3_stmt, idx: c_int, val: []const u8) StoreError!void {
         const handle = try self.ensureHandle();
         const ptr: [*c]const u8 = if (val.len == 0) "" else val.ptr;
         const rc = c.sqlite3_bind_text(stmt, idx, ptr, @intCast(val.len), c.SQLITE_TRANSIENT);
@@ -1364,7 +1364,7 @@ pub const Store = struct {
         }
     }
 
-    fn bindInt64(self: *Store, stmt: *c.sqlite3_stmt, idx: c_int, val: i64) StoreError!void {
+    pub fn bindInt64(self: *Store, stmt: *c.sqlite3_stmt, idx: c_int, val: i64) StoreError!void {
         const handle = try self.ensureHandle();
         const rc = c.sqlite3_bind_int64(stmt, idx, val);
         if (rc != c.SQLITE_OK) {
@@ -1373,7 +1373,7 @@ pub const Store = struct {
         }
     }
 
-    fn colSliceRaw(stmt: *c.sqlite3_stmt, col: c_int) ?[]const u8 {
+    pub fn colSliceRaw(stmt: *c.sqlite3_stmt, col: c_int) ?[]const u8 {
         if (c.sqlite3_column_type(stmt, col) == c.SQLITE_NULL) return null;
         const ptr = c.sqlite3_column_text(stmt, col) orelse return "";
         const len_c = c.sqlite3_column_bytes(stmt, col);
@@ -1381,12 +1381,12 @@ pub const Store = struct {
         return ptr[0..@intCast(len_c)];
     }
 
-    fn colDupeOpt(arena: std.mem.Allocator, stmt: *c.sqlite3_stmt, col: c_int) std.mem.Allocator.Error!?[]const u8 {
+    pub fn colDupeOpt(arena: std.mem.Allocator, stmt: *c.sqlite3_stmt, col: c_int) std.mem.Allocator.Error!?[]const u8 {
         const raw = colSliceRaw(stmt, col) orelse return null;
         return try arena.dupe(u8, raw);
     }
 
-    fn colDupeOrEmpty(arena: std.mem.Allocator, stmt: *c.sqlite3_stmt, col: c_int) std.mem.Allocator.Error![]const u8 {
+    pub fn colDupeOrEmpty(arena: std.mem.Allocator, stmt: *c.sqlite3_stmt, col: c_int) std.mem.Allocator.Error![]const u8 {
         const raw = colSliceRaw(stmt, col) orelse return "";
         if (raw.len == 0) return "";
         return try arena.dupe(u8, raw);
@@ -1403,12 +1403,12 @@ pub const Store = struct {
         return c.sqlite3_column_int64(stmt, col);
     }
 
-    fn colInt64(stmt: *c.sqlite3_stmt, col: c_int) i64 {
+    pub fn colInt64(stmt: *c.sqlite3_stmt, col: c_int) i64 {
         if (c.sqlite3_column_type(stmt, col) == c.SQLITE_NULL) return 0;
         return c.sqlite3_column_int64(stmt, col);
     }
 
-    fn querySingleInt64(self: *Store, sql: []const u8) StoreError!i64 {
+    pub fn querySingleInt64(self: *Store, sql: []const u8) StoreError!i64 {
         const stmt = try self.prepareSql(sql);
         defer _ = c.sqlite3_finalize(stmt);
         if (try self.stepRow(stmt)) {
@@ -1510,6 +1510,38 @@ pub const Store = struct {
         return @intCast(@max(0, try self.querySingleInt64("SELECT COUNT(*) FROM memories WHERE deleted_at IS NULL;")));
     }
 
+    pub fn countArchivedMemories(self: *Store) StoreError!u32 {
+        _ = try self.ensureHandle();
+        if (!self.has_memories_table) return 0;
+        return @intCast(@max(0, try self.querySingleInt64("SELECT COUNT(*) FROM memories WHERE deleted_at IS NOT NULL;")));
+    }
+
+    pub fn listMemoryProjects(
+        self: *Store,
+        arena: std.mem.Allocator,
+    ) StoreError![]const types.MemoryProjectCount {
+        _ = try self.ensureHandle();
+        if (!self.has_memories_table) return &.{};
+        const stmt = try self.prepareSql(
+            \\SELECT project, SUM(deleted_at IS NULL), SUM(deleted_at IS NOT NULL)
+            \\FROM memories
+            \\WHERE project IS NOT NULL AND project != ''
+            \\GROUP BY project
+            \\ORDER BY project ASC
+        );
+        defer _ = c.sqlite3_finalize(stmt);
+        var list: std.ArrayList(types.MemoryProjectCount) = .empty;
+        errdefer list.deinit(arena);
+        while (try self.stepRow(stmt)) {
+            try list.append(arena, .{
+                .project = try colDupeOrEmpty(arena, stmt, 0),
+                .active = @intCast(@max(0, colInt64(stmt, 1))),
+                .archived = @intCast(@max(0, colInt64(stmt, 2))),
+            });
+        }
+        return try list.toOwnedSlice(arena);
+    }
+
     pub fn listSources(
         self: *Store,
         arena: std.mem.Allocator,
@@ -1550,7 +1582,7 @@ pub const Store = struct {
         if (!self.has_sessions_table) return &.{};
 
         const src_filter = isEffectiveFilter(source);
-        const proj_path_expr = if (self.sessions_has_project_path) "MAX(project_path)" else "NULL";
+        const proj_path_expr = if (self.sessions_has_project_path) "project_path" else "NULL";
 
         const sql = if (src_filter != null)
             try arena.print(
@@ -1638,7 +1670,7 @@ pub const Store = struct {
             return self.listCataloguePlain(arena, filter, null);
         }
 
-        if (!self.has_messages_fts or !self.has_messages_table) {
+        if (filter.metadata_only or !self.has_messages_fts or !self.has_messages_table) {
             return self.listCataloguePlain(arena, filter, trimmed_q);
         }
 
@@ -1700,7 +1732,9 @@ pub const Store = struct {
             try bind_vals.append(arena, pf);
             try where_buf.appendSlice(arena, try arena.print(" AND s.project = ?{d}", .{bind_vals.items.len}));
         }
-        if (!filter.include_quiet) {
+        if (filter.quiet_only) {
+            try where_buf.appendSlice(arena, " AND (s.title IS NULL OR s.title = '')");
+        } else if (!filter.include_quiet) {
             try where_buf.appendSlice(arena, " AND s.title IS NOT NULL AND s.title != ''");
         }
         if (like_query) |lq| {
@@ -1787,7 +1821,9 @@ pub const Store = struct {
             try bind_vals.append(arena, pf);
             try extra_where.appendSlice(arena, try arena.print(" AND s.project = ?{d}", .{bind_vals.items.len}));
         }
-        if (!filter.include_quiet) {
+        if (filter.quiet_only) {
+            try extra_where.appendSlice(arena, " AND (s.title IS NULL OR s.title = '')");
+        } else if (!filter.include_quiet) {
             try extra_where.appendSlice(arena, " AND s.title IS NOT NULL AND s.title != ''");
         }
 
@@ -2705,7 +2741,9 @@ pub const Store = struct {
         defer bind_vals.deinit(arena);
 
         try bind_vals.append(arena, fts_expr);
-        if (!filter.include_deleted) {
+        if (filter.deleted_only) {
+            try where_extra.appendSlice(arena, " AND m.deleted_at IS NOT NULL");
+        } else if (!filter.include_deleted) {
             try where_extra.appendSlice(arena, " AND m.deleted_at IS NULL");
         }
         if (isEffectiveFilter(filter.project)) |pf| {
@@ -2771,7 +2809,9 @@ pub const Store = struct {
         defer bind_vals.deinit(arena);
 
         try where_buf.appendSlice(arena, "WHERE 1=1");
-        if (!filter.include_deleted) {
+        if (filter.deleted_only) {
+            try where_buf.appendSlice(arena, " AND m.deleted_at IS NOT NULL");
+        } else if (!filter.include_deleted) {
             try where_buf.appendSlice(arena, " AND m.deleted_at IS NULL");
         }
         if (isEffectiveFilter(filter.project)) |pf| {
@@ -2801,10 +2841,11 @@ pub const Store = struct {
             }
         }
 
+        const dir = if (filter.descending) "DESC" else "ASC";
         const order_expr = if (self.memories_has_updated_at)
-            "COALESCE(NULLIF(m.updated_at, ''), m.deleted_at, m.created_at, '') DESC, m.id DESC"
+            try arena.print("COALESCE(NULLIF(m.updated_at, ''), m.deleted_at, m.created_at, '') {s}, m.id {s}", .{ dir, dir })
         else
-            "COALESCE(m.created_at, '') DESC, m.id DESC";
+            try arena.print("COALESCE(m.created_at, '') {s}, m.id {s}", .{ dir, dir });
 
         const limit_idx = bind_vals.items.len + 1;
         const sql = try arena.print(
