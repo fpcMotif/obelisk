@@ -216,7 +216,7 @@ fn requestBrowse(app: *ViewerApp, c: *ui.Context, st: *State, key: []const u8) v
     st.browse_gpa = app.gpa;
     State.replaceOwned(&st.browse_key, app.gpa, key);
     if (c.waker) |w| st.waker = .{ .ctx = w.ctx, .wake = w.wake };
-    nanoui.App.soon(st, browseCallback);
+    if (@hasDecl(nanoui.App, "soon")) nanoui.App.soon(st, browseCallback) else nanoui.App.after(0, st, browseCallback);
     c.changed = true;
 }
 

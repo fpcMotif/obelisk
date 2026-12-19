@@ -658,8 +658,7 @@ const Renderer = struct {
                 const style = textStyle(sp);
                 for (inl.segs) |seg| {
                     const b = build(a, seg, inl.links, sp, "") catch continue;
-                    const one = c.text.oneLine(b.text, style, b.spans, 1e6);
-                    const w: f32 = if (one) |ln| ln.width else 0;
+                    const w = lineWidth(c, b.text, style, b.spans);
                     maxw[j] = @max(maxw[j], w);
                     var word_max: f32 = 0;
                     var words = std.mem.tokenizeAny(u8, b.text, " \n");
@@ -758,9 +757,17 @@ fn prefixWidth(c: *ui.Context, b: Built, style: ui.TextStyle, from: usize, to: u
     const piece = b.text[from..to];
     const trimmed = std.mem.trimEnd(u8, piece, " ");
     const trailing = piece.len - trimmed.len;
-    const one = c.text.oneLine(trimmed, style, shifted.items, 1e6);
-    const w: f32 = if (one) |ln| ln.width else 0;
+    const w = lineWidth(c, trimmed, style, shifted.items);
     return w + @as(f32, @floatFromInt(trailing)) * c.text.width(" ", style);
+}
+
+fn lineWidth(c: *ui.Context, s: []const u8, style: ui.TextStyle, spans: []const ui.Span) f32 {
+    if (@hasDecl(@TypeOf(c.text.*), "oneLine")) {
+        const one = c.text.oneLine(s, style, spans, 1e6);
+        return if (one) |ln| ln.width else 0;
+    }
+    const lines = c.text.wrapAttributed(s, style, spans, 1e6);
+    return if (lines.len == 1) lines[0].width else 0;
 }
 
 pub fn renderDoc(c: *ui.Context, doc: *const Doc, opts: Options) void {
