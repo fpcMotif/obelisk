@@ -116,6 +116,41 @@ fn resolveExeFromEnvMap(
     return null;
 }
 
+fn appendInstallDir(
+    gpa: std.mem.Allocator,
+    path: *std.ArrayList(u8),
+    comptime fmt: []const u8,
+    value: ?[]const u8,
+) std.mem.Allocator.Error!void {
+    const v = value orelse return;
+    if (v.len == 0) return;
+    const dir = try std.fmt.allocPrint(gpa, fmt, .{v});
+    defer gpa.free(dir);
+    if (path.items.len > 0) try path.append(gpa, ':');
+    try path.appendSlice(gpa, dir);
+}
+
+fn cloneEnvWithInstallDirs(
+    gpa: std.mem.Allocator,
+    env_map: *const std.process.Environ.Map,
+) std.mem.Allocator.Error!std.process.Environ.Map {
+    var cloned = std.process.Environ.Map.init(gpa);
+    errdefer cloned.deinit();
+    for (env_map.keys(), env_map.values()) |k, v| try cloned.put(k, v);
+
+    var path: std.ArrayList(u8) = .empty;
+    defer path.deinit(gpa);
+    const home = env_map.get("HOME");
+    try path.appendSlice(gpa, env_map.get("PATH") orelse "");
+    try appendInstallDir(gpa, &path, "{s}/.nix-profile/bin", home);
+    try appendInstallDir(gpa, &path, "/etc/profiles/per-user/{s}/bin", env_map.get("USER"));
+    try appendInstallDir(gpa, &path, "{s}", "/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:/usr/local/bin");
+    try appendInstallDir(gpa, &path, "{s}/.local/bin", home);
+    try appendInstallDir(gpa, &path, "{s}/.bun/bin", home);
+    try cloned.put("PATH", path.items);
+    return cloned;
+}
+
 fn appendBounded(
     gpa: std.mem.Allocator,
     dest: *std.ArrayList(u8),
@@ -148,7 +183,11 @@ pub fn runRebuildSync(
     else
         default_argv;
 
-    const resolved_exe = try resolveExeFromEnvMap(gpa, io, base_argv[0], env_map);
+    var child_env: ?std.process.Environ.Map = if (env_map) |src| try cloneEnvWithInstallDirs(gpa, src) else null;
+    defer if (child_env) |*m| m.deinit();
+    const child_env_ptr: ?*const std.process.Environ.Map = if (child_env) |*m| m else null;
+
+    const resolved_exe = try resolveExeFromEnvMap(gpa, io, base_argv[0], child_env_ptr);
     defer if (resolved_exe) |p| gpa.free(p);
 
     var effective_argv_list: std.ArrayList([]const u8) = .empty;
@@ -162,7 +201,7 @@ pub fn runRebuildSync(
 
     var child = std.process.spawn(io, .{
         .argv = effective_argv,
-        .environ_map = env_map,
+        .environ_map = child_env_ptr,
         .stdin = .ignore,
         .stdout = .pipe,
         .stderr = .pipe,
@@ -589,6 +628,38 @@ test "runRebuildSync resolves default obelisk command from custom PATH in env_ma
     try std.testing.expect(res.ok);
     try std.testing.expect(std.mem.indexOf(u8, res.stdout, "mock obelisk args:--build") != null);
     try std.testing.expect(std.mem.indexOf(u8, res.stdout, tmp_abs) != null);
+}
+
+test "runRebuildSync finds obelisk in a Nix profile when PATH is the Finder default" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, ".nix-profile/bin");
+    try tmp.dir.writeFile(io, .{
+        .sub_path = ".nix-profile/bin/obelisk",
+        .data = "#!/bin/sh\necho \"args:$* path:$PATH\"\n",
+        .flags = .{ .permissions = .fromMode(0o755) },
+    });
+
+    var home_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const home = home_buf[0..try tmp.dir.realPath(io, &home_buf)];
+
+    var env_map = std.process.Environ.Map.init(gpa);
+    defer env_map.deinit();
+    try env_map.put("HOME", home);
+    try env_map.put("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+
+    var res = try runRebuildSync(gpa, io, null, &env_map);
+    defer res.deinit(gpa);
+
+    try std.testing.expect(res.ok);
+    const expected = try std.fmt.allocPrint(gpa, "args:--build path:/usr/bin:/bin:/usr/sbin:/sbin:{s}/.nix-profile/bin:", .{home});
+    defer gpa.free(expected);
+    try std.testing.expect(std.mem.startsWith(u8, res.stdout, expected));
+    try std.testing.expectEqualStrings("/usr/bin:/bin:/usr/sbin:/sbin", env_map.get("PATH").?);
 }
 
 test "RebuildJob runs asynchronously on background thread and fires waker once" {

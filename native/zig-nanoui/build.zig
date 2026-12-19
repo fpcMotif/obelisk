@@ -118,6 +118,8 @@ pub fn build(b: *std.Build) void {
     });
     store_unit_tests.root_module.linkSystemLibrary("sqlite3", .{});
 
+    const store_inline_tests = b.addTest(.{ .root_module = store_mod });
+
     // 2. Full application + headless nanoui.ui.Tester frame tests.
     const app_tests_mod = b.createModule(.{
         .root_source_file = b.path("src/tests.zig"),
@@ -135,6 +137,7 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run headless store, fixture DB, and UI tests");
     test_step.dependOn(&b.addRunArtifact(store_unit_tests).step);
+    test_step.dependOn(&b.addRunArtifact(store_inline_tests).step);
     test_step.dependOn(&b.addRunArtifact(app_tests).step);
 }
 

@@ -1180,6 +1180,34 @@ pub const Store = struct {
             return error.DatabaseNotFound;
         }
 
+        self.openConnection() catch |err| {
+            const helper = self.openWalSidecarHelper() orelse return err;
+            defer _ = c.sqlite3_close_v2(helper);
+            self.last_err_len = 0;
+            self.resetSchemaFlags();
+            try self.openConnection();
+        };
+    }
+
+    fn openWalSidecarHelper(self: *const Store) ?*c.sqlite3 {
+        var shm_buf: [paths.max_fs_path + 5]u8 = undefined;
+        const shm_z = std.mem.printSentinel(&shm_buf, "{s}-shm", .{self.dbPath()}, 0) catch return null;
+        if (paths.statPathZ(shm_z.ptr) != null) return null;
+
+        var raw_db: ?*c.sqlite3 = null;
+        const open_flags = c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_NOMUTEX;
+        const open_rc = c.sqlite3_open_v2(self.dbPathZ().ptr, &raw_db, open_flags, null);
+        if (open_rc == c.SQLITE_OK and
+            c.sqlite3_exec(raw_db, "SELECT 1 FROM sqlite_master LIMIT 1;", null, null, null) == c.SQLITE_OK)
+        {
+            return raw_db;
+        }
+        if (raw_db) |h| _ = c.sqlite3_close_v2(h);
+        return null;
+    }
+
+    fn openConnection(self: *Store) StoreError!void {
+        const path_z = self.dbPathZ();
         var raw_db: ?*c.sqlite3 = null;
         const open_flags = c.SQLITE_OPEN_READONLY | c.SQLITE_OPEN_NOMUTEX;
         const rc = c.sqlite3_open_v2(path_z.ptr, &raw_db, open_flags, null);
@@ -3012,6 +3040,28 @@ test "openReadOnly missing DB, pragmas, WAL and DELETE journal modes, reopen, an
     defer store_del.close();
     const diag_del = try store_del.diagnostics(arena, del_fixture.dirPath());
     try std.testing.expectEqualStrings("delete", diag_del.journal_mode);
+}
+
+test "openReadOnly opens a cleanly closed WAL database whose sidecar files are gone" {
+    const gpa = std.testing.allocator;
+    var fixture = try TempTestDb.create(true, "INSERT INTO sessions (id, source) VALUES ('s1', 'claude');");
+    defer fixture.cleanup();
+
+    fixture.tmp.dir.deleteFile(std.testing.io, "obelisk.sqlite-wal") catch |err| switch (err) {
+        error.FileNotFound => {},
+        else => return err,
+    };
+    fixture.tmp.dir.deleteFile(std.testing.io, "obelisk.sqlite-shm") catch |err| switch (err) {
+        error.FileNotFound => {},
+        else => return err,
+    };
+
+    var store = try Store.openReadOnly(gpa, fixture.dbPath(), .{});
+    defer store.close();
+
+    try std.testing.expectEqual(@as(i64, 1), try store.querySingleInt64("SELECT COUNT(*) FROM sessions;"));
+    try std.testing.expectEqual(@as(c_int, 1), c.sqlite3_db_readonly(store.db, "main"));
+    try std.testing.expect(c.sqlite3_exec(store.db, "DELETE FROM sessions;", null, null, null) != c.SQLITE_OK);
 }
 
 test "buildSafeFtsQuery, listCatalogue, and searchMessages with raw -> safe AND -> safe OR fallback" {
