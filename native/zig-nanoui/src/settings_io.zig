@@ -182,7 +182,7 @@ test "setKey handles plain keys, null deletion, copilot defaults and editions" {
 }
 
 test "save writes atomically, keeps unknown keys and leaves no temp file" {
-    var tmp = std.testing.tmpDir(.{});
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();
