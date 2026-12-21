@@ -10,7 +10,7 @@ on:
       - 'native/effectui/**'
       - '.github/workflows/effectui.yml'
   pull_request:
-    branches: [effectui]
+    branches: [main, effectui]
     paths:
       - 'native/effectui/**'
       - '.github/workflows/effectui.yml'
@@ -20,10 +20,28 @@ permissions:
   contents: read
 
 concurrency:
-  group: effectui-${{ github.workflow }}-${{ github.ref }}
+  group: effectui-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  typescript-portable:
+    name: Portable Effect UI + Bun SQLite Suites (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.2.14'
+
+      - name: Install dependencies, typecheck, test, and verify bundle parity
+        working-directory: native/effectui
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run typecheck
+          bun test
+
   macos:
     name: EffectUI (macOS 15 + Universal arm64/x86_64)
     runs-on: macos-15-intel
