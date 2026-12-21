@@ -13,7 +13,7 @@ var targets: [Target] = []
 packageDependencies.append(
     .package(
         url: "https://github.com/TelegramMessenger/Loom.git",
-        revision: "32d4775ca011780df03296be826610be660522a7"
+        revision: "4c2e4378dc6f73f08a64c0dfeab6c203bed37271"
     )
 )
 appDependencies.append(contentsOf: [

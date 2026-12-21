@@ -389,7 +389,7 @@ final class LoomBridge: @unchecked Sendable {
                     }
                     let bridgeArgs = args.map(LoomValueConverter.toBridgeValue)
                     let callBox = UncheckedSendable(value: call)
-                    targetQueue.async {
+                    targetQueue.async { [weak watcher] in
                         if callBox.value.isCancelled { return }
                         do {
                             let bridgeReply = try dispatcher.invoke(fullName, args: bridgeArgs)

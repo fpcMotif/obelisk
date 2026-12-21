@@ -385,7 +385,7 @@ enum MacOSAppHost {
             delegate.window = window
 
             delegate.appearanceObservation = app.observe(\.effectiveAppearance, options: [.new]) { [weak delegate] _, _ in
-                Task { @MainActor in
+                Task { @MainActor [weak delegate] in
                     delegate?.applyCurrentAppearance()
                 }
             }
