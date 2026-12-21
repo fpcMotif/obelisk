@@ -6,13 +6,13 @@ name: Rust GPUI Native Viewer
 on:
   workflow_dispatch:
   push:
-    branches: [rust-gpui]
+    branches: [main, rust-gpui]
     paths: &rust-gpui-paths
       - '.github/workflows/rust-gpui-macos.yml'
       - 'native/rust-gpui/**'
       - 'packages/core/src/schema.sql'
   pull_request:
-    branches: [rust-gpui]
+    branches: [main, rust-gpui]
     paths: *rust-gpui-paths
 
 permissions:
