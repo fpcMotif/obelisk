@@ -1,0 +1,279 @@
+{
+  "ffi_format": 7,
+  "libraries": ["./dist/libobelisk_shim.a"],
+  "system_libraries": ["objc", "sqlite3"],
+  "frameworks": ["AppKit", "CoreServices", "Foundation"],
+  "functions": [
+    {
+      "name": "ffi_sqlite_open_readonly",
+      "symbol": "ob_sqlite_open_readonly",
+      "params": ["string"],
+      "returns": "pointer"
+    },
+    {
+      "name": "ffi_sqlite_close",
+      "symbol": "ob_sqlite_close",
+      "params": ["pointer"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_sqlite_last_error",
+      "symbol": "ob_sqlite_last_error",
+      "params": [
+        {
+          "callback": {
+            "id": "cb",
+            "params": ["string", { "context": "cb" }],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        { "context": "cb" }
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_sqlite_pragma_int64",
+      "symbol": "ob_sqlite_pragma_int64",
+      "params": ["pointer", "string"],
+      "returns": "i64"
+    },
+    {
+      "name": "ffi_sqlite_prepare",
+      "symbol": "ob_sqlite_prepare",
+      "params": ["pointer", "string"],
+      "returns": "pointer"
+    },
+    {
+      "name": "ffi_sqlite_bind_text",
+      "symbol": "ob_sqlite_bind_text",
+      "params": ["pointer", "i32", "string"],
+      "returns": "i32"
+    },
+    {
+      "name": "ffi_sqlite_bind_int64",
+      "symbol": "ob_sqlite_bind_int64",
+      "params": ["pointer", "i32", "i64"],
+      "returns": "i32"
+    },
+    {
+      "name": "ffi_sqlite_bind_null",
+      "symbol": "ob_sqlite_bind_null",
+      "params": ["pointer", "i32"],
+      "returns": "i32"
+    },
+    {
+      "name": "ffi_sqlite_step",
+      "symbol": "ob_sqlite_step",
+      "params": ["pointer"],
+      "returns": "i32"
+    },
+    {
+      "name": "ffi_sqlite_reset",
+      "symbol": "ob_sqlite_reset",
+      "params": ["pointer"],
+      "returns": "i32"
+    },
+    {
+      "name": "ffi_sqlite_finalize",
+      "symbol": "ob_sqlite_finalize",
+      "params": ["pointer"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_sqlite_column_type",
+      "symbol": "ob_sqlite_column_type",
+      "params": ["pointer", "i32"],
+      "returns": "i32"
+    },
+    {
+      "name": "ffi_sqlite_column_int64",
+      "symbol": "ob_sqlite_column_int64",
+      "params": ["pointer", "i32"],
+      "returns": "i64"
+    },
+    {
+      "name": "ffi_sqlite_column_double",
+      "symbol": "ob_sqlite_column_double",
+      "params": ["pointer", "i32"],
+      "returns": "f64"
+    },
+    {
+      "name": "ffi_sqlite_column_text",
+      "symbol": "ob_sqlite_column_text",
+      "params": [
+        "pointer",
+        "i32",
+        {
+          "callback": {
+            "id": "cb",
+            "params": ["string", { "context": "cb" }],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        { "context": "cb" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "ffi_platform_is_macos",
+      "symbol": "ob_platform_is_macos",
+      "params": [],
+      "returns": "bool"
+    },
+    {
+      "name": "ffi_reveal_file",
+      "symbol": "ob_reveal_file",
+      "params": ["string"],
+      "returns": "bool"
+    },
+    {
+      "name": "ffi_fsevents_start",
+      "symbol": "ob_fsevents_start",
+      "params": ["string"],
+      "returns": "bool"
+    },
+    {
+      "name": "ffi_fsevents_stop",
+      "symbol": "ob_fsevents_stop",
+      "params": [],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_fsevents_consume_dirty",
+      "symbol": "ob_fsevents_consume_dirty",
+      "params": [],
+      "returns": "bool"
+    },
+    {
+      "name": "ffi_build_trigger",
+      "symbol": "ob_build_trigger",
+      "params": ["string"],
+      "returns": "bool"
+    },
+    {
+      "name": "ffi_build_status",
+      "symbol": "ob_build_status",
+      "params": [
+        {
+          "callback": {
+            "id": "cb",
+            "params": ["i32", "i32", "string", { "context": "cb" }],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        { "context": "cb" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "ffi_ui_init",
+      "symbol": "ob_ui_init",
+      "params": ["string", "i32", "i32"],
+      "returns": "bool"
+    },
+    {
+      "name": "ffi_ui_set_mode",
+      "symbol": "ob_ui_set_mode",
+      "params": ["i32"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_set_search_text",
+      "symbol": "ob_ui_set_search_text",
+      "params": ["string"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_set_status",
+      "symbol": "ob_ui_set_status",
+      "params": ["string", "string", "string"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_set_filter_options",
+      "symbol": "ob_ui_set_filter_options",
+      "params": ["string", "i32", "string", "i32"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_set_subagent_options",
+      "symbol": "ob_ui_set_subagent_options",
+      "params": ["string", "i32"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_sidebar_begin",
+      "symbol": "ob_ui_sidebar_begin",
+      "params": ["i32"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_sidebar_set_row",
+      "symbol": "ob_ui_sidebar_set_row",
+      "params": ["i32", "string", "string"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_sidebar_commit",
+      "symbol": "ob_ui_sidebar_commit",
+      "params": ["i32"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_timeline_begin",
+      "symbol": "ob_ui_timeline_begin",
+      "params": ["i32"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_timeline_set_row",
+      "symbol": "ob_ui_timeline_set_row",
+      "params": ["i32", "string", "string", "string", "bool"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_timeline_commit",
+      "symbol": "ob_ui_timeline_commit",
+      "params": ["i32"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_set_detail_text",
+      "symbol": "ob_ui_set_detail_text",
+      "params": ["string"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_set_actions",
+      "symbol": "ob_ui_set_actions",
+      "params": ["bool", "string", "bool", "string", "bool"],
+      "returns": "void"
+    },
+    {
+      "name": "ffi_ui_next_event",
+      "symbol": "ob_ui_next_event",
+      "params": [
+        "i32",
+        {
+          "callback": {
+            "id": "cb",
+            "params": ["i32", "i32", "string", { "context": "cb" }],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        { "context": "cb" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "ffi_ui_shutdown",
+      "symbol": "ob_ui_shutdown",
+      "params": [],
+      "returns": "void"
+    }
+  ]
+}
