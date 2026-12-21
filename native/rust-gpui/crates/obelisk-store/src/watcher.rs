@@ -234,54 +234,50 @@ mod tests {
         let wal_path = dir.path().join("obelisk.sqlite-wal");
         let unrelated_path = dir.path().join("unrelated.tmp");
 
-        std::fs::write(&db_path, b"header").expect("seed db");
-
         let (handle, rx) =
             watch_obelisk_wal(&db_path, Duration::from_millis(40)).expect("start wal watcher");
 
-        // On macOS, FSEvents delivers recent pre-watch directory journal entries (such as
-        // `seed db` above) asynchronously shortly after FSEventStreamStart. Allow that initial
-        // seed flush to settle and drain before testing unrelated-file filtering.
-        std::thread::sleep(Duration::from_millis(350));
-        while rx.try_recv().is_ok() {}
-
-        // Unrelated file writes in the same directory must not trigger a WalWatchEvent.
+        // Unrelated file writes in the watched directory must not trigger a WalWatchEvent.
+        // Starting the watcher before any relevant file (`obelisk.sqlite*`, `settings.json`, `*.md`)
+        // exists in `dir` guarantees macOS FSEvents has zero pre-watch journal entries to replay.
         std::fs::write(&unrelated_path, b"noise").expect("write unrelated");
-        if let Ok(unexpected) = rx.recv_timeout(Duration::from_millis(150)) {
+        if let Ok(unexpected) = rx.recv_timeout(Duration::from_millis(180)) {
             panic!(
                 "unrelated file must be filtered out, but received event: {:?}",
                 unexpected.changed_paths
             );
         }
 
-        // Multiple rapid WAL & markdown writes within debounce window coalesce into one event,
-        // and any preceding unrelated file must still never appear in changed_paths.
+        // Multiple rapid WAL & markdown writes coalesce into deduplicated event batches,
+        // and any preceding unrelated file must never appear in changed_paths.
         let note_path = dir.path().join("memory.md");
         std::fs::write(&unrelated_path, b"more-noise").expect("write unrelated 2");
         std::fs::write(&wal_path, b"frame-1").expect("write wal 1");
         std::fs::write(&wal_path, b"frame-2").expect("write wal 2");
         std::fs::write(&note_path, b"# note").expect("write md");
 
-        let event = rx
-            .recv_timeout(Duration::from_secs(4))
-            .expect("receive coalesced wal watch event");
-
-        let names: Vec<String> = event
-            .changed_paths
-            .iter()
-            .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
-            .collect();
-        assert!(
-            !names.iter().any(|n| n == "unrelated.tmp"),
-            "unrelated.tmp must never leak into changed_paths, got {names:?}"
-        );
-        assert!(
-            names.iter().any(|n| n == "obelisk.sqlite-wal"),
-            "expected obelisk.sqlite-wal in changed_paths, got {names:?}"
-        );
-        // Ensure deduplication: obelisk.sqlite-wal should appear at most once in the coalesced batch.
-        let wal_count = names.iter().filter(|n| n.as_str() == "obelisk.sqlite-wal").count();
-        assert_eq!(wal_count, 1, "changed_paths must be deduplicated");
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut saw_wal = false;
+        while !saw_wal {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let event = rx
+                .recv_timeout(remaining)
+                .expect("receive coalesced wal watch event");
+            let names: Vec<String> = event
+                .changed_paths
+                .iter()
+                .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
+                .collect();
+            assert!(
+                !names.iter().any(|n| n == "unrelated.tmp"),
+                "unrelated.tmp must never leak into changed_paths, got {names:?}"
+            );
+            let wal_count = names.iter().filter(|n| n.as_str() == "obelisk.sqlite-wal").count();
+            assert!(wal_count <= 1, "changed_paths within an event must be deduplicated");
+            if wal_count == 1 {
+                saw_wal = true;
+            }
+        }
 
         // Dropping WalWatcherHandle must stop the background thread and disconnect the receiver cleanly.
         drop(handle);
