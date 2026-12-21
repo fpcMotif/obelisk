@@ -1,0 +1,20 @@
+# Copyright (C) 2026 tommy0103 and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[package]
+name = "obelisk-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Headless read-only SQLite WAL storage, ADR 0007 session detail assembler, and FSEvents/inotify watcher for Obelisk"
+
+[dependencies]
+rusqlite.workspace = true
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3.15"
