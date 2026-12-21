@@ -1,0 +1,2105 @@
+// Copyright (C) 2026 tommy0103 and contributors.
+// SPDX-License-Identifier: AGPL-3.0-only
+title "Obelisk"
+meta width = 1240
+meta height = 800
+
+import scroll
+import obelisk
+
+// ---------------------------------------------------------------------------
+// Initial State Contract (matches HostDispatcher.buildInitialState() 1-for-1)
+// ---------------------------------------------------------------------------
+state initialized = true
+state dbPath = ""
+state layout = "legacy"
+state totalSessions = 0
+state quietSessions = 0
+state activeMemories = 0
+state archivedMemories = 0
+state sources = []
+state projects = []
+state sessions = []
+state quietList = []
+state catalogueHasMore = false
+
+// Live FSEvents database/settings revision stream
+state dbRevision = 0 from obelisk.watchChanges()
+state lastHandledRevision = 0
+
+// Navigation & responsive window geometry
+state navTab = 0
+state windowSize = ["width": 1240, "height": 800]
+
+// Sessions catalogue & FTS5 search state
+state searchQuery = ""
+state catalogueFilter = ""
+state selectedSource = "all"
+state selectedProject = "all"
+state showNoiseProjects = false
+state showQuietSessions = false
+state loadingCatalogue = false
+state loadingMoreCatalogue = false
+state searchingMessages = false
+state searchHits = []
+
+// Session detail & disclosure state
+state selectedSessionId = ""
+state loadingSession = false
+state sessionError = ""
+state sessionDetail = [
+    "found": false,
+    "id": "",
+    "title": "",
+    "projectLabel": "",
+    "projectPath": "",
+    "source": "",
+    "sourceBadge": "",
+    "sourceColor": "",
+    "gitBranch": "",
+    "version": "",
+    "startedAt": "",
+    "endedAt": "",
+    "updatedLabel": "",
+    "jsonlPath": "",
+    "startedBy": "",
+    "isSubagent": false,
+    "parentSessionId": "",
+    "agentId": "",
+    "agentDescription": "",
+    "totalInputTokens": 0,
+    "totalOutputTokens": 0,
+    "visibleItemCount": 0,
+    "summaries": [],
+    "items": []
+]
+state showSummaries = false
+state expandedDisclosures = []
+state collapsedToolCalls = []
+state rawToolCalls = []
+
+// Memories tab state
+state memoriesLoaded = false
+state loadingMemories = false
+state memoriesTabIndex = 0
+state memoryProjectFilter = "all"
+state memorySearchQuery = ""
+state memories = []
+state selectedMemoryId = ""
+state memoryDetail = [
+    "found": false,
+    "id": "",
+    "sessionId": "",
+    "sessionTitle": "",
+    "project": "",
+    "projectLabel": "",
+    "messageStart": "",
+    "messageEnd": "",
+    "path": "",
+    "anchorsCount": 0,
+    "anchorsSummary": "",
+    "summary": "",
+    "body": "",
+    "bodySource": "",
+    "createdAt": "",
+    "updatedAt": "",
+    "updatedLabel": "",
+    "deletedAt": "",
+    "deletedReason": "",
+    "contentHash": "",
+    "syncVersion": 0,
+    "isArchived": false,
+    "anchors": []
+]
+
+// Settings tab state
+state settingsLoaded = false
+state loadingSettings = false
+state rebuildingIndex = false
+state rebuildStatusMessage = ""
+state rebuildStatusOk = true
+state spotlightStatusMessage = ""
+state settings = [
+    "layout": "legacy",
+    "dbPath": "",
+    "dbExists": false,
+    "dbSizeLabel": "0 B",
+    "walSizeLabel": "0 B",
+    "configDir": "",
+    "dataDir": "",
+    "settingsPath": "",
+    "writerLockPath": "",
+    "recapDir": "",
+    "editorScheme": "vscode",
+    "autoRefresh": true,
+    "spotlightExcluded": false,
+    "spotlightMarkerPath": "",
+    "obeliskBinPath": "obelisk",
+    "cacheLimitLabel": "16 MB cache",
+    "mmapLimitLabel": "64 MB mmap",
+    "busyTimeoutLabel": "250 ms busy_timeout",
+    "totalSessions": 0,
+    "activeMemories": 0,
+    "providers": []
+]
+
+// ---------------------------------------------------------------------------
+// Pure Helpers (callable from views, actions, and .test.loom expectations)
+// ---------------------------------------------------------------------------
+func safeTint(hex) = (hex ?? "") != "" && startsWith(hex ?? "", "#") ? hex : "accent"
+
+func leftPaneWidth(w) = clamp(floor((w ?? 1240) * 0.38), 370, 500)
+
+func effectiveSessionId() = (sessionDetail.isSubagent ?? false) && (sessionDetail.parentSessionId ?? "") != "" ? sessionDetail.parentSessionId : (sessionDetail.id ?? "")
+
+func effectiveSettingsDbPath() = (settings.dbPath ?? "") != "" ? settings.dbPath : dbPath
+
+func effectiveSettingsLayout() = (settings.layout ?? "") != "" ? settings.layout : layout
+
+func memoriesViewMode() = memoriesTabIndex == 1 ? "archived" : "active"
+
+func visibleSessionList() = showQuietSessions ? (sessions + quietList) : sessions
+
+func hasActiveCatalogueFilters() = trim(searchQuery) != "" || trim(catalogueFilter) != "" || selectedSource != "all" || selectedProject != "all"
+
+func quietSessionTotal() = max(quietSessions, count(quietList))
+
+func isExpanded(key) = contains(expandedDisclosures, key)
+
+func isToolCollapsed(tcId) = contains(collapsedToolCalls, tcId)
+
+func isToolRaw(tcId) = contains(rawToolCalls, tcId)
+
+func providerStatusLabel(st, text) = (text ?? "") != "" ? text : (st == "ok" ? "Connected" : (st == "warn" ? "No sessions" : "Missing"))
+
+func diffPrefix(kind) = kind == "add" ? "+" : (kind == "del" ? "-" : " ")
+
+func formatDiffLine(kind, txt) = startsWith(txt ?? "", "+ ") || startsWith(txt ?? "", "- ") || startsWith(txt ?? "", "  ") ? (txt ?? "") : "\(diffPrefix(kind)) \(txt ?? "")"
+
+// ---------------------------------------------------------------------------
+// Reusable UI Components
+// ---------------------------------------------------------------------------
+component MetricPill(label, valueText) {
+    HStack(spacing: 4) {
+        Text(label).font(.footnote).color(.secondary)
+        Text(valueText).font(.footnote).bold().monospaced("digits").color(.text)
+    }
+    .padding(h: 8, v: 3)
+    .background(.surface)
+    .border(.separator, 1)
+    .cornerRadius(6)
+}
+
+component SourcePill(badge, tintHex) {
+    HStack(spacing: 5) {
+        Circle().fill(safeTint(tintHex)).frame(width: 7, height: 7)
+        Text(badge != "" ? badge : "unknown").font(.caption).bold().color(.text).lineLimit(1)
+    }
+    .padding(h: 7, v: 2)
+    .background(.surface)
+    .border(.separator, 1)
+    .cornerRadius(5)
+}
+
+component MetaChip(label, valueText) {
+    HStack(spacing: 4) {
+        Text(label).font(.footnote).color(.secondary)
+        Text(valueText).font(.footnote).monospaced().color(.text).lineLimit(1).selectable()
+    }
+    .padding(h: 7, v: 3)
+    .background(.surface)
+    .cornerRadius(5)
+}
+
+component SettingsCard(heading, subtitle = "") {
+    VStack(spacing: 10, alignment: .leading) {
+        VStack(spacing: 2, alignment: .leading) {
+            Text(heading).font(.subheadline).bold().color(.text)
+            if subtitle != "" {
+                Text(subtitle).font(.footnote).color(.secondary)
+            }
+        }
+        Divider()
+        content
+    }
+    .padding(14)
+    .fillWidth()
+    .background(.card)
+    .border(.separator, 1)
+    .cornerRadius(8)
+}
+
+// ---------------------------------------------------------------------------
+// Action Functions
+// ---------------------------------------------------------------------------
+func toggleDisclosure(key) {
+    if contains(expandedDisclosures, key) {
+        expandedDisclosures = filter(expandedDisclosures, k => k != key)
+    } else {
+        expandedDisclosures = expandedDisclosures + [key]
+    }
+}
+
+func toggleToolCollapse(tcId) {
+    if contains(collapsedToolCalls, tcId) {
+        collapsedToolCalls = filter(collapsedToolCalls, k => k != tcId)
+    } else {
+        collapsedToolCalls = collapsedToolCalls + [tcId]
+    }
+}
+
+func toggleRawToolCall(tcId) {
+    if contains(rawToolCalls, tcId) {
+        rawToolCalls = filter(rawToolCalls, k => k != tcId)
+    } else {
+        rawToolCalls = rawToolCalls + [tcId]
+    }
+}
+
+func applyBootstrapPayload(res) {
+    if res != nil {
+        initialized = res.initialized ?? false
+        if (res.dbPath ?? "") != "" { dbPath = res.dbPath }
+        if (res.layout ?? "") != "" { layout = res.layout }
+        totalSessions = res.totalSessions ?? 0
+        quietSessions = res.quietSessions ?? 0
+        activeMemories = res.activeMemories ?? 0
+        archivedMemories = res.archivedMemories ?? 0
+        sources = res.sources ?? []
+        projects = res.projects ?? []
+        sessions = res.sessions ?? []
+        quietList = res.quietList ?? []
+        catalogueHasMore = res.hasMore ?? false
+    }
+}
+
+func applyCatalogueQuery() {
+    loadingCatalogue = true
+    try {
+        let res = await obelisk.searchCatalogue(selectedSource, selectedProject, trim(catalogueFilter), 200, 0)
+        if res != nil {
+            sessions = res.sessions ?? []
+            quietList = res.quietList ?? []
+            quietSessions = res.quietCount ?? count(res.quietList ?? [])
+            catalogueHasMore = res.hasMore ?? false
+        }
+    } catch err {
+        sessionError = str(err)
+    }
+    loadingCatalogue = false
+}
+
+func runFtsSearch(rawQuery) {
+    let q = trim(rawQuery)
+    if q == "" {
+        searchHits = []
+        searchingMessages = false
+    } else {
+        searchingMessages = true
+        try {
+            let hits = await obelisk.searchMessages(q, selectedSource, selectedProject, 100)
+            if trim(searchQuery) == q {
+                searchHits = hits ?? []
+            }
+        } catch err {
+            searchHits = []
+        }
+        searchingMessages = false
+    }
+}
+
+func onSearchQueryChanged(val) {
+    if trim(val) == "" {
+        searchHits = []
+        searchingMessages = false
+    } else {
+        debounce("fts-search", 0.025) {
+            emit("executeFtsSearch")
+        }
+    }
+}
+
+func onCatalogueFilterChanged(val) {
+    debounce("catalogue-filter", 0.025) {
+        emit("executeCatalogueFilter")
+    }
+}
+
+func setSourceFilter(src) {
+    selectedSource = src
+    if trim(searchQuery) != "" {
+        runFtsSearch(searchQuery)
+    } else {
+        applyCatalogueQuery()
+    }
+}
+
+func setProjectFilter(projId) {
+    selectedProject = projId
+    if trim(searchQuery) != "" {
+        runFtsSearch(searchQuery)
+    } else {
+        applyCatalogueQuery()
+    }
+}
+
+func resetCatalogueFilters() {
+    searchQuery = ""
+    catalogueFilter = ""
+    selectedSource = "all"
+    selectedProject = "all"
+    searchHits = []
+    applyCatalogueQuery()
+}
+
+func loadSessionById(sid) {
+    if sid != "" {
+        selectedSessionId = sid
+        loadingSession = true
+        sessionError = ""
+        try {
+            let detail = await obelisk.loadSession(sid)
+            if detail != nil {
+                sessionDetail = detail
+            }
+        } catch err {
+            sessionError = str(err)
+        }
+        loadingSession = false
+    }
+}
+
+func openSubagent(parentSid, aid) {
+    if parentSid != "" && aid != "" {
+        loadingSession = true
+        sessionError = ""
+        try {
+            let detail = await obelisk.loadSubagent(parentSid, aid)
+            if detail != nil {
+                sessionDetail = detail
+            }
+        } catch err {
+            sessionError = str(err)
+        }
+        loadingSession = false
+    }
+}
+
+func openSearchHit(sid, aid) {
+    selectedSessionId = sid
+    if aid != "" && aid != sid {
+        openSubagent(sid, aid)
+    } else {
+        loadSessionById(sid)
+    }
+}
+
+func selectMemory(memId) {
+    if memId != "" {
+        selectedMemoryId = memId
+        try {
+            let detail = await obelisk.loadMemoryDetail(memId)
+            if detail != nil {
+                memoryDetail = detail
+            }
+        } catch err {
+            sessionError = str(err)
+        }
+    }
+}
+
+func refreshMemoriesList(preserveSelection) {
+    loadingMemories = true
+    try {
+        let res = await obelisk.loadMemories(memoriesViewMode(), memoryProjectFilter, trim(memorySearchQuery))
+        if res != nil {
+            activeMemories = res.activeCount ?? activeMemories
+            archivedMemories = res.archivedCount ?? archivedMemories
+            memories = res.memories ?? []
+            memoriesLoaded = true
+            let keepExisting = preserveSelection && selectedMemoryId != "" && any(memories, m => m.id == selectedMemoryId)
+            if keepExisting {
+                selectMemory(selectedMemoryId)
+            } else if count(memories) > 0 {
+                selectMemory(memories[0].id)
+            } else {
+                selectedMemoryId = ""
+                memoryDetail = [...memoryDetail, "found": false]
+            }
+        }
+    } catch err {
+        sessionError = str(err)
+    }
+    loadingMemories = false
+}
+
+func onMemoriesViewChanged(idx) {
+    memoriesTabIndex = idx
+    refreshMemoriesList(false)
+}
+
+func onMemorySearchChanged(val) {
+    debounce("memory-search", 0.025) {
+        emit("executeMemorySearch")
+    }
+}
+
+func setMemoryProjectFilter(projId) {
+    memoryProjectFilter = projId
+    refreshMemoriesList(true)
+}
+
+func jumpToMemorySession(sid) {
+    if sid != "" {
+        navTab = 0
+        loadSessionById(sid)
+    }
+}
+
+func refreshSettingsSnapshot() {
+    loadingSettings = true
+    try {
+        let snap = await obelisk.loadSettings()
+        if snap != nil {
+            settings = snap
+            settingsLoaded = true
+            if (snap.dbPath ?? "") != "" { dbPath = snap.dbPath }
+            if (snap.layout ?? "") != "" { layout = snap.layout }
+        }
+    } catch err {
+        rebuildStatusMessage = str(err)
+    }
+    loadingSettings = false
+}
+
+func createSpotlightMarker() {
+    spotlightStatusMessage = ""
+    try {
+        let res = await obelisk.createSpotlightExclusion()
+        if res != nil {
+            settings = [
+                ...settings,
+                "spotlightExcluded": res.spotlightExcluded ?? false,
+                "spotlightMarkerPath": (res.path ?? "") != "" ? res.path : settings.spotlightMarkerPath
+            ]
+            spotlightStatusMessage = res.message ?? "Updated Spotlight exclusion marker."
+        }
+        refreshSettingsSnapshot()
+    } catch err {
+        spotlightStatusMessage = str(err)
+    }
+}
+
+func triggerRebuildIndex() {
+    if !rebuildingIndex {
+        rebuildingIndex = true
+        rebuildStatusMessage = "Running obelisk --build…"
+        try {
+            let res = await obelisk.rebuildIndex()
+            if res != nil {
+                rebuildStatusOk = res.ok ?? false
+                rebuildStatusMessage = res.message ?? ((res.ok ?? false) ? "Index rebuild succeeded." : "Index rebuild failed.")
+            }
+            let boot = await obelisk.bootstrap()
+            applyBootstrapPayload(boot)
+            refreshSettingsSnapshot()
+        } catch err {
+            rebuildStatusOk = false
+            rebuildStatusMessage = str(err)
+        }
+        rebuildingIndex = false
+    }
+}
+
+func onNavTabChanged(idx) {
+    navTab = idx
+    if idx == 1 && initialized {
+        if !memoriesLoaded {
+            refreshMemoriesList(true)
+        }
+    } else if idx == 2 {
+        refreshSettingsSnapshot()
+    }
+}
+
+func switchNavTab(idx) {
+    if navTab != idx {
+        onNavTabChanged(idx)
+    } else if idx == 2 && !settingsLoaded {
+        refreshSettingsSnapshot()
+    } else if idx == 1 && initialized && !memoriesLoaded {
+        refreshMemoriesList(true)
+    }
+}
+
+func refreshAllPreservingSelection() {
+    try {
+        let boot = await obelisk.bootstrap()
+        applyBootstrapPayload(boot)
+        if initialized {
+            if selectedSource != "all" || selectedProject != "all" || trim(catalogueFilter) != "" {
+                applyCatalogueQuery()
+            }
+            if trim(searchQuery) != "" {
+                runFtsSearch(searchQuery)
+            }
+            if selectedSessionId != "" && (sessionDetail.found ?? false) {
+                if (sessionDetail.isSubagent ?? false) && (sessionDetail.parentSessionId ?? "") != "" && (sessionDetail.agentId ?? "") != "" {
+                    openSubagent(sessionDetail.parentSessionId, sessionDetail.agentId)
+                } else {
+                    loadSessionById(selectedSessionId)
+                }
+            }
+            if navTab == 1 || memoriesLoaded {
+                refreshMemoriesList(true)
+            }
+        }
+        if navTab == 2 || settingsLoaded {
+            refreshSettingsSnapshot()
+        }
+    } catch err {
+        sessionError = str(err)
+    }
+}
+
+func manualRefresh() {
+    refreshAllPreservingSelection()
+}
+
+func performLiveRefresh(rev) {
+    if rev > 0 && rev != lastHandledRevision {
+        lastHandledRevision = rev
+        refreshAllPreservingSelection()
+    }
+}
+
+func stepSessionSelection(delta) {
+    let rows = visibleSessionList()
+    if count(rows) > 0 {
+        let cur = findIndex(rows, r => r.id == selectedSessionId)
+        let targetIdx = cur < 0 ? 0 : clamp(cur + delta, 0, count(rows) - 1)
+        let nextId = rows[targetIdx].id
+        if nextId != selectedSessionId {
+            scroll.to("session-\(nextId)", "nearest", false)
+            loadSessionById(nextId)
+        }
+    }
+}
+
+func stepMemorySelection(delta) {
+    if count(memories) > 0 {
+        let cur = findIndex(memories, m => m.id == selectedMemoryId)
+        let targetIdx = cur < 0 ? 0 : clamp(cur + delta, 0, count(memories) - 1)
+        let nextId = memories[targetIdx].id
+        if nextId != selectedMemoryId {
+            scroll.to("memory-row-\(nextId)", "nearest", false)
+            selectMemory(nextId)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Document Event Handlers
+// ---------------------------------------------------------------------------
+on executeFtsSearch() {
+    runFtsSearch(searchQuery)
+}
+
+on executeCatalogueFilter() {
+    applyCatalogueQuery()
+}
+
+on executeMemorySearch() {
+    refreshMemoriesList(true)
+}
+
+on change(slotName) {
+    if slotName == "dbRevision" && dbRevision > 0 {
+        performLiveRefresh(dbRevision)
+    }
+}
+
+on databaseDidChange(rev) {
+    dbRevision = rev
+    performLiveRefresh(rev)
+}
+
+on openReference(sid, mid, target) {
+    obelisk.openFileReference(sid, mid, target)
+}
+
+on loadMore(listId) {
+    if listId == "catalogue" && catalogueHasMore && !loadingMoreCatalogue {
+        loadingMoreCatalogue = true
+        try {
+            let res = await obelisk.searchCatalogue(selectedSource, selectedProject, trim(catalogueFilter), 200, count(sessions))
+            if res != nil {
+                sessions = sessions + (res.sessions ?? [])
+                catalogueHasMore = res.hasMore ?? false
+            }
+        } catch err {
+            catalogueHasMore = false
+        }
+        loadingMoreCatalogue = false
+    }
+}
+
+on key(name, modifiers) {
+    let hasCmd = contains(modifiers ?? [], "cmd")
+    if (name == "1" && hasCmd) || name == "cmd1" {
+        switchNavTab(0)
+    } else if (name == "2" && hasCmd) || name == "cmd2" {
+        switchNavTab(1)
+    } else if (name == "3" && hasCmd) || name == "cmd3" {
+        switchNavTab(2)
+    } else if (name == "r" && hasCmd) || name == "cmdR" {
+        manualRefresh()
+    } else if name == "escape" {
+        if trim(searchQuery) != "" {
+            searchQuery = ""
+            searchHits = []
+        } else if trim(catalogueFilter) != "" {
+            catalogueFilter = ""
+            applyCatalogueQuery()
+        } else if navTab == 0 && (sessionDetail.found ?? false) && (sessionDetail.isSubagent ?? false) && (sessionDetail.parentSessionId ?? "") != "" {
+            loadSessionById(sessionDetail.parentSessionId)
+        }
+    } else if name == "down" {
+        if navTab == 0 && initialized && trim(searchQuery) == "" {
+            stepSessionSelection(1)
+        } else if navTab == 1 && initialized {
+            stepMemorySelection(1)
+        }
+    } else if name == "up" {
+        if navTab == 0 && initialized && trim(searchQuery) == "" {
+            stepSessionSelection(-1)
+        } else if navTab == 1 && initialized {
+            stepMemorySelection(-1)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Root View Tree
+// ---------------------------------------------------------------------------
+VStack(spacing: 0, alignment: .leading) {
+    let primaryProjects = filter(projects, p => !(p.isNoise ?? false))
+    let noiseProjects = filter(projects, p => p.isNoise ?? false)
+    let displayedSessions = visibleSessionList()
+
+    // -----------------------------------------------------------------------
+    // Top Chrome Bar
+    // -----------------------------------------------------------------------
+    HStack(spacing: 12) {
+        HStack(spacing: 8) {
+            ZStack {
+                Rect().fill(.accent, opacity: 0.16).cornerRadius(6)
+                Rect().fill(.accent).frame(width: 4, height: 14).cornerRadius(2)
+            }.frame(width: 24, height: 24)
+            Text("Obelisk").font(.headline).color(.text).id("brand-title")
+        }
+
+        HStack(spacing: 5) {
+            Circle().fill(initialized ? .green : .orange).frame(width: 7, height: 7)
+            Text(initialized ? "READ-ONLY WAL · \(upper(layout))" : "DB UNINITIALIZED")
+                .font(.footnote).monospaced().color(initialized ? .secondary : .orange)
+                .id("db-status-badge")
+            if dbRevision > 0 {
+                Text("rev \(dbRevision)").font(.footnote).monospaced("digits").color(.teal).id("db-revision-badge")
+            }
+        }
+        .padding(h: 8, v: 4)
+        .background(.surface)
+        .border(.separator, 1)
+        .cornerRadius(6)
+
+        Spacer()
+
+        Segments(titles: ["Sessions", "Memories", "Settings"], binding: $navTab, compact: true)
+            .frame(width: 280)
+            .onChange { onNavTabChanged(newValue) }
+            .id("nav-segments")
+
+        Spacer()
+
+        HStack(spacing: 6) {
+            MetricPill(label: "Sessions", valueText: formatNumber(totalSessions)).id("stat-sessions-pill")
+            MetricPill(
+                label: "Memories",
+                valueText: archivedMemories > 0 ? "\(activeMemories) (+\(archivedMemories))" : str(activeMemories)
+            ).id("stat-memories-pill")
+            Button("Refresh") { manualRefresh() }
+                .background(.surface)
+                .color(.text)
+                .id("global-refresh-btn")
+        }
+    }
+    .padding(h: 14, v: 9)
+    .fillWidth()
+    .background(.card)
+    .border(.separator, bottom: 1)
+    .id("top-chrome")
+
+    // -----------------------------------------------------------------------
+    // Uninitialized / Missing Database Guidance (Sessions & Memories Tabs)
+    // -----------------------------------------------------------------------
+    if !initialized && navTab != 2 {
+        VStack(spacing: 16, alignment: .center) {
+            Spacer()
+            VStack(spacing: 12, alignment: .leading) {
+                HStack(spacing: 8) {
+                    Circle().fill(.orange).frame(width: 10, height: 10)
+                    Text("Local Obelisk database is not initialized").font(.title2).color(.text).id("uninitialized-title")
+                }
+                Text("Obelisk opens your local evidence database strictly read-only (SQLITE_OPEN_READONLY) without creating empty files or acquiring the writer lease.")
+                    .font(.body).color(.secondary)
+                VStack(spacing: 4, alignment: .leading) {
+                    Text("RESOLVED DATABASE PATH").font(.footnote).bold().color(.secondary)
+                    Text(dbPath != "" ? dbPath : "~/.obelisk/obelisk.sqlite")
+                        .font(.caption).monospaced().color(.text).selectable()
+                        .padding(8).fillWidth().background(.surface).cornerRadius(6)
+                        .id("uninitialized-db-path")
+                }
+                Text("Build your local index via `obelisk --build` in a terminal, or open Settings to run an index build and verify provider roots.")
+                    .font(.callout).markdown(.rich).color(.secondary)
+                HStack(spacing: 10) {
+                    Button("Open Settings & Build Index") { switchNavTab(2) }
+                        .id("uninitialized-open-settings-btn")
+                    Button("Retry Connection") { manualRefresh() }
+                        .background(.surface)
+                        .color(.text)
+                        .id("uninitialized-retry-btn")
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 620)
+            .background(.card)
+            .border(.separator, 1)
+            .cornerRadius(10)
+            .id("uninitialized-banner")
+            Spacer()
+        }
+        .fillWidth()
+        .grow()
+        .background(.groupedBackground)
+    } else if navTab == 0 {
+        // ===================================================================
+        // TAB 1: Sessions Catalogue + Canonical Transcript Detail Split View
+        // ===================================================================
+        HStack(spacing: 0, alignment: .top) {
+            // ---------------------------------------------------------------
+            // Left Pane: Search, Filters & Virtualized Sessions Catalogue
+            // ---------------------------------------------------------------
+            VStack(spacing: 0, alignment: .leading) {
+                VStack(spacing: 8, alignment: .leading) {
+                    SearchField("Search transcripts (FTS5)…", text: $searchQuery)
+                        .fillWidth()
+                        .onChange { onSearchQueryChanged(newValue) }
+                        .id("fts-search-input")
+
+                    HStack(spacing: 6) {
+                        TextField("Filter title/project/branch…", text: $catalogueFilter)
+                            .grow()
+                            .onChange { onCatalogueFilterChanged(newValue) }
+                            .onTap { applyCatalogueQuery() }
+                            .id("catalogue-filter-input")
+                        if hasActiveCatalogueFilters() {
+                            Button("Reset") { resetCatalogueFilters() }
+                                .background(.card)
+                                .color(.secondary)
+                                .id("reset-filters-btn")
+                        }
+                    }
+
+                    // Source Filter Bar
+                    if count(sources) > 0 {
+                        Wrap(spacing: 4) {
+                            Button {
+                                Text("All sources")
+                                    .font(.footnote).bold()
+                                    .color(selectedSource == "all" ? .accentText : .text)
+                                    .padding(h: 7, v: 3)
+                                    .background(selectedSource == "all" ? .accent : .card)
+                                    .border(.separator, 1)
+                                    .cornerRadius(5)
+                            }
+                            .onTap { setSourceFilter("all") }
+                            .id("source-chip-all")
+
+                            for src in slice(sources, 0, 20) key src {
+                                let activeSrc = selectedSource == src
+                                Button {
+                                    Text(src)
+                                        .font(.footnote).bold()
+                                        .color(activeSrc ? .accentText : .secondary)
+                                        .padding(h: 7, v: 3)
+                                        .background(activeSrc ? .accent : .card)
+                                        .border(.separator, 1)
+                                        .cornerRadius(5)
+                                }
+                                .onTap { setSourceFilter(src) }
+                                .id("source-chip-\(src)")
+                            }
+                        }
+                    }
+
+                    // Project Filter Bar (with Noise Folding)
+                    if count(projects) > 0 {
+                        Wrap(spacing: 4) {
+                            Button {
+                                Text("All projects")
+                                    .font(.footnote).bold()
+                                    .color(selectedProject == "all" ? .accentText : .text)
+                                    .padding(h: 7, v: 3)
+                                    .background(selectedProject == "all" ? .accent : .card)
+                                    .border(.separator, 1)
+                                    .cornerRadius(5)
+                            }
+                            .onTap { setProjectFilter("all") }
+                            .id("project-chip-all")
+
+                            for proj in slice(primaryProjects, 0, 14) key proj.id {
+                                let activeProj = selectedProject == proj.id
+                                Button {
+                                    Text("\(proj.label) (\(proj.sessionCount))")
+                                        .font(.footnote)
+                                        .color(activeProj ? .accentText : .secondary)
+                                        .padding(h: 7, v: 3)
+                                        .background(activeProj ? .accent : .card)
+                                        .border(.separator, 1)
+                                        .cornerRadius(5)
+                                }
+                                .onTap { setProjectFilter(proj.id) }
+                                .id("project-chip-\(proj.id)")
+                            }
+
+                            if count(noiseProjects) > 0 {
+                                Button {
+                                    Text(showNoiseProjects ? "Hide \(count(noiseProjects)) noise" : "+\(count(noiseProjects)) noise")
+                                        .font(.footnote).color(.muted)
+                                        .padding(h: 7, v: 3)
+                                        .background(.card)
+                                        .border(.separator, 1)
+                                        .cornerRadius(5)
+                                }
+                                .onTap { showNoiseProjects.toggle() }
+                                .id("toggle-noise-projects-btn")
+                            }
+
+                            if showNoiseProjects && count(noiseProjects) > 0 {
+                                for nproj in slice(noiseProjects, 0, 10) key nproj.id {
+                                    let activeNoise = selectedProject == nproj.id
+                                    Button {
+                                        Text("\(nproj.label) (\(nproj.sessionCount))")
+                                            .font(.footnote)
+                                            .color(activeNoise ? .accentText : .muted)
+                                            .padding(h: 7, v: 3)
+                                            .background(activeNoise ? .accent : .card)
+                                            .border(.separator, 1)
+                                            .cornerRadius(5)
+                                    }
+                                    .onTap { setProjectFilter(nproj.id) }
+                                    .id("project-chip-\(nproj.id)")
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(h: 12, v: 10)
+                .fillWidth()
+                .background(.surface)
+                .border(.separator, bottom: 1)
+
+                // Quiet sessions toggle bar (catalogue mode only)
+                if trim(searchQuery) == "" && quietSessionTotal() > 0 {
+                    let qTotal = quietSessionTotal()
+                    HStack(spacing: 6) {
+                        Text(showQuietSessions
+                            ? "▾ Showing \(qTotal) quiet sessions — untitled, likely tests or incomplete runs"
+                            : "▸ \(qTotal) quiet sessions hidden — untitled, likely tests or incomplete runs")
+                            .font(.footnote).color(.secondary).lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(h: 12, v: 6)
+                    .fillWidth()
+                    .background(.groupedBackground)
+                    .border(.separator, bottom: 1)
+                    .onTap { showQuietSessions.toggle() }
+                    .id("quiet-sessions-toggle")
+                }
+
+                // FTS5 Search Results vs Virtualized Sessions Catalogue
+                if trim(searchQuery) != "" {
+                    HStack(spacing: 8) {
+                        Text("FTS5 Transcript Matches").font(.caption).bold().color(.secondary).grow()
+                        Text("\(count(searchHits)) hits").font(.caption).monospaced("digits").color(.accent).id("fts-hit-count")
+                    }
+                    .padding(h: 12, v: 6)
+                    .fillWidth()
+                    .background(.surface)
+                    .border(.separator, bottom: 1)
+                    .id("fts-table-header")
+
+                    if searchingMessages && count(searchHits) == 0 {
+                        VStack(spacing: 8, alignment: .center) {
+                            Spacer()
+                            Spinner()
+                            Text("Searching messages_fts…").font(.caption).color(.secondary)
+                            Spacer()
+                        }.fillWidth().grow()
+                    } else if count(searchHits) == 0 {
+                        VStack(spacing: 6, alignment: .center) {
+                            Spacer()
+                            Text("No transcript matches").font(.subheadline).bold().color(.text)
+                            Text("No visible non-meta messages matched \"\(searchQuery)\".").font(.caption).color(.secondary)
+                            Spacer()
+                        }.padding(16).fillWidth().grow().id("fts-empty-state")
+                    } else {
+                        ScrollView {
+                            List(spacing: 0) {
+                                for hit in searchHits key hit.id {
+                                    let isHitSession = selectedSessionId == hit.sessionId
+                                    VStack(spacing: 4, alignment: .leading) {
+                                        HStack(spacing: 6) {
+                                            Text(hit.sessionTitle != "" ? hit.sessionTitle : hit.sessionId)
+                                                .font(.callout).bold().color(.text).lineLimit(1).grow()
+                                            if (hit.agentId ?? "") != "" && hit.agentId != hit.sessionId {
+                                                Text("subagent").font(.footnote).bold().color(.purple)
+                                                    .padding(h: 5, v: 1).background(.purple, opacity: 0.14).cornerRadius(4)
+                                            }
+                                            Text(hit.role != "" ? hit.role : "msg").font(.footnote).monospaced().color(.secondary)
+                                            HStack(spacing: 3) {
+                                                Circle().fill(safeTint(hit.sourceColor)).frame(width: 6, height: 6)
+                                                Text(hit.source).font(.footnote).color(.secondary)
+                                            }
+                                            Text(hit.updatedLabel).font(.footnote).monospaced("digits").color(.muted)
+                                        }
+                                        Text(hit.snippet).font(.caption).color(.secondary).lineLimit(2)
+                                        if (hit.projectLabel ?? "") != "" {
+                                            Text(hit.projectLabel).font(.footnote).monospaced().color(.muted).lineLimit(1)
+                                        }
+                                    }
+                                    .padding(h: 12, v: 8)
+                                    .fillWidth()
+                                    .background(isHitSession ? color(.accent, opacity: 0.12) : .card)
+                                    .border(.separator, bottom: 1)
+                                    .onTap { openSearchHit(hit.sessionId, hit.agentId ?? "") }
+                                    .id("fts-hit-\(hit.id)")
+                                }
+                            }
+                        }
+                        .grow()
+                        .id("fts-results-scroll")
+                    }
+                } else {
+                    // Fixed Table Column Header Bar above ScrollView
+                    HStack(spacing: 8) {
+                        Text("Title").font(.caption).bold().color(.secondary).grow()
+                        Text("Project").font(.caption).bold().color(.secondary).frame(width: 88)
+                        Text("Source").font(.caption).bold().color(.secondary).frame(width: 72)
+                        Text("Msgs").font(.caption).bold().color(.secondary).frame(width: 40).textAlign(.trailing)
+                        Text("Updated").font(.caption).bold().color(.secondary).frame(width: 72).textAlign(.trailing)
+                    }
+                    .padding(h: 12, v: 6)
+                    .fillWidth()
+                    .background(.surface)
+                    .border(.separator, bottom: 1)
+                    .id("catalogue-table-header")
+
+                    if count(displayedSessions) == 0 {
+                        VStack(spacing: 8, alignment: .center) {
+                            Spacer()
+                            Text("No matching sessions").font(.subheadline).bold().color(.text)
+                            Text("Adjust source, project, or text filters to view indexed sessions.").font(.caption).color(.secondary)
+                            if hasActiveCatalogueFilters() {
+                                Button("Clear Filters") { resetCatalogueFilters() }
+                                    .background(.surface).color(.text)
+                                    .id("empty-clear-filters-btn")
+                            }
+                            Spacer()
+                        }.padding(16).fillWidth().grow().id("catalogue-empty-state")
+                    } else {
+                        ScrollView {
+                            List(spacing: 0) {
+                                for row in displayedSessions key row.id {
+                                    let isSelected = selectedSessionId == row.id
+                                    HStack(spacing: 8) {
+                                        Rect()
+                                            .fill(isSelected ? .accent : .clear)
+                                            .frame(width: 3, height: 26)
+                                            .cornerRadius(1)
+                                        VStack(spacing: 2, alignment: .leading) {
+                                            HStack(spacing: 5) {
+                                                if row.isQuiet ?? false {
+                                                    Text("QUIET").font(.footnote).bold().color(.secondary)
+                                                        .padding(h: 4, v: 1).background(.surface).cornerRadius(3)
+                                                }
+                                                Text((row.title ?? "") != "" ? row.title : "(untitled session)")
+                                                    .font(.callout).bold()
+                                                    .color((row.isQuiet ?? false) ? .secondary : .text)
+                                                    .lineLimit(1)
+                                            }
+                                            if (row.gitBranch ?? "") != "" || (row.startedBy ?? "") != "" {
+                                                HStack(spacing: 6) {
+                                                    if (row.gitBranch ?? "") != "" {
+                                                        Text("⎇ \(row.gitBranch)").font(.footnote).monospaced().color(.muted).lineLimit(1)
+                                                    }
+                                                    if (row.startedBy ?? "") != "" {
+                                                        Text("agent: \(row.startedBy)").font(.footnote).color(.secondary)
+                                                    }
+                                                }
+                                            }
+                                        }.grow()
+                                        Text((row.projectLabel ?? "") != "" ? row.projectLabel : "(no project)")
+                                            .font(.caption).color(.secondary).lineLimit(1).frame(width: 88)
+                                        HStack(spacing: 4) {
+                                            Circle().fill(safeTint(row.sourceColor)).frame(width: 6, height: 6)
+                                            Text((row.sourceBadge ?? "") != "" ? row.sourceBadge : row.source)
+                                                .font(.caption).color(.text).lineLimit(1)
+                                        }.frame(width: 72)
+                                        Text(str(row.messageCount ?? 0))
+                                            .font(.caption).monospaced("digits").color(.secondary)
+                                            .frame(width: 40).textAlign(.trailing)
+                                        Text(row.updatedLabel ?? "")
+                                            .font(.caption).monospaced("digits").color(.secondary)
+                                            .frame(width: 72).textAlign(.trailing)
+                                    }
+                                    .padding(h: 10, v: 7)
+                                    .fillWidth()
+                                    .background(isSelected ? color(.accent, opacity: 0.14) : .card)
+                                    .border(.separator, bottom: 1)
+                                    .onTap { loadSessionById(row.id) }
+                                    .id("session-\(row.id)")
+                                }
+                            }
+                        }
+                        .grow()
+                        .loadMore(id: "catalogue", threshold: 600, hasMore: catalogueHasMore, loading: loadingMoreCatalogue, token: count(sessions))
+                        .id("catalogue-scroll")
+                    }
+                }
+            }
+            .frame(width: leftPaneWidth(windowSize.width))
+            .fillHeight()
+            .background(.card)
+            .border(.separator, trailing: 1)
+            .id("sessions-left-pane")
+
+            // ---------------------------------------------------------------
+            // Right Pane: Canonical Session Detail Timeline (ADR-0007)
+            // NEVER branches on provider/source name.
+            // ---------------------------------------------------------------
+            VStack(spacing: 0, alignment: .leading) {
+                if !(sessionDetail.found ?? false) {
+                    VStack(spacing: 12, alignment: .center) {
+                        Spacer()
+                        Text("Select a session to inspect transcript evidence").font(.headline).color(.text).id("no-session-selected-title")
+                        Text("Every tool invocation, file diff, command output, thinking trace, and subagent delegation links directly back to the local record.")
+                            .font(.callout).color(.secondary).textAlign(.center).frame(maxWidth: 460)
+                        if count(sessions) > 0 {
+                            Button("Inspect Latest Session") { loadSessionById(sessions[0].id) }
+                                .id("open-latest-session-btn")
+                        }
+                        Spacer()
+                    }.padding(24).fillWidth().grow().background(.groupedBackground)
+                } else {
+                    // Subagent Drilldown Banner
+                    if sessionDetail.isSubagent ?? false {
+                        HStack(spacing: 10) {
+                            Text("SUBAGENT").font(.footnote).bold().color(.purple)
+                                .padding(h: 6, v: 2).background(.purple, opacity: 0.16).cornerRadius(4)
+                            VStack(spacing: 1, alignment: .leading) {
+                                Text("Subagent: \(sessionDetail.agentId)").font(.subheadline).bold().monospaced().color(.text).id("subagent-banner-title")
+                                if (sessionDetail.agentDescription ?? "") != "" {
+                                    Text(sessionDetail.agentDescription).font(.caption).color(.secondary).lineLimit(1)
+                                }
+                            }.grow()
+                            Button("← Back to Parent Session") { loadSessionById(sessionDetail.parentSessionId) }
+                                .id("back-to-parent-btn")
+                        }
+                        .padding(h: 14, v: 8)
+                        .fillWidth()
+                        .background(.purple, opacity: 0.08)
+                        .border(.separator, bottom: 1)
+                        .id("subagent-banner")
+                    }
+
+                    // Session Header Bar
+                    VStack(spacing: 6, alignment: .leading) {
+                        HStack(spacing: 8) {
+                            Text((sessionDetail.title ?? "") != "" ? sessionDetail.title : "(untitled session)")
+                                .font(.title2).color(.text).lineLimit(1).selectable().grow()
+                                .id("detail-session-title")
+                            SourcePill(
+                                badge: (sessionDetail.sourceBadge ?? "") != "" ? sessionDetail.sourceBadge : sessionDetail.source,
+                                tintHex: sessionDetail.sourceColor
+                            ).id("detail-source-badge")
+                            Button("Copy ID") {
+                                obelisk.copyText((sessionDetail.isSubagent ?? false) ? sessionDetail.agentId : sessionDetail.id)
+                            }
+                            .background(.surface).color(.text)
+                            .id("copy-session-id-btn")
+                            if (sessionDetail.jsonlPath ?? "") != "" {
+                                Button("Reveal Log") { obelisk.revealPath(sessionDetail.jsonlPath) }
+                                    .background(.surface).color(.text)
+                                    .id("reveal-jsonl-btn")
+                            }
+                        }
+
+                        Wrap(spacing: 6) {
+                            MetaChip(label: "ID", valueText: sessionDetail.id).id("detail-id-chip")
+                            if (sessionDetail.projectPath ?? "") != "" {
+                                HStack(spacing: 4) {
+                                    Text(sessionDetail.projectPath).font(.footnote).monospaced().color(.secondary).lineLimit(1).lineBreak(.middle).selectable()
+                                    Button("Reveal") { obelisk.revealPath(sessionDetail.projectPath) }
+                                        .background(.clear).color(.accent)
+                                        .id("reveal-project-btn")
+                                }
+                                .padding(h: 7, v: 2).background(.surface).cornerRadius(5)
+                            } else if (sessionDetail.projectLabel ?? "") != "" {
+                                MetaChip(label: "Project", valueText: sessionDetail.projectLabel)
+                            }
+                            if (sessionDetail.gitBranch ?? "") != "" {
+                                MetaChip(label: "Branch", valueText: sessionDetail.gitBranch)
+                            }
+                            MetaChip(
+                                label: "Tokens",
+                                valueText: "\(formatNumber(sessionDetail.totalInputTokens ?? 0)) in / \(formatNumber(sessionDetail.totalOutputTokens ?? 0)) out"
+                            ).id("detail-tokens-chip")
+                            MetaChip(label: "Items", valueText: str(sessionDetail.visibleItemCount ?? count(sessionDetail.items ?? []))).id("detail-item-count-chip")
+                            if (sessionDetail.updatedLabel ?? "") != "" {
+                                MetaChip(label: "Updated", valueText: sessionDetail.updatedLabel)
+                            }
+                        }
+                    }
+                    .padding(h: 16, v: 10)
+                    .fillWidth()
+                    .background(.card)
+                    .border(.separator, bottom: 1)
+                    .id("session-detail-header")
+
+                    // Collapsible Session Summaries Banner
+                    if count(sessionDetail.summaries ?? []) > 0 {
+                        VStack(spacing: 6, alignment: .leading) {
+                            HStack(spacing: 6) {
+                                Text(showSummaries
+                                    ? "▾ Session Summaries (\(count(sessionDetail.summaries)))"
+                                    : "▸ Session Summaries (\(count(sessionDetail.summaries)))")
+                                    .font(.caption).bold().color(.text)
+                                Spacer()
+                            }
+                            .onTap { showSummaries.toggle() }
+                            .id("summaries-toggle-btn")
+
+                            if showSummaries {
+                                for sumRow in slice(sessionDetail.summaries, 0, 10) key sumRow.id {
+                                    VStack(spacing: 4, alignment: .leading) {
+                                        HStack(spacing: 6) {
+                                            Text(sumRow.timestamp ?? "").font(.footnote).monospaced().color(.secondary)
+                                            if (sumRow.inputTokens ?? 0) > 0 || (sumRow.outputTokens ?? 0) > 0 {
+                                                Text("\(sumRow.inputTokens)→\(sumRow.outputTokens) tok").font(.footnote).monospaced("digits").color(.muted)
+                                            }
+                                        }
+                                        Text(sumRow.content ?? "").font(.callout).markdown(.rich).selectable()
+                                    }
+                                    .padding(8).fillWidth().background(.card).cornerRadius(6)
+                                    .id("summary-card-\(sumRow.id)")
+                                }
+                            }
+                        }
+                        .padding(h: 16, v: 8)
+                        .fillWidth()
+                        .background(.surface)
+                        .border(.separator, bottom: 1)
+                        .id("session-summaries-banner")
+                    }
+
+                    // Virtualized Transcript Timeline
+                    ScrollView {
+                        List(spacing: 0) {
+                            for item in (sessionDetail.items ?? []) key item.id {
+                                if item.kind == "meta" {
+                                    let metaOpen = isExpanded("meta:\(item.id)")
+                                    VStack(spacing: 6, alignment: .leading) {
+                                        HStack(spacing: 8) {
+                                            Text(metaOpen ? "▾" : "▸").font(.caption).color(.secondary)
+                                            Text("System").font(.footnote).bold().color(.secondary)
+                                                .padding(h: 6, v: 2).background(.surface).border(.separator, 1).cornerRadius(4)
+                                            Text((item.preview ?? "") != "" ? item.preview : "(system metadata)")
+                                                .font(.caption).color(.secondary).lineLimit(1).grow()
+                                            Text(item.timeLabel ?? "").font(.footnote).monospaced("digits").color(.muted)
+                                        }
+                                        .onTap { toggleDisclosure("meta:\(item.id)") }
+                                        .id("meta-toggle-\(item.id)")
+
+                                        if metaOpen {
+                                            VStack(spacing: 6, alignment: .leading) {
+                                                HStack {
+                                                    Text("Raw System Metadata").font(.footnote).bold().color(.secondary)
+                                                    Spacer()
+                                                    Button("Copy") { obelisk.copyText(item.text ?? "") }
+                                                        .background(.card).color(.secondary)
+                                                        .id("copy-meta-\(item.id)")
+                                                }
+                                                Text(item.text ?? "")
+                                                    .font(.caption).monospaced().color(.secondary).selectable()
+                                                    .id("meta-body-\(item.id)")
+                                            }
+                                            .padding(10).fillWidth().background(.surface).cornerRadius(6)
+                                        }
+                                    }
+                                    .padding(h: 16, v: 7)
+                                    .fillWidth()
+                                    .background(.groupedBackground)
+                                    .border(.separator, bottom: 1)
+                                    .id("timeline-\(item.id)")
+                                } else if item.kind == "thinking" {
+                                    let thinkOpen = isExpanded("think:\(item.id)")
+                                    let thinkBody = (item.thinking ?? "") != "" ? item.thinking : (item.text ?? "")
+                                    VStack(spacing: 6, alignment: .leading) {
+                                        HStack(spacing: 8) {
+                                            Text(thinkOpen ? "▾" : "▸").font(.caption).color(.secondary)
+                                            Text("Thinking").font(.footnote).bold().color(.indigo)
+                                                .padding(h: 6, v: 2).background(.indigo, opacity: 0.12).cornerRadius(4)
+                                            Text((item.preview ?? "") != "" ? item.preview : thinkBody)
+                                                .font(.caption).color(.secondary).lineLimit(1).grow()
+                                            Text(item.timeLabel ?? "").font(.footnote).monospaced("digits").color(.muted)
+                                        }
+                                        .onTap { toggleDisclosure("think:\(item.id)") }
+                                        .id("thinking-toggle-\(item.id)")
+
+                                        if thinkOpen {
+                                            Text(thinkBody)
+                                                .font(.callout).color(.secondary).selectable()
+                                                .padding(10).fillWidth().background(.surface).cornerRadius(6)
+                                                .id("thinking-body-\(item.id)")
+                                        }
+                                    }
+                                    .padding(h: 16, v: 8)
+                                    .fillWidth()
+                                    .background(.card)
+                                    .border(.separator, bottom: 1)
+                                    .id("timeline-\(item.id)")
+                                } else if item.kind == "skill" {
+                                    let skillOpen = isExpanded("skill:\(item.id)")
+                                    VStack(spacing: 8, alignment: .leading) {
+                                        HStack(spacing: 8) {
+                                            Text("SKILL").font(.footnote).bold().color(.teal)
+                                                .padding(h: 6, v: 2).background(.teal, opacity: 0.14).cornerRadius(4)
+                                            Text((item.skillName ?? "") != "" ? item.skillName : "Skill")
+                                                .font(.subheadline).bold().monospaced().color(.text)
+                                            if (item.skillArgs ?? "") != "" {
+                                                Text(item.skillArgs).font(.caption).monospaced().color(.secondary).lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Text(item.timeLabel ?? "").font(.footnote).monospaced("digits").color(.muted)
+                                        }
+                                        if (item.skillMd ?? "") != "" {
+                                            HStack(spacing: 6) {
+                                                Text(skillOpen ? "▾ Hide SKILL.md instructions" : "▸ Inspect SKILL.md instructions")
+                                                    .font(.caption).color(.accent)
+                                                Spacer()
+                                            }
+                                            .onTap { toggleDisclosure("skill:\(item.id)") }
+                                            .id("skill-toggle-\(item.id)")
+
+                                            if skillOpen {
+                                                Text(item.skillMd)
+                                                    .font(.caption).markdown(.rich).selectable()
+                                                    .padding(10).fillWidth().background(.surface).cornerRadius(6)
+                                                    .id("skill-body-\(item.id)")
+                                            }
+                                        }
+                                    }
+                                    .padding(h: 16, v: 10)
+                                    .fillWidth()
+                                    .background(.card)
+                                    .border(.separator, bottom: 1)
+                                    .id("timeline-\(item.id)")
+                                } else if item.kind == "workflow" {
+                                    VStack(spacing: 8, alignment: .leading) {
+                                        HStack(spacing: 8) {
+                                            Text("WORKFLOW").font(.footnote).bold().color(.purple)
+                                                .padding(h: 6, v: 2).background(.purple, opacity: 0.14).cornerRadius(4)
+                                            Text((item.workflowName ?? "") != "" ? item.workflowName : "Workflow Execution")
+                                                .font(.subheadline).bold().color(.text)
+                                            if (item.workflowStatus ?? "") != "" {
+                                                Text(upper(item.workflowStatus)).font(.footnote).bold().monospaced().color(.secondary)
+                                                    .padding(h: 6, v: 2).background(.surface).cornerRadius(4)
+                                            }
+                                            if (item.workflowDurationLabel ?? "") != "" {
+                                                Text(item.workflowDurationLabel).font(.footnote).monospaced("digits").color(.muted)
+                                            }
+                                            Spacer()
+                                            Text("\(item.workflowAgentCount ?? count(item.workflowAgents ?? [])) agents")
+                                                .font(.caption).monospaced("digits").color(.secondary)
+                                        }
+
+                                        if count(item.workflowAgents ?? []) > 0 {
+                                            Wrap(spacing: 6) {
+                                                for agent in slice(item.workflowAgents, 0, 30) key agent.id {
+                                                    Button {
+                                                        HStack(spacing: 5) {
+                                                            if (agent.phase ?? "") != "" {
+                                                                Text(agent.phase).font(.footnote).bold().color(.purple)
+                                                            }
+                                                            Text((agent.label ?? "") != "" ? agent.label : agent.agentId)
+                                                                .font(.caption).monospaced().color(.text)
+                                                            if (agent.state ?? "") != "" {
+                                                                Text(agent.state).font(.footnote).color(.secondary)
+                                                            }
+                                                            if (agent.durationLabel ?? "") != "" {
+                                                                Text(agent.durationLabel).font(.footnote).monospaced("digits").color(.muted)
+                                                            }
+                                                            Text("→").font(.caption).color(.accent)
+                                                        }
+                                                        .padding(h: 8, v: 4)
+                                                        .background(.surface)
+                                                        .border(.separator, 1)
+                                                        .cornerRadius(6)
+                                                    }
+                                                    .onTap { openSubagent(effectiveSessionId(), agent.agentId) }
+                                                    .id("wf-agent-\(agent.id)")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .padding(h: 16, v: 10)
+                                    .fillWidth()
+                                    .background(.card)
+                                    .border(.separator, bottom: 1)
+                                    .id("timeline-\(item.id)")
+                                } else {
+                                    // Canonical "message" or "workflow-tools" timeline item
+                                    let isUserMsg = item.isUser ?? false
+                                    VStack(spacing: 8, alignment: .leading) {
+                                        if item.kind != "workflow-tools" {
+                                            HStack(spacing: 8) {
+                                                Text(isUserMsg ? "You" : ((item.role ?? "") != "" ? item.role : "Assistant"))
+                                                    .font(.caption).bold()
+                                                    .color(isUserMsg ? .accent : .text)
+                                                    .padding(h: 8, v: 2)
+                                                    .background(isUserMsg ? color(.accent, opacity: 0.14) : .surface)
+                                                    .cornerRadius(5)
+                                                Text(item.timeLabel ?? "").font(.caption).monospaced("digits").color(.secondary)
+                                                if (item.model ?? "") != "" {
+                                                    Text(item.model).font(.footnote).monospaced().color(.muted)
+                                                }
+                                                if (item.inputTokens ?? 0) > 0 || (item.outputTokens ?? 0) > 0 {
+                                                    Text("\(item.inputTokens)→\(item.outputTokens) tok")
+                                                        .font(.footnote).monospaced("digits").color(.muted)
+                                                }
+                                                if (item.durationLabel ?? "") != "" {
+                                                    Text(item.durationLabel).font(.footnote).monospaced("digits").color(.muted)
+                                                }
+                                                Spacer()
+                                                if (item.text ?? "") != "" {
+                                                    Button("Copy") { obelisk.copyText(item.text) }
+                                                        .background(.surface).color(.secondary)
+                                                        .id("copy-msg-\(item.id)")
+                                                }
+                                            }
+                                        }
+
+                                        // Attached collapsible Thinking block on assistant message
+                                        if (item.hasThinking ?? false) && (item.thinking ?? "") != "" {
+                                            let msgThinkOpen = isExpanded("msgthink:\(item.id)")
+                                            VStack(spacing: 6, alignment: .leading) {
+                                                HStack(spacing: 6) {
+                                                    Text(msgThinkOpen ? "▾ Thinking" : "▸ Thinking")
+                                                        .font(.caption).bold().color(.indigo)
+                                                    if !msgThinkOpen {
+                                                        Text(item.thinking).font(.caption).color(.muted).lineLimit(1).grow()
+                                                    } else {
+                                                        Spacer()
+                                                    }
+                                                }
+                                                .onTap { toggleDisclosure("msgthink:\(item.id)") }
+                                                .id("msg-thinking-toggle-\(item.id)")
+
+                                                if msgThinkOpen {
+                                                    Text(item.thinking)
+                                                        .font(.callout).color(.secondary).selectable()
+                                                        .id("msg-thinking-body-\(item.id)")
+                                                }
+                                            }
+                                            .padding(8).fillWidth().background(.surface).cornerRadius(6)
+                                        }
+
+                                        // Markdown message body
+                                        if (item.text ?? "") != "" || (count(item.toolCalls ?? []) == 0 && item.kind != "workflow-tools") {
+                                            Text((item.text ?? "") != "" ? item.text : "(no text content)")
+                                                .font(.body)
+                                                .color(.text)
+                                                .markdown(.rich)
+                                                .selectable()
+                                                .onLink { obelisk.openFileReference(effectiveSessionId(), "", url) }
+                                                .id("msg-text-\(item.id)")
+
+                                            if item.isTruncated ?? false {
+                                                Text("Message display truncated at 10,000 characters — reveal raw session log for complete transcript evidence.")
+                                                    .font(.footnote).color(.orange)
+                                                    .padding(h: 8, v: 4).background(.orange, opacity: 0.12).cornerRadius(5)
+                                                    .id("msg-truncated-\(item.id)")
+                                            }
+                                        }
+
+                                        // Bounded Tool Calls
+                                        if count(item.toolCalls ?? []) > 0 {
+                                            VStack(spacing: 8, alignment: .leading) {
+                                                for tc in slice(item.toolCalls, 0, 50) key tc.id {
+                                                    let collapsed = isToolCollapsed(tc.id)
+                                                    let rawMode = isToolRaw(tc.id)
+                                                    VStack(spacing: 0, alignment: .leading) {
+                                                        // Tool Header Bar
+                                                        HStack(spacing: 6) {
+                                                            HStack(spacing: 5) {
+                                                                Text(collapsed ? "▸" : "▾").font(.caption).color(.secondary)
+                                                                Text(tc.name).font(.caption).bold().monospaced().color(.text)
+                                                            }
+                                                            .onTap { toggleToolCollapse(tc.id) }
+                                                            .id("tc-toggle-\(tc.id)")
+
+                                                            if tc.isError ?? false {
+                                                                Text("ERROR").font(.footnote).bold().color(.red)
+                                                                    .padding(h: 5, v: 1).background(.red, opacity: 0.14).cornerRadius(4)
+                                                                    .id("tc-error-\(tc.id)")
+                                                            }
+
+                                                            if (tc.diffStats ?? "") != "" {
+                                                                Text(tc.diffStats).font(.footnote).bold().monospaced().color(.secondary)
+                                                                    .padding(h: 5, v: 1).background(.card).cornerRadius(4)
+                                                                    .id("tc-diff-stats-\(tc.id)")
+                                                            }
+
+                                                            if (tc.filePath ?? "") != "" {
+                                                                Button(tc.filePath) {
+                                                                    obelisk.openFileReference(effectiveSessionId(), "", tc.filePath)
+                                                                }
+                                                                .background(.clear).color(.accent)
+                                                                .id("tc-file-\(tc.id)")
+                                                            } else if (tc.argPreview ?? "") != "" {
+                                                                Text(tc.argPreview).font(.caption).monospaced().color(.secondary).lineLimit(1)
+                                                            }
+
+                                                            Spacer()
+
+                                                            if (tc.subagentId ?? "") != "" {
+                                                                Button {
+                                                                    Text("View subagent conversation →")
+                                                                        .font(.caption).bold().color(.accent)
+                                                                        .padding(h: 8, v: 3)
+                                                                        .background(.accent, opacity: 0.14)
+                                                                        .cornerRadius(5)
+                                                                }
+                                                                .onTap {
+                                                                    openSubagent(effectiveSessionId(), tc.subagentId)
+                                                                }
+                                                                .id("subagent-btn-\(tc.id)")
+                                                            }
+
+                                                            Button(rawMode ? "Pretty" : "{ } Raw") {
+                                                                toggleRawToolCall(tc.id)
+                                                            }
+                                                            .background(.card).color(.secondary)
+                                                            .id("tc-raw-toggle-\(tc.id)")
+                                                        }
+                                                        .padding(h: 10, v: 6)
+                                                        .fillWidth()
+                                                        .background(.surface)
+
+                                                        // Expanded Tool Body
+                                                        if !collapsed {
+                                                            Divider()
+                                                            if rawMode {
+                                                                VStack(spacing: 6, alignment: .leading) {
+                                                                    HStack {
+                                                                        Text("RAW INPUT / RESULT JSON").font(.footnote).bold().color(.secondary)
+                                                                        Spacer()
+                                                                        Button("Copy Raw") {
+                                                                            obelisk.copyText((tc.inputRaw ?? "") + ((tc.resultRaw ?? "") != "" ? "\n\n" + tc.resultRaw : ""))
+                                                                        }
+                                                                        .background(.surface).color(.text)
+                                                                        .id("tc-copy-raw-\(tc.id)")
+                                                                    }
+                                                                    Text((tc.inputRaw ?? "") != "" ? tc.inputRaw : "{}")
+                                                                        .font(.caption).monospaced().color(.text).selectable()
+                                                                        .id("tc-raw-input-\(tc.id)")
+                                                                    if (tc.resultRaw ?? "") != "" {
+                                                                        Divider()
+                                                                        Text(tc.resultRaw)
+                                                                            .font(.caption).monospaced()
+                                                                            .color((tc.isError ?? false) ? .red : .secondary)
+                                                                            .selectable()
+                                                                            .id("tc-raw-result-\(tc.id)")
+                                                                    }
+                                                                }
+                                                                .padding(10).fillWidth().background(.card)
+                                                            } else if tc.displayKind == "diff" {
+                                                                VStack(spacing: 6, alignment: .leading) {
+                                                                    if count(tc.diffLines ?? []) > 0 {
+                                                                        VStack(spacing: 0, alignment: .leading) {
+                                                                            for dl in slice(tc.diffLines, 0, 120) key dl.id {
+                                                                                let isAdd = dl.kind == "add"
+                                                                                let isDel = dl.kind == "del"
+                                                                                HStack(spacing: 8) {
+                                                                                    Text(dl.lineNo ?? "")
+                                                                                        .font(.footnote).monospaced().color(.muted)
+                                                                                        .lineLimit(1)
+                                                                                        .frame(width: 58).textAlign(.trailing)
+                                                                                    Text(formatDiffLine(dl.kind, dl.text))
+                                                                                        .font(.caption).monospaced()
+                                                                                        .color(isAdd ? .green : (isDel ? .red : .text))
+                                                                                        .selectable()
+                                                                                        .grow()
+                                                                                }
+                                                                                .padding(h: 8, v: 2)
+                                                                                .fillWidth()
+                                                                                .background(isAdd ? color(.green, opacity: 0.12) : (isDel ? color(.red, opacity: 0.12) : .clear))
+                                                                                .id("diff-line-\(dl.id)")
+                                                                            }
+                                                                        }
+                                                                        .fillWidth()
+                                                                        .border(.separator, 1)
+                                                                        .cornerRadius(4)
+                                                                    } else if (tc.diffText ?? "") != "" {
+                                                                        Text(tc.diffText).font(.caption).monospaced().color(.text).selectable()
+                                                                    }
+
+                                                                    if (tc.hasResult ?? false) && (tc.resultText ?? "") != "" {
+                                                                        Text(tc.resultText)
+                                                                            .font(.caption).monospaced()
+                                                                            .color((tc.isError ?? false) ? .red : .secondary)
+                                                                            .selectable()
+                                                                            .id("tc-result-\(tc.id)")
+                                                                    }
+                                                                }
+                                                                .padding(10).fillWidth().background(.card)
+                                                            } else if tc.displayKind == "command" {
+                                                                VStack(spacing: 6, alignment: .leading) {
+                                                                    Text("$ \((tc.command ?? "") != "" ? tc.command : (tc.inputPretty ?? ""))")
+                                                                        .font(.caption).bold().monospaced().color(.text).selectable()
+                                                                        .padding(8).fillWidth().background(.surface).cornerRadius(4)
+                                                                        .id("tc-cmd-\(tc.id)")
+                                                                    if (tc.hasResult ?? false) && (tc.resultText ?? "") != "" {
+                                                                        Text(tc.resultText)
+                                                                            .font(.caption).monospaced()
+                                                                            .color((tc.isError ?? false) ? .red : .secondary)
+                                                                            .selectable()
+                                                                            .id("tc-result-\(tc.id)")
+                                                                    }
+                                                                }
+                                                                .padding(10).fillWidth().background(.card)
+                                                            } else {
+                                                                VStack(spacing: 6, alignment: .leading) {
+                                                                    if (tc.subagentDescription ?? "") != "" {
+                                                                        HStack(spacing: 8) {
+                                                                            if (tc.subagentType ?? "") != "" {
+                                                                                Text(tc.subagentType).font(.footnote).bold().color(.purple)
+                                                                            }
+                                                                            Text(tc.subagentDescription).font(.caption).color(.secondary).grow()
+                                                                            if (tc.subagentTokens ?? 0) > 0 {
+                                                                                Text("\(formatNumber(tc.subagentTokens)) tok").font(.footnote).monospaced("digits").color(.muted)
+                                                                            }
+                                                                            if (tc.subagentDurationLabel ?? "") != "" {
+                                                                                Text(tc.subagentDurationLabel).font(.footnote).monospaced("digits").color(.muted)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    if (tc.inputPretty ?? "") != "" {
+                                                                        Text(tc.inputPretty)
+                                                                            .font(.caption).monospaced().color(.secondary).selectable()
+                                                                            .id("tc-input-\(tc.id)")
+                                                                    }
+                                                                    if (tc.hasResult ?? false) && (tc.resultText ?? "") != "" {
+                                                                        Text(tc.resultText)
+                                                                            .font(.caption).monospaced()
+                                                                            .color((tc.isError ?? false) ? .red : .text)
+                                                                            .selectable()
+                                                                            .id("tc-result-\(tc.id)")
+                                                                    }
+                                                                }
+                                                                .padding(10).fillWidth().background(.card)
+                                                            }
+                                                        }
+                                                    }
+                                                    .fillWidth()
+                                                    .border((tc.isError ?? false) ? .red : .separator, 1)
+                                                    .cornerRadius(6)
+                                                    .id("tc-card-\(tc.id)")
+                                                }
+                                            }.fillWidth()
+                                        }
+                                    }
+                                    .padding(h: 16, v: 12)
+                                    .fillWidth()
+                                    .background(isUserMsg ? color(.accent, opacity: 0.04) : .card)
+                                    .border(.separator, bottom: 1)
+                                    .id("timeline-\(item.id)")
+                                }
+                            }
+                        }
+                    }
+                    .grow()
+                    .id("timeline-scroll")
+                }
+            }
+            .grow()
+            .fillHeight()
+            .background(.card)
+            .id("sessions-right-pane")
+        }
+        .fillWidth()
+        .grow()
+    } else if navTab == 1 {
+        // ===================================================================
+        // TAB 2: Durable Memories List + Sync-Ready Markdown Detail
+        // ===================================================================
+        HStack(spacing: 0, alignment: .top) {
+            // Left Pane: Active/Archived Toggle, Filters & Lazy Memories List
+            VStack(spacing: 0, alignment: .leading) {
+                VStack(spacing: 8, alignment: .leading) {
+                    Segments(
+                        titles: ["Active (\(activeMemories))", "Archived (\(archivedMemories))"],
+                        binding: $memoriesTabIndex,
+                        compact: true
+                    )
+                    .fillWidth()
+                    .onChange { onMemoriesViewChanged(newValue) }
+                    .id("memories-view-segments")
+
+                    SearchField("Search memories…", text: $memorySearchQuery)
+                        .fillWidth()
+                        .onChange { onMemorySearchChanged(newValue) }
+                        .id("memories-search-input")
+
+                    if count(primaryProjects) > 0 {
+                        Wrap(spacing: 4) {
+                            Button {
+                                Text("All projects")
+                                    .font(.footnote).bold()
+                                    .color(memoryProjectFilter == "all" ? .accentText : .text)
+                                    .padding(h: 7, v: 3)
+                                    .background(memoryProjectFilter == "all" ? .accent : .card)
+                                    .border(.separator, 1)
+                                    .cornerRadius(5)
+                            }
+                            .onTap { setMemoryProjectFilter("all") }
+                            .id("mem-project-all")
+
+                            for proj in slice(primaryProjects, 0, 12) key proj.id {
+                                let activeMemProj = memoryProjectFilter == proj.id
+                                Button {
+                                    Text(proj.label)
+                                        .font(.footnote)
+                                        .color(activeMemProj ? .accentText : .secondary)
+                                        .padding(h: 7, v: 3)
+                                        .background(activeMemProj ? .accent : .card)
+                                        .border(.separator, 1)
+                                        .cornerRadius(5)
+                                }
+                                .onTap { setMemoryProjectFilter(proj.id) }
+                                .id("mem-project-\(proj.id)")
+                            }
+                        }
+                    }
+                }
+                .padding(h: 12, v: 10)
+                .fillWidth()
+                .background(.surface)
+                .border(.separator, bottom: 1)
+
+                HStack(spacing: 8) {
+                    Text("Memory Summary / Path").font(.caption).bold().color(.secondary).grow()
+                    Text("Project").font(.caption).bold().color(.secondary).frame(width: 96)
+                    Text("Updated").font(.caption).bold().color(.secondary).frame(width: 84).textAlign(.trailing)
+                }
+                .padding(h: 12, v: 6)
+                .fillWidth()
+                .background(.surface)
+                .border(.separator, bottom: 1)
+                .id("memories-table-header")
+
+                if count(memories) == 0 {
+                    VStack(spacing: 6, alignment: .center) {
+                        Spacer()
+                        Text(memoriesTabIndex == 1 ? "No archived memories" : "No active durable memories")
+                            .font(.subheadline).bold().color(.text)
+                        Text("Durable memories recorded with `obelisk remember` appear here with provenance and sync metadata.")
+                            .font(.caption).markdown(.rich).color(.secondary).textAlign(.center)
+                        Spacer()
+                    }.padding(16).fillWidth().grow().id("memories-empty-state")
+                } else {
+                    ScrollView {
+                        List(spacing: 0) {
+                            for mem in memories key mem.id {
+                                let isMemSel = selectedMemoryId == mem.id
+                                let archived = (mem.isArchived ?? false) || (mem.deletedAt ?? "") != ""
+                                HStack(spacing: 8) {
+                                    Rect()
+                                        .fill(isMemSel ? .accent : .clear)
+                                        .frame(width: 3, height: 26)
+                                        .cornerRadius(1)
+                                    VStack(spacing: 2, alignment: .leading) {
+                                        HStack(spacing: 6) {
+                                            if archived {
+                                                Text("ARCHIVED").font(.footnote).bold().color(.orange)
+                                                    .padding(h: 5, v: 1).background(.orange, opacity: 0.14).cornerRadius(4)
+                                            }
+                                            Text((mem.summary ?? "") != "" ? mem.summary : ((mem.path ?? "") != "" ? mem.path : mem.id))
+                                                .font(.callout).bold().color(.text).lineLimit(1)
+                                        }
+                                        HStack(spacing: 6) {
+                                            Text(mem.id).font(.footnote).monospaced().color(.muted).lineLimit(1)
+                                            if (mem.bodySource ?? "") != "" {
+                                                Text(mem.bodySource).font(.footnote).color(.secondary)
+                                            }
+                                        }
+                                    }.grow()
+                                    Text((mem.projectLabel ?? "") != "" ? mem.projectLabel : "(no project)")
+                                        .font(.caption).color(.secondary).lineLimit(1).frame(width: 96)
+                                    Text(mem.updatedLabel ?? "")
+                                        .font(.caption).monospaced("digits").color(.secondary)
+                                        .frame(width: 84).textAlign(.trailing)
+                                }
+                                .padding(h: 10, v: 8)
+                                .fillWidth()
+                                .background(isMemSel ? color(.accent, opacity: 0.14) : .card)
+                                .border(.separator, bottom: 1)
+                                .onTap { selectMemory(mem.id) }
+                                .id("memory-row-\(mem.id)")
+                            }
+                        }
+                    }
+                    .grow()
+                    .id("memories-scroll")
+                }
+            }
+            .frame(width: leftPaneWidth(windowSize.width))
+            .fillHeight()
+            .background(.card)
+            .border(.separator, trailing: 1)
+            .id("memories-left-pane")
+
+            // Right Pane: Memory Detail Header + Sync Metadata + Markdown Body
+            VStack(spacing: 0, alignment: .leading) {
+                if !(memoryDetail.found ?? false) {
+                    VStack(spacing: 10, alignment: .center) {
+                        Spacer()
+                        Text("Select a memory to inspect markdown body and provenance").font(.headline).color(.text)
+                        Text("Sync-ready memory records carry monotonic updatedAt timestamps, SHA-256 content hashes, and tombstone metadata.")
+                            .font(.callout).color(.secondary).textAlign(.center).frame(maxWidth: 460)
+                        Spacer()
+                    }.padding(24).fillWidth().grow().background(.groupedBackground)
+                } else {
+                    let isDetailArchived = (memoryDetail.isArchived ?? false) || (memoryDetail.deletedAt ?? "") != ""
+                    VStack(spacing: 8, alignment: .leading) {
+                        HStack(spacing: 8) {
+                            Text(isDetailArchived ? "ARCHIVED" : "ACTIVE")
+                                .font(.footnote).bold()
+                                .color(isDetailArchived ? .orange : .green)
+                                .padding(h: 7, v: 2)
+                                .background(isDetailArchived ? .orange : .green, opacity: 0.14)
+                                .cornerRadius(5)
+                                .id("memory-status-badge")
+                            Text((memoryDetail.summary ?? "") != "" ? memoryDetail.summary : memoryDetail.id)
+                                .font(.title2).color(.text).lineLimit(1).selectable().grow()
+                                .id("memory-detail-title")
+                            Button("Copy Markdown") { obelisk.copyText(memoryDetail.body ?? "") }
+                                .background(.surface).color(.text)
+                                .id("copy-memory-body-btn")
+                            if (memoryDetail.path ?? "") != "" {
+                                Button("Reveal File") { obelisk.revealPath(memoryDetail.path) }
+                                    .background(.surface).color(.text)
+                                    .id("reveal-memory-file-btn")
+                            }
+                            if (memoryDetail.sessionId ?? "") != "" {
+                                Button("Jump to Source Session") { jumpToMemorySession(memoryDetail.sessionId) }
+                                    .id("jump-memory-session-btn")
+                            }
+                        }
+
+                        // Tombstone notice when archived
+                        if isDetailArchived {
+                            HStack(spacing: 8) {
+                                Text("Tombstone deletedAt: \(memoryDetail.deletedAt)")
+                                    .font(.caption).bold().monospaced().color(.orange)
+                                if (memoryDetail.deletedReason ?? "") != "" {
+                                    Text("Reason: \(memoryDetail.deletedReason)").font(.caption).color(.text)
+                                }
+                                Spacer()
+                            }
+                            .padding(h: 10, v: 6)
+                            .fillWidth()
+                            .background(.orange, opacity: 0.12)
+                            .cornerRadius(6)
+                            .id("memory-tombstone-banner")
+                        }
+
+                        // Sync-ready metadata pills
+                        Wrap(spacing: 6) {
+                            MetaChip(label: "ID", valueText: memoryDetail.id).id("memory-meta-id")
+                            if (memoryDetail.projectLabel ?? "") != "" {
+                                MetaChip(label: "Project", valueText: memoryDetail.projectLabel)
+                            }
+                            MetaChip(label: "updatedAt", valueText: memoryDetail.updatedAt ?? "").id("memory-meta-updated")
+                            if (memoryDetail.bodySource ?? "") != "" {
+                                MetaChip(label: "bodySource", valueText: memoryDetail.bodySource).id("memory-meta-source")
+                            }
+                            if (memoryDetail.contentHash ?? "") != "" {
+                                MetaChip(label: "contentHash", valueText: memoryDetail.contentHash).id("memory-meta-hash")
+                            }
+                            MetaChip(label: "syncVersion", valueText: str(memoryDetail.syncVersion ?? 0)).id("memory-meta-sync-version")
+                        }
+
+                        // Anchors bar
+                        if count(memoryDetail.anchors ?? []) > 0 {
+                            Wrap(spacing: 6) {
+                                for anchor in slice(memoryDetail.anchors, 0, 20) key anchor.id {
+                                    Button((anchor.label ?? "") != "" ? anchor.label : anchor.path) {
+                                        obelisk.openFileReference("", memoryDetail.id, anchor.path)
+                                    }
+                                    .background(.surface).color(.accent)
+                                    .id("memory-anchor-\(anchor.id)")
+                                }
+                            }
+                        }
+                    }
+                    .padding(h: 16, v: 12)
+                    .fillWidth()
+                    .background(.card)
+                    .border(.separator, bottom: 1)
+                    .id("memory-detail-header")
+
+                    ScrollView {
+                        VStack(spacing: 10, alignment: .leading) {
+                            Text((memoryDetail.body ?? "") != "" ? memoryDetail.body : "(no markdown body found)")
+                                .font(.body)
+                                .color(.text)
+                                .markdown(.rich)
+                                .selectable()
+                                .onLink { obelisk.openFileReference("", memoryDetail.id, url) }
+                                .id("memory-detail-body")
+                        }
+                        .padding(18)
+                        .fillWidth()
+                    }
+                    .grow()
+                    .id("memory-body-scroll")
+                }
+            }
+            .grow()
+            .fillHeight()
+            .background(.card)
+            .id("memories-right-pane")
+        }
+        .fillWidth()
+        .grow()
+    } else {
+        // ===================================================================
+        // TAB 3: Settings (Storage, Spotlight Exclusion, Rebuild & Providers)
+        // ===================================================================
+        HStack(spacing: 14, alignment: .top) {
+            // Left Column: Storage & SQLite, Spotlight Exclusion, Index Rebuild
+            VStack(spacing: 12, alignment: .leading) {
+                SettingsCard(
+                    heading: "Storage & Read-Only SQLite",
+                    subtitle: "Zero-interference WAL viewer connection (never locks writer.lock.sqlite or writes __app_heartbeat__)."
+                ) {
+                    VStack(spacing: 8, alignment: .leading) {
+                        HStack(spacing: 8) {
+                            MetaChip(label: "Layout", valueText: effectiveSettingsLayout()).id("settings-layout-chip")
+                            MetaChip(label: "DB", valueText: settings.dbSizeLabel ?? "0 B")
+                            MetaChip(label: "WAL", valueText: settings.walSizeLabel ?? "0 B")
+                            MetaChip(label: "Editor", valueText: settings.editorScheme ?? "vscode")
+                        }
+
+                        Text(effectiveSettingsDbPath())
+                            .font(.caption).monospaced().color(.text).selectable()
+                            .padding(8).fillWidth().background(.surface).cornerRadius(6)
+                            .id("settings-db-path")
+
+                        HStack(spacing: 8) {
+                            Button("Reveal in Finder") { obelisk.revealPath(effectiveSettingsDbPath()) }
+                                .background(.surface).color(.text)
+                                .id("reveal-db-btn")
+                            Button("Copy Path") { obelisk.copyText(effectiveSettingsDbPath()) }
+                                .background(.surface).color(.text)
+                                .id("copy-db-btn")
+                        }
+
+                        Wrap(spacing: 6) {
+                            MetaChip(label: "Cache", valueText: (settings.cacheLimitLabel ?? "") != "" ? settings.cacheLimitLabel : "16 MB cache")
+                            MetaChip(label: "Mmap", valueText: (settings.mmapLimitLabel ?? "") != "" ? settings.mmapLimitLabel : "64 MB mmap")
+                            MetaChip(label: "Timeout", valueText: (settings.busyTimeoutLabel ?? "") != "" ? settings.busyTimeoutLabel : "250 ms busy_timeout")
+                            MetaChip(label: "Mode", valueText: "query_only = ON")
+                        }
+                    }
+                }
+
+                SettingsCard(
+                    heading: "Spotlight Exclusion (.metadata_never_index)",
+                    subtitle: "Prevents macOS Spotlight mds_stores from scanning active obelisk.sqlite-wal pages."
+                ) {
+                    VStack(spacing: 8, alignment: .leading) {
+                        HStack(spacing: 8) {
+                            Text((settings.spotlightExcluded ?? false) ? "Active" : "Missing")
+                                .font(.caption).bold()
+                                .color((settings.spotlightExcluded ?? false) ? .green : .orange)
+                                .padding(h: 8, v: 2)
+                                .background((settings.spotlightExcluded ?? false) ? .green : .orange, opacity: 0.14)
+                                .cornerRadius(5)
+                                .id("spotlight-status-badge")
+                            Text((settings.spotlightMarkerPath ?? "") != "" ? settings.spotlightMarkerPath : ".metadata_never_index")
+                                .font(.footnote).monospaced().color(.secondary).lineLimit(1).lineBreak(.middle).selectable()
+                                .id("spotlight-marker-path")
+                        }
+
+                        HStack(spacing: 8) {
+                            Button(
+                                (settings.spotlightExcluded ?? false) ? "Verify .metadata_never_index" : "Create .metadata_never_index",
+                                exclusive: true
+                            ) {
+                                createSpotlightMarker()
+                            }
+                            .id("create-spotlight-btn")
+
+                            if spotlightStatusMessage != "" {
+                                Text(spotlightStatusMessage).font(.footnote).color(.secondary).lineLimit(1).id("spotlight-feedback-text")
+                            }
+                        }
+                    }
+                }
+
+                SettingsCard(
+                    heading: "Index Rebuild (obelisk --build)",
+                    subtitle: "Runs the CLI indexer asynchronously off the main thread while preserving durable memories."
+                ) {
+                    VStack(spacing: 8, alignment: .leading) {
+                        HStack(spacing: 6) {
+                            Text("CLI Binary:").font(.footnote).color(.secondary)
+                            Text((settings.obeliskBinPath ?? "") != "" ? settings.obeliskBinPath : "obelisk")
+                                .font(.footnote).monospaced().color(.text).selectable()
+                                .id("settings-obelisk-bin")
+                        }
+
+                        Button(
+                            rebuildingIndex ? "Rebuilding Index…" : "Rebuild Index (obelisk --build)",
+                            exclusive: true
+                        ) {
+                            triggerRebuildIndex()
+                        }
+                        .disabled(rebuildingIndex)
+                        .id("rebuild-index-btn")
+
+                        if rebuildStatusMessage != "" {
+                            Text(rebuildStatusMessage)
+                                .font(.caption)
+                                .color(rebuildStatusOk ? .green : .red)
+                                .id("rebuild-status-text")
+                        }
+                    }
+                }
+
+                Spacer()
+            }
+            .frame(width: 470)
+            .fillHeight()
+
+            // Right Column: Virtualized 17-Provider Diagnostics Table
+            VStack(spacing: 0, alignment: .leading) {
+                HStack(spacing: 8) {
+                    Text("Built-In Agent Providers (\(count(settings.providers ?? [])))")
+                        .font(.subheadline).bold().color(.text)
+                    Spacer()
+                    Text("Read-only root discovery & session counts").font(.footnote).color(.secondary)
+                }
+                .padding(h: 14, v: 10)
+                .fillWidth()
+                .background(.card)
+                .border(.separator, bottom: 1)
+
+                HStack(spacing: 8) {
+                    Text("Provider").font(.caption).bold().color(.secondary).frame(width: 150)
+                    Text("Status").font(.caption).bold().color(.secondary).frame(width: 105)
+                    Text("Root Path").font(.caption).bold().color(.secondary).grow()
+                    Text("Sessions").font(.caption).bold().color(.secondary).frame(width: 60).textAlign(.trailing)
+                    Text("Last Indexed").font(.caption).bold().color(.secondary).frame(width: 95).textAlign(.trailing)
+                    Text("Finder").font(.caption).bold().color(.secondary).frame(width: 62).textAlign(.trailing)
+                }
+                .padding(h: 14, v: 6)
+                .fillWidth()
+                .background(.surface)
+                .border(.separator, bottom: 1)
+                .id("providers-table-header")
+
+                ScrollView {
+                    List(spacing: 0) {
+                        for p in (settings.providers ?? []) key p.id {
+                            let isOk = p.status == "ok"
+                            let isWarn = p.status == "warn"
+                            HStack(spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Circle().fill(safeTint(p.color)).frame(width: 8, height: 8)
+                                    VStack(spacing: 1, alignment: .leading) {
+                                        Text(p.name).font(.callout).bold().color(.text).lineLimit(1)
+                                        Text(p.vendor).font(.footnote).color(.muted).lineLimit(1)
+                                    }
+                                }.frame(width: 150)
+
+                                HStack(spacing: 4) {
+                                    Circle().fill(isOk ? .green : (isWarn ? .orange : .red)).frame(width: 6, height: 6)
+                                    Text(providerStatusLabel(p.status, p.statusText))
+                                        .font(.footnote).bold()
+                                        .color(isOk ? .green : (isWarn ? .orange : .red))
+                                        .lineLimit(1)
+                                }.frame(width: 105)
+
+                                Text(p.rootPath ?? "")
+                                    .font(.footnote).monospaced().color(.secondary)
+                                    .lineLimit(1).lineBreak(.middle).selectable()
+                                    .grow()
+
+                                Text(str(p.sessionCount ?? 0))
+                                    .font(.caption).monospaced("digits").color(.text)
+                                    .frame(width: 60).textAlign(.trailing)
+
+                                Text((p.lastIndexed ?? "") != "" ? p.lastIndexed : "—")
+                                    .font(.footnote).monospaced("digits").color(.muted)
+                                    .frame(width: 95).textAlign(.trailing)
+
+                                Button("Reveal") { obelisk.revealPath(p.rootPath ?? "") }
+                                    .background(.surface).color(.text)
+                                    .frame(width: 62)
+                                    .id("reveal-provider-\(p.id)")
+                            }
+                            .padding(h: 14, v: 8)
+                            .fillWidth()
+                            .background(.card)
+                            .border(.separator, bottom: 1)
+                            .id("provider-row-\(p.id)")
+                        }
+                    }
+                }
+                .grow()
+                .id("providers-scroll")
+            }
+            .grow()
+            .fillHeight()
+            .background(.card)
+            .border(.separator, 1)
+            .cornerRadius(8)
+            .clip()
+        }
+        .padding(14)
+        .fillWidth()
+        .grow()
+        .background(.groupedBackground)
+        .id("settings-tab-root")
+    }
+}
+.fillWidth()
+.fillHeight()
+.background(.background)
+.geometry($windowSize)
+.id("obelisk-root")

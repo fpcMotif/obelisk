@@ -1,0 +1,314 @@
+// Copyright (C) 2026 tommy0103 and contributors.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+test "renders session catalogue in descending order with read-only WAL status and stats" {
+    expect(element("brand-title").visible && element("brand-title").text == "Obelisk")
+    expect(contains(element("db-status-badge").text, "READ-ONLY WAL"))
+    expect(count(state("sessions")) == 4)
+    expect(state("sessions")[0].id == "sess-01" && state("sessions")[1].id == "sess-02")
+    expect(state("sessions")[2].id == "sess-03" && state("sessions")[3].id == "sess-04")
+    expect(element("session-sess-01").visible && element("session-sess-02").visible)
+    expect(element("catalogue-table-header").visible)
+    expect(contains(element("detail-session-title").text, "Harden read-only WAL viewer"))
+}
+
+test "proves lazy-list virtualization on 250-row catalogue before and after scrolling" {
+    scenario("largeCatalogue")
+    expect(count(state("sessions")) == 250)
+    expect(element("session-sess-000").exists && element("session-sess-000").visible)
+    expect(!element("session-sess-220").exists && !element("session-sess-249").exists)
+    scroll(40000, id: "catalogue-scroll")
+    expect(element("catalogue-scroll").scrollOffset > 2000)
+    expect(element("session-sess-249").exists && element("session-sess-249").visible)
+    expect(element("session-sess-235").exists)
+    expect(!element("session-sess-000").exists)
+}
+
+test "filters catalogue by source, project, and text substring via obelisk.searchCatalogue" {
+    tap("source-chip-codex")
+    advance(50)
+    expectCall("obelisk.searchCatalogue", args: ["codex", "all", "", 200, 0], count: 1)
+    expect(state("selectedSource") == "codex")
+    expect(count(state("sessions")) == 1 && state("sessions")[0].id == "sess-02")
+
+    tap("project-chip-obelisk")
+    advance(50)
+    expectCall("obelisk.searchCatalogue", args: ["codex", "obelisk", "", 200, 0], count: 1)
+    expect(state("selectedProject") == "obelisk")
+
+    type("catalogue-filter-input", "ADR-0007")
+    advance(50)
+    expectCall("obelisk.searchCatalogue", args: ["codex", "obelisk", "ADR-0007", 200, 0], count: 1)
+    expect(element("reset-filters-btn").visible)
+}
+
+test "toggles quiet untitled sessions and folded noise project disclosures" {
+    expect(state("showQuietSessions") == false)
+    expect(element("quiet-sessions-toggle").visible)
+    expect(contains(element("quiet-sessions-toggle").text, "2 quiet sessions hidden"))
+    expect(!element("session-quiet-01").exists)
+
+    tap("quiet-sessions-toggle")
+    expect(state("showQuietSessions") == true)
+    expect(contains(element("quiet-sessions-toggle").text, "Showing 2 quiet sessions"))
+    expect(element("session-quiet-01").exists && element("session-quiet-02").exists)
+
+    expect(!element("project-chip-od-conn-test-9a8f").exists)
+    tap("toggle-noise-projects-btn")
+    expect(state("showNoiseProjects") == true && element("project-chip-od-conn-test-9a8f").visible)
+}
+
+test "runs FTS5 messages_fts search and clicking a hit loads target session" {
+    type("fts-search-input", "writer-lease")
+    advance(50)
+    expectCall("obelisk.searchMessages", args: ["writer-lease", "all", "all", 100], count: 1)
+    expect(count(state("searchHits")) == 2)
+    expect(element("fts-hit-hit-01").visible && element("fts-hit-hit-02").visible)
+    expect(contains(element("fts-hit-count").text, "2 hits"))
+
+    tap("fts-hit-hit-01")
+    advance(50)
+    expectCall("obelisk.loadSession", args: ["sess-02"], count: 1)
+    expect(state("selectedSessionId") == "sess-02")
+    expect(state("sessionDetail").id == "sess-02")
+    expect(contains(element("detail-session-title").text, "ADR-0007 provider-blind"))
+}
+
+test "clicking a subagent FTS5 search hit drills directly into the subagent conversation" {
+    type("fts-search-input", "writer-lease")
+    advance(50)
+    tap("fts-hit-hit-02")
+    advance(50)
+    expectCall("obelisk.loadSubagent", args: ["sess-01", "sub-wal-audit"], count: 1)
+    expect(state("sessionDetail").isSubagent == true && element("subagent-banner").visible)
+}
+
+test "renders timeline messages, diff lines, error badges, Pretty/Raw toggle, and System/Thinking disclosures" {
+    expect(element("msg-text-item-msg-user-1").visible)
+    expect(element("msg-text-item-msg-asst-1").visible)
+
+    // System meta and standalone Thinking start collapsed by default
+    expect(!element("meta-body-item-meta-1").exists)
+    expect(!element("thinking-body-item-think-1").exists)
+    expect(!element("msg-thinking-body-item-msg-asst-1").exists)
+
+    tap("meta-toggle-item-meta-1")
+    expect(element("meta-body-item-meta-1").exists && contains(element("meta-body-item-meta-1").text, "writer.lock.sqlite"))
+    tap("meta-toggle-item-meta-1")
+    expect(!element("meta-body-item-meta-1").exists)
+
+    tap("thinking-toggle-item-think-1")
+    expect(element("thinking-body-item-think-1").exists && contains(element("thinking-body-item-think-1").text, "SQLITE_OPEN_READONLY"))
+    tap("thinking-toggle-item-think-1")
+
+    // Edit diff lines (+ and -) and stats without duplicate markers
+    expect(element("tc-diff-stats-tc-edit-1").text == "+2 -1")
+    expect(contains(element("diff-line-dl-1").text, " 41  41"))
+    expect(contains(element("diff-line-dl-2").text, "- try exec") && !contains(element("diff-line-dl-2").text, "- -"))
+    expect(contains(element("diff-line-dl-3").text, "+ try exec") && !contains(element("diff-line-dl-3").text, "+ +"))
+    expect(contains(element("diff-line-dl-4").text, "+ try exec") && !contains(element("diff-line-dl-4").text, "+ +"))
+    expect(formatDiffLine("add", "+ x") == "+ x" && formatDiffLine("add", "x") == "+ x")
+    expect(formatDiffLine("del", "- x") == "- x" && formatDiffLine("del", "x") == "- x")
+
+    // Bash command error badge and SQLITE_READONLY output
+    expect(element("tc-error-tc-bash-err").visible && element("tc-error-tc-bash-err").text == "ERROR")
+    expect(contains(element("tc-cmd-tc-bash-err").text, "$ sqlite3 -readonly"))
+    expect(contains(element("tc-result-tc-bash-err").text, "SQLITE_READONLY"))
+
+    // Toggle Pretty -> Raw JSON mode and back
+    expect(!element("tc-raw-input-tc-edit-1").exists)
+    tap("tc-raw-toggle-tc-edit-1")
+    expect(element("tc-raw-input-tc-edit-1").exists && contains(element("tc-raw-input-tc-edit-1").text, "old_string"))
+    expect(element("tc-raw-result-tc-edit-1").exists)
+    tap("tc-raw-toggle-tc-edit-1")
+    expect(!element("tc-raw-input-tc-edit-1").exists && element("diff-line-dl-3").exists)
+}
+
+test "drills down into subagent conversation and restores parent session on back" {
+    scenario("subagentDrilldown")
+    expect(state("sessionDetail").isSubagent == false && !element("subagent-banner").exists)
+
+    tap("subagent-btn-tc-agent-1")
+    advance(50)
+    expectCall("obelisk.loadSubagent", args: ["sess-01", "sub-wal-audit"], count: 1)
+    expect(state("sessionDetail").isSubagent == true)
+    expect(element("subagent-banner").visible)
+    expect(contains(element("subagent-banner-title").text, "Subagent: sub-wal-audit"))
+    expect(element("back-to-parent-btn").visible)
+
+    tap("back-to-parent-btn")
+    advance(50)
+    expectCall("obelisk.loadSession", args: ["sess-01"], count: 1)
+    expect(state("sessionDetail").isSubagent == false && !element("subagent-banner").exists)
+    expect(state("sessionDetail").id == "sess-01")
+}
+
+test "expands Skill SKILL.md instructions, session summaries, and drills into Workflow agent chip" {
+    scenario("subagentDrilldown")
+    expect(!element("summary-card-sum-1").exists)
+    tap("summaries-toggle-btn")
+    expect(element("summary-card-sum-1").exists)
+    tap("summaries-toggle-btn")
+
+    expect(!element("skill-body-item-skill-1").exists)
+    tap("skill-toggle-item-skill-1")
+    expect(element("skill-body-item-skill-1").exists && contains(element("skill-body-item-skill-1").text, "ADR-0007"))
+
+    scroll(300, id: "timeline-scroll")
+    expect(element("wf-agent-wfa-1").visible)
+    tap("wf-agent-wfa-1")
+    advance(50)
+    expectCall("obelisk.loadSubagent", args: ["sess-01", "sub-wal-audit"], count: 1)
+    expect(state("sessionDetail").isSubagent == true)
+}
+
+test "dispatches copyText, revealPath, and allowlisted openFileReference host actions" {
+    tap("copy-session-id-btn")
+    expectCall("obelisk.copyText", args: ["sess-01"], count: 1)
+
+    tap("reveal-project-btn")
+    expectCall("obelisk.revealPath", args: ["/Users/dev/src/obelisk"], count: 1)
+
+    tap("tc-file-tc-edit-1")
+    expectCall("obelisk.openFileReference", args: ["sess-01", "", "native/loom/Sources/ObeliskLoomCore/SQLiteClient.swift"], count: 1)
+
+    handle("openReference", args: ["sess-01", "", "Sources/ObeliskLoomCore/SQLiteClient.swift#L41"])
+    expectCall("obelisk.openFileReference", args: ["sess-01", "", "Sources/ObeliskLoomCore/SQLiteClient.swift#L41"], count: 1)
+}
+
+test "renders Memories active and archived tabs, sync-ready metadata, markdown body, and source session jump" {
+    select("nav-segments", 1)
+    advance(50)
+    expect(state("navTab") == 1)
+    expectCall("obelisk.loadMemories", args: ["active", "all", ""], count: 1)
+    expect(count(state("memories")) == 2)
+    expect(element("memory-status-badge").text == "ACTIVE")
+    expect(contains(element("memory-detail-title").text, "WAL zero-interference"))
+    expect(contains(element("memory-detail-body").text, "SQLITE_OPEN_READONLY"))
+    expect(element("memory-meta-updated").exists && element("memory-meta-hash").exists && element("memory-meta-sync-version").exists)
+    expect(!element("memory-tombstone-banner").exists)
+
+    tap("memory-anchor-anc-1")
+    expectCall("obelisk.openFileReference", args: ["", "mem-wal-01", "native/loom/Sources/ObeliskLoomCore/SQLiteClient.swift#L41"], count: 1)
+
+    // Switch to Archived memories segment
+    select("memories-view-segments", 1)
+    advance(50)
+    expectCall("obelisk.loadMemories", args: ["archived", "all", ""], count: 1)
+    expect(count(state("memories")) == 1)
+    expect(element("memory-status-badge").text == "ARCHIVED")
+    expect(element("memory-tombstone-banner").visible)
+    expect(contains(element("memory-tombstone-banner").text, "2026-12-15T09:00:00Z"))
+    expect(contains(element("memory-tombstone-banner").text, "Superseded by ADR-0006"))
+
+    // Jump back to source session in Sessions tab
+    tap("jump-memory-session-btn")
+    advance(50)
+    expect(state("navTab") == 0 && state("selectedSessionId") == "sess-02")
+    expectCall("obelisk.loadSession", args: ["sess-02"], count: 1)
+}
+
+test "renders Settings DB path, Finder reveal, Spotlight .metadata_never_index creation, obelisk --build, and 17 providers" {
+    select("nav-segments", 2)
+    advance(50)
+    expect(state("navTab") == 2)
+    expectCall("obelisk.loadSettings", count: 1)
+    expect(element("settings-db-path").visible && element("settings-db-path").text == "/Users/dev/.obelisk/obelisk.sqlite")
+    expect(count(state("settings").providers) == 17)
+    expect(element("provider-row-antigravity").exists && element("provider-row-claude").exists)
+
+    tap("reveal-db-btn")
+    expectCall("obelisk.revealPath", args: ["/Users/dev/.obelisk/obelisk.sqlite"], count: 1)
+
+    tap("copy-db-btn")
+    expectCall("obelisk.copyText", args: ["/Users/dev/.obelisk/obelisk.sqlite"], count: 1)
+
+    // Spotlight exclusion starts Missing, then transitions to Active on creation
+    expect(element("spotlight-status-badge").text == "Missing")
+    tap("create-spotlight-btn")
+    advance(50)
+    expectCall("obelisk.createSpotlightExclusion", count: 1)
+    expect(element("spotlight-status-badge").text == "Active")
+
+    // Trigger async obelisk --build index rebuild
+    tap("rebuild-index-btn")
+    advance(50)
+    expectCall("obelisk.rebuildIndex", count: 1)
+    expect(element("rebuild-status-text").visible && contains(element("rebuild-status-text").text, "Rebuilt index"))
+    expect(state("totalSessions") == 43)
+}
+
+test "shows uninitialized database setup guidance and navigates to Settings" {
+    scenario("uninitialized")
+    expect(state("initialized") == false)
+    expect(contains(element("db-status-badge").text, "UNINITIALIZED"))
+    expect(element("uninitialized-banner").visible)
+    expect(element("uninitialized-db-path").text == "/Users/dev/.obelisk/obelisk.sqlite")
+
+    tap("uninitialized-open-settings-btn")
+    advance(50)
+    expect(state("navTab") == 2)
+    expect(element("rebuild-index-btn").visible && element("settings-db-path").visible)
+}
+
+test "preserves active session selection during live FSEvents databaseDidChange refresh" {
+    scenario("liveRefresh")
+    expect(state("selectedSessionId") == "sess-01" && state("dbRevision") == 0)
+
+    handle("databaseDidChange", args: [3])
+    advance(50)
+    expect(state("dbRevision") == 3 && state("lastHandledRevision") == 3)
+    expectCall("obelisk.bootstrap", count: 1)
+    expectCall("obelisk.loadSession", args: ["sess-01"], count: 1)
+    expect(state("selectedSessionId") == "sess-01")
+    expect(element("db-revision-badge").visible && element("db-revision-badge").text == "rev 3")
+}
+
+test "supports keyboard navigation across sessions, tabs, and Escape search clear" {
+    scenario("keyboardNav")
+    expect(state("selectedSessionId") == "sess-01")
+
+    key("down")
+    advance(50)
+    expect(state("selectedSessionId") == "sess-02")
+
+    key("up")
+    advance(50)
+    expect(state("selectedSessionId") == "sess-01")
+
+    key("cmd+2")
+    advance(50)
+    expect(state("navTab") == 1)
+
+    key("cmd+3")
+    advance(50)
+    expect(state("navTab") == 2)
+
+    key("cmd+1")
+    advance(50)
+    expect(state("navTab") == 0)
+
+    type("fts-search-input", "writer-lease")
+    advance(50)
+    expect(state("searchQuery") == "writer-lease" && count(state("searchHits")) == 2)
+
+    key("escape")
+    expect(state("searchQuery") == "" && count(state("searchHits")) == 0)
+}
+
+test "refreshes catalogue and active session automatically when obelisk.watchChanges publishes a revision" {
+    scenario("watchStream")
+    expect(state("dbRevision") == 0)
+    advance(50)
+    expect(state("dbRevision") == 5 && state("lastHandledRevision") == 5)
+    expectCall("obelisk.bootstrap", count: 1)
+    expectCall("obelisk.loadSession", args: ["sess-01"], count: 1)
+    expect(state("selectedSessionId") == "sess-01")
+    expect(element("db-revision-badge").text == "rev 5")
+}
+
+test "renders catalogue and session detail cleanly in dark appearance theme" {
+    scenario("dark")
+    expect(element("brand-title").visible && element("session-sess-01").visible)
+    expect(element("detail-session-title").visible && element("tc-card-tc-edit-1").visible)
+}

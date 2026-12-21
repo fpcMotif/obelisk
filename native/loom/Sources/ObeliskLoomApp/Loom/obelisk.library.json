@@ -1,0 +1,118 @@
+{
+  "name": "obelisk",
+  "summary": "Obelisk read-only SQLite evidence index and macOS host bridge.",
+  "functions": [
+    {
+      "name": "obelisk.bootstrap",
+      "parameters": [],
+      "optional": 0,
+      "kind": "async",
+      "access": "app",
+      "summary": "Load initial database status, statistics, sources, projects, and first session catalogue page."
+    },
+    {
+      "name": "obelisk.searchCatalogue",
+      "parameters": ["source", "project", "filterText", "limit", "offset"],
+      "optional": 2,
+      "kind": "async",
+      "access": "app",
+      "summary": "Query normal and quiet session catalogue rows filtered by source, project, and text substring."
+    },
+    {
+      "name": "obelisk.searchMessages",
+      "parameters": ["query", "source", "project", "limit"],
+      "optional": 3,
+      "kind": "async",
+      "access": "app",
+      "summary": "Run FTS5 full-text search across visible non-meta transcript messages."
+    },
+    {
+      "name": "obelisk.loadSession",
+      "parameters": ["sessionId"],
+      "optional": 0,
+      "kind": "async",
+      "access": "app",
+      "summary": "Load canonical assembled session detail timeline by session ID."
+    },
+    {
+      "name": "obelisk.loadSubagent",
+      "parameters": ["sessionId", "agentId"],
+      "optional": 0,
+      "kind": "async",
+      "access": "app",
+      "summary": "Load canonical assembled subagent conversation detail for a parent session and agent ID."
+    },
+    {
+      "name": "obelisk.loadMemories",
+      "parameters": ["view", "project", "query"],
+      "optional": 2,
+      "kind": "async",
+      "access": "app",
+      "summary": "Load active or archived durable memories filtered by project and search query."
+    },
+    {
+      "name": "obelisk.loadMemoryDetail",
+      "parameters": ["memoryId"],
+      "optional": 0,
+      "kind": "async",
+      "access": "app",
+      "summary": "Load a durable memory record with resolved markdown body, sync metadata, and anchors."
+    },
+    {
+      "name": "obelisk.loadSettings",
+      "parameters": [],
+      "optional": 0,
+      "kind": "async",
+      "access": "app",
+      "summary": "Load resolved storage paths, SQLite WAL statistics, Spotlight exclusion status, and provider diagnostics."
+    },
+    {
+      "name": "obelisk.rebuildIndex",
+      "parameters": [],
+      "optional": 0,
+      "kind": "async",
+      "access": "app",
+      "summary": "Invoke obelisk --build asynchronously off the main thread and refresh the read-only database handle."
+    },
+    {
+      "name": "obelisk.createSpotlightExclusion",
+      "parameters": [],
+      "optional": 0,
+      "kind": "async",
+      "access": "app",
+      "summary": "Create the .metadata_never_index Spotlight exclusion marker inside the Obelisk data directory."
+    },
+    {
+      "name": "obelisk.copyText",
+      "parameters": ["text"],
+      "optional": 0,
+      "kind": "action",
+      "access": "app",
+      "summary": "Copy plain text to the system pasteboard."
+    },
+    {
+      "name": "obelisk.revealPath",
+      "parameters": ["path"],
+      "optional": 0,
+      "kind": "action",
+      "access": "app",
+      "summary": "Reveal a local file or directory in Finder using NSWorkspace.activateFileViewerSelecting."
+    },
+    {
+      "name": "obelisk.openFileReference",
+      "parameters": ["sessionId", "memoryId", "rawTarget"],
+      "optional": 0,
+      "kind": "action",
+      "access": "app",
+      "summary": "Resolve an allowlisted regular file within session or memory roots and open via configured editor URL scheme."
+    },
+    {
+      "name": "obelisk.watchChanges",
+      "parameters": [],
+      "optional": 0,
+      "kind": "source",
+      "access": "app",
+      "summary": "Subscribe to coalesced FSEvents revisions for database, WAL, memories, and settings changes."
+    }
+  ]
+}

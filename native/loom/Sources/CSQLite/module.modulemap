@@ -1,0 +1,8 @@
+// Copyright (C) 2026 tommy0103 and contributors.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+module CSQLite [system] {
+    header "shim.h"
+    link "sqlite3"
+    export *
+}
