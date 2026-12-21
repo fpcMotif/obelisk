@@ -1,0 +1,319 @@
+# Copyright (C) 2026 tommy0103 and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Rune Native Viewer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [rune]
+    paths: &rune-paths
+      - '.github/workflows/rune.yml'
+      - 'native/rune/**'
+      - 'packages/core/src/schema.sql'
+  pull_request:
+    branches: [main, rune]
+    paths: *rune-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rune-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify-macos:
+    name: macOS 15 Apple Silicon (arm64 / Metal / Obelisk.app)
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native/rune
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust 1.99.1 toolchain
+        run: |
+          rustup toolchain install 1.99.1 -c clippy,rustfmt --profile minimal
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'native/rune -> target'
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint with Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run store contracts and headless UI flow tests
+        run: cargo test --locked
+
+      - name: Build Apple Silicon Release binary and Obelisk.app bundle
+        run: |
+          set -euo pipefail
+          cargo build --release --locked
+
+          BIN="target/release/obelisk-rune"
+          test -x "$BIN"
+          FILE_OUT="$(file "$BIN")"
+          echo "$FILE_OUT"
+          grep -Fq "arm64" <<< "$FILE_OUT"
+          otool -L "$BIN"
+          if otool -L "$BIN" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/System/Library/|/usr/lib/)'; then
+            echo "Error: unexpected non-system dylib dependency linked into obelisk-rune"
+            exit 1
+          fi
+
+          APP_DIR="target/release/bundle/Obelisk.app"
+          rm -rf "$APP_DIR"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          cp "$BIN" "$APP_DIR/Contents/MacOS/obelisk-rune"
+          cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDisplayName</key>
+            <string>Obelisk</string>
+            <key>CFBundleExecutable</key>
+            <string>obelisk-rune</string>
+            <key>CFBundleIdentifier</key>
+            <string>dev.obelisk.desktop.rune</string>
+            <key>CFBundleName</key>
+            <string>Obelisk</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>0.1.0</string>
+            <key>CFBundleVersion</key>
+            <string>1</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>14.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+
+          codesign --force --deep -s - "$APP_DIR"
+          codesign --verify --deep --strict "$APP_DIR"
+
+          APP_DU="$(du -sh "$APP_DIR" | awk '{print $1}')"
+          BIN_BYTES="$(stat -f %z "$APP_DIR/Contents/MacOS/obelisk-rune")"
+          {
+            echo "## macOS 15 Apple Silicon (arm64) Build"
+            echo ""
+            echo "- \`Obelisk.app\` bundle size: **${APP_DU}** (\`Contents/MacOS/obelisk-rune\`: **${BIN_BYTES} bytes**)"
+            echo "- Dynamic library audit (\`otool -L\`): system frameworks & \`/usr/lib\` only"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Benchmark cold launch, WAL hydration, and capture 2x Retina PNGs
+        run: |
+          python3 - <<'PY'
+          import json, os, shutil, sqlite3, statistics, subprocess, tempfile
+
+          bin_path = os.path.abspath("target/release/bundle/Obelisk.app/Contents/MacOS/obelisk-rune")
+          schema_path = os.path.abspath("../../packages/core/src/schema.sql")
+          snap_dir = "/tmp/obelisk-rune-macos-screens"
+          os.makedirs(snap_dir, exist_ok=True)
+          tmp = tempfile.mkdtemp(prefix="obelisk-rune-ci-")
+
+          try:
+              ob_dir = os.path.join(tmp, ".obelisk")
+              os.makedirs(ob_dir, exist_ok=True)
+              db_path = os.path.join(ob_dir, "obelisk.sqlite")
+              with open(schema_path) as f:
+                  schema_sql = f.read()
+              conn = sqlite3.connect(db_path)
+              conn.executescript("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;\n" + schema_sql)
+              conn.executescript("ALTER TABLE memories ADD COLUMN body TEXT; ALTER TABLE memories ADD COLUMN updated_at TEXT;")
+              conn.execute(
+                  "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                  ("d2510000-0000-4000-8000-000000000001", "Tune read-only WAL mmap and verify FTS5 triggers", "-Users-dev-obelisk", "/Users/dev/obelisk",
+                   "2026-11-26T10:00:00.000Z", "2026-11-26T10:05:00.000Z", "rune", "2.1.304", 4, "/Users/dev/.claude/projects/d251.jsonl", "claude", None)
+              )
+              conn.execute(
+                  "INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  ("c1-u1", "d2510000-0000-4000-8000-000000000001", "user", None, "2026-11-26T10:00:00.000Z", "user",
+                   "Configure read-only WAL pragmas (mmap_size = 268435456, cache_size = -16000) and verify FTS5 search.", "text",
+                   0, "visible", None, 0, None, None, None, "/Users/dev/obelisk", None, None, "claude", None)
+              )
+              conn.execute(
+                  "INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  ("c1-a1", "d2510000-0000-4000-8000-000000000001", "assistant", "c1-u1", "2026-11-26T10:00:03.000Z", "assistant",
+                   "Applied read-only WAL connection pragmas and verified ADR-0007 session detail projection.", "text",
+                   0, "visible", "claude-opus-4-6", 0, None, 1840, 320, "/Users/dev/obelisk", None, 2450, "claude", None)
+              )
+              conn.execute(
+                  "INSERT INTO memories (id, session_id, project, message_start, message_end, path, anchors, summary, created_at, deleted_at, deleted_reason, body, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  ("mem-sync-inline-001", "d2510000-0000-4000-8000-000000000001", "-Users-dev-obelisk", "c1-u1", "c1-a1",
+                   "/Users/remote-macbook/work/obelisk/.obelisk/memories/wal-mmap.md", None,
+                   "Read-only WAL mmap keeps pages in OS clean file cache with near-zero dirty RSS",
+                   "2026-11-26T10:10:00.000Z", None, None,
+                   "# Read-Only WAL mmap Tuning\n\nClean file-backed `mmap` pages avoid dirty anonymous RSS.\n",
+                   "2026-11-26T12:30:00.000Z")
+              )
+              conn.commit()
+              conn.close()
+
+              env = dict(os.environ, OBELISK_HOME=ob_dir)
+              f1_ms, hyd_ms, max_rss_bytes = [], [], 0
+              for _ in range(10):
+                  p = subprocess.Popen([bin_path, "--bench-startup"], env=env, stdout=subprocess.PIPE, text=True)
+                  out_chunks = []
+                  while True:
+                      chunk = p.stdout.read()
+                      if not chunk:
+                          break
+                      out_chunks.append(chunk)
+                  _, status, rusage = os.wait4(p.pid, 0)
+                  assert os.WEXITSTATUS(status) == 0
+                  d = json.loads("".join(out_chunks).strip())
+                  f1_ms.append(d["frame1_us"] / 1000.0)
+                  hyd_ms.append(d["hydrate_us"] / 1000.0)
+                  # On macOS ru_maxrss is in bytes
+                  max_rss_bytes = max(max_rss_bytes, rusage.ru_maxrss)
+
+              tree_path = os.path.join(tmp, "tree.json")
+              subprocess.check_call([bin_path, "--tree", tree_path], env=env)
+              with open(tree_path) as f:
+                  tree = json.load(f)
+              assert tree["overflow_warnings"] == [], tree["overflow_warnings"]
+
+              for name, args in [
+                  ("sessions_dark.png", ["--select-session", "d2510000-0000-4000-8000-000000000001", "--scale", "2"]),
+                  ("memories_dark.png", ["--tab", "memories", "--scale", "2"]),
+                  ("settings_light.png", ["--scene", "light", "--tab", "settings", "--scale", "2"]),
+              ]:
+                  out_png = os.path.join(snap_dir, name)
+                  subprocess.check_call([bin_path, *args, "--snap", out_png], env=env)
+                  assert os.path.getsize(out_png) > 10_000
+
+              summary = (
+                  f"- Cold Frame 1 latency (10 runs): **{statistics.median(f1_ms):.2f} ms** median "
+                  f"(`{min(f1_ms):.2f} ms` min / `{max(f1_ms):.2f} ms` max)\n"
+                  f"- Read-only WAL hydration (10 runs): **{statistics.median(hyd_ms):.2f} ms** median "
+                  f"(`{min(hyd_ms):.2f} ms` min / `{max(hyd_ms):.2f} ms` max)\n"
+                  f"- Peak process RSS (`ru_maxrss`): **{max_rss_bytes / (1024 * 1024):.2f} MiB**\n"
+                  f"- Headless layout overflow warnings: **0** (`{tree['element_count']}` mounted elements)\n"
+              )
+              print(summary)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as sf:
+                  sf.write(summary + "\n")
+          finally:
+              shutil.rmtree(tmp, ignore_errors=True)
+          PY
+
+      - name: Upload macOS Retina screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: obelisk-rune-macos-arm64-screenshots
+          path: /tmp/obelisk-rune-macos-screens/*.png
+          if-no-files-found: ignore
+
+  verify-linux:
+    name: Ubuntu 24.04 Linux (x86_64 / headless UI & PNG verification)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: native/rune
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust 1.99.1 toolchain
+        run: |
+          rustup toolchain install 1.99.1 -c clippy,rustfmt --profile minimal
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'native/rune -> target'
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint with Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run store contracts and headless UI flow tests
+        run: cargo test --locked
+
+      - name: Build x86_64 Release binary and verify startup & snapshots
+        run: |
+          set -euo pipefail
+          cargo build --release --locked
+          BIN="target/release/obelisk-rune"
+          BIN_BYTES="$(stat -c %s "$BIN")"
+          ./"$BIN" --version
+
+          python3 - <<'PY'
+          import json, os, shutil, sqlite3, statistics, subprocess, tempfile
+
+          bin_path = os.path.abspath("target/release/obelisk-rune")
+          schema_path = os.path.abspath("../../packages/core/src/schema.sql")
+          snap_dir = "/tmp/obelisk-rune-linux-screens"
+          os.makedirs(snap_dir, exist_ok=True)
+          tmp = tempfile.mkdtemp(prefix="obelisk-rune-ci-")
+
+          try:
+              ob_dir = os.path.join(tmp, ".obelisk")
+              os.makedirs(ob_dir, exist_ok=True)
+              db_path = os.path.join(ob_dir, "obelisk.sqlite")
+              with open(schema_path) as f:
+                  schema_sql = f.read()
+              conn = sqlite3.connect(db_path)
+              conn.executescript("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;\n" + schema_sql)
+              conn.commit()
+              conn.close()
+
+              env = dict(os.environ, OBELISK_HOME=ob_dir)
+              f1_ms, hyd_ms = [], []
+              for _ in range(10):
+                  out = subprocess.check_output([bin_path, "--bench-startup"], env=env, text=True).strip()
+                  d = json.loads(out)
+                  f1_ms.append(d["frame1_us"] / 1000.0)
+                  hyd_ms.append(d["hydrate_us"] / 1000.0)
+
+              tree_path = os.path.join(tmp, "tree.json")
+              subprocess.check_call([bin_path, "--tree", tree_path], env=env)
+              with open(tree_path) as f:
+                  tree = json.load(f)
+              assert tree["overflow_warnings"] == [], tree["overflow_warnings"]
+
+              snap_out = os.path.join(snap_dir, "sessions_dark.png")
+              subprocess.check_call([bin_path, "--scale", "2", "--snap", snap_out], env=env)
+              assert os.path.getsize(snap_out) > 10_000
+
+              bin_bytes = os.path.getsize(bin_path)
+              summary = (
+                  f"## Ubuntu 24.04 Linux (`x86_64`) Build\n\n"
+                  f"- Release binary size: **{bin_bytes} bytes** (`{bin_bytes / (1024 * 1024):.2f} MiB`)\n"
+                  f"- Cold Frame 1 latency (10 runs): **{statistics.median(f1_ms):.2f} ms** median\n"
+                  f"- Read-only WAL hydration (10 runs): **{statistics.median(hyd_ms):.2f} ms** median\n"
+                  f"- Headless layout overflow warnings: **0**\n"
+              )
+              print(summary)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as sf:
+                  sf.write(summary + "\n")
+          finally:
+              shutil.rmtree(tmp, ignore_errors=True)
+          PY
+
+      - name: Upload Linux Retina screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: obelisk-rune-linux-x86_64-screenshots
+          path: /tmp/obelisk-rune-linux-screens/*.png
+          if-no-files-found: ignore
