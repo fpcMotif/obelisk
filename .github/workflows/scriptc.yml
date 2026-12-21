@@ -8,7 +8,7 @@ on:
       - 'tests/*scriptc*'
       - '.github/workflows/scriptc.yml'
   pull_request:
-    branches: [scriptc]
+    branches: [main, scriptc]
     paths:
       - 'native/scriptc/**'
       - 'tests/*scriptc*'
@@ -19,14 +19,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: scriptc-${{ github.ref }}
+  group: scriptc-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   macos-arm64:
     name: macOS arm64 (macos-15)
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
