@@ -1,0 +1,36 @@
+import "./colors.elyx" as base
+
+@context(palette="ledger", appearance="light")
+file {}
+
+// Ledger palette, light.
+export ledgerLightColors = tokens : base.colors {
+  board: #e6e9ef,
+  canvas: #f7f8fa,
+  sidebar: #eff1f5,
+  surface: .white,
+  elevated: #e9ecf2,
+  elevated-hover: #dfe3ec,
+  code-bg: #f2f4f8,
+  border: #d4d9e3,
+  border-strong: #b6becd,
+  text-primary: #14171f,
+  text-muted: #525b6c,
+  accent: #1d5bbf,
+  accent-bright: #1d5bbf,
+  accent-tint: #e3edfc,
+  on-accent: .white,
+  diff-add-fg: #0f6d43,
+  diff-add-bg: #e4f6ec,
+  diff-del-fg: #b4232c,
+  diff-del-bg: #fbe9ea,
+  warning: #925107,
+  warning-bg: #fef3d6,
+  info: #1d5bbf,
+  source-1: #6d28d9,
+  source-2: #0369a1,
+  source-3: #047857,
+  source-4: #b45309,
+  source-5: #be185d,
+  source-6: #4338ca
+}

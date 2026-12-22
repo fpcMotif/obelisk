@@ -1,0 +1,1719 @@
+import "tokens/colors.elyx" as t
+import "components/controls.elyx" as ui
+
+sessRow = frame {
+  left: 1400px,
+  top: 0px,
+  width: 100%,
+  height: 56px,
+  layout: {stack: {}},
+  fill: opacity(t.colors.accent-tint, 0%),
+  border: {color: t.colors.border, sides: .bottom},
+  children: [bar, content],
+
+  bar = frame {
+    width: 3px,
+    height: 100%,
+    fill: opacity(t.colors.accent, 0%)
+  }
+
+  content = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: 4px}},
+    padding: [11px, 12px, 0px, 11px],
+    children: [title, meta],
+
+    title = text {
+      width: 100%,
+      height: 16px,
+      fill: t.colors.text-primary,
+      contents: "Title",
+      font-size: 13,
+      font-style: "Medium"
+    }
+
+    meta = frame {
+      width: 100%,
+      layout: {stack: {align-items: .center, item-gap: 6px}},
+      children: [src, rest, gap, stat],
+
+      src = text {
+        fill: t.colors.text-primary,
+        contents: "claude",
+        font-size: 11,
+        font-style: "Semibold"
+      }
+
+      rest = text {
+        fill: t.colors.text-muted,
+        contents: "obelisk",
+        font-size: 11,
+        font-style: "Regular"
+      }
+
+      gap = frame {
+        width: 100%,
+        height: 1px
+      }
+
+      stat = text {
+        fill: t.colors.text-muted,
+        contents: "0 msgs",
+        font-size: 10.5,
+        font-family: "SF Mono",
+        font-style: "Regular"
+      }
+    }
+  }
+}
+
+toolLine = frame {
+  left: 1400px,
+  top: 100px,
+  width: 100%,
+  height: 26px,
+  layout: {stack: {align-items: .center, item-gap: 8px}},
+  border: {color: t.colors.border, sides: .bottom},
+  children: [caret, name, target, a, b, status],
+
+  caret = text {
+    width: 12px,
+    fill: t.colors.text-muted,
+    contents: "▸",
+    font-size: 12,
+    font-style: "Bold"
+  }
+
+  name = text {
+    width: 64px,
+    fill: t.colors.text-primary,
+    contents: "Edit",
+    font-size: 12,
+    font-family: "SF Mono",
+    font-style: "Semibold"
+  }
+
+  target = text {
+    width: 100%,
+    height: 15px,
+    fill: t.colors.text-primary,
+    contents: "path",
+    font-size: 12,
+    font-family: "SF Mono",
+    font-style: "Regular"
+  }
+
+  a = text {
+    width: 48px,
+    fill: t.colors.text-muted,
+    contents: "",
+    font-size: 11.5,
+    font-family: "SF Mono",
+    font-style: "Semibold",
+    align: .right
+  }
+
+  b = text {
+    width: 24px,
+    fill: t.colors.text-muted,
+    contents: "",
+    font-size: 11.5,
+    font-family: "SF Mono",
+    font-style: "Semibold",
+    align: .right
+  }
+
+  status = text {
+    width: 48px,
+    fill: t.colors.text-primary,
+    contents: "✓ ok",
+    font-size: 11,
+    font-family: "SF Mono",
+    font-style: "Regular",
+    align: .right
+  }
+}
+
+diffRow = frame {
+  left: 1400px,
+  top: 200px,
+  width: 100%,
+  height: 17px,
+  layout: {stack: {align-items: .center, item-gap: 6px}},
+  fill: opacity(t.colors.code-bg, 0%),
+  padding: [0px, 8px, 0px, 0px],
+  children: [old, new, sign, code],
+
+  old = text {
+    width: 32px,
+    fill: t.colors.text-muted,
+    contents: "",
+    font-size: 10.5,
+    font-family: "SF Mono",
+    font-style: "Regular",
+    align: .right
+  }
+
+  new = text {
+    width: 32px,
+    fill: t.colors.text-muted,
+    contents: "",
+    font-size: 10.5,
+    font-family: "SF Mono",
+    font-style: "Regular",
+    align: .right
+  }
+
+  sign = text {
+    width: 8px,
+    fill: t.colors.text-primary,
+    contents: " ",
+    font-size: 11.5,
+    font-family: "SF Mono",
+    font-style: "Semibold"
+  }
+
+  code = text {
+    fill: t.colors.text-primary,
+    contents: "",
+    font-size: 11.5,
+    font-family: "SF Mono",
+    font-style: "Regular"
+  }
+}
+
+@with-context(palette="ledger")
+sessionsLedger = frame {
+  doc: "Ledger: the transcript is a ruled audit record (turn, time, speaker, record) with one-line tool entries that open in place; hairlines and type replace cards, and accent marks only selection and links.",
+  left: 0px,
+  top: 0px,
+  width: 1280px,
+  height: 800px,
+  layout: {stack: {direction: .column}},
+  fill: t.colors.canvas,
+  overflow: .clip,
+  children: [topBar, body],
+
+  topBar = frame {
+    width: 100%,
+    height: 40px,
+    layout: {stack: {align-items: .center, item-gap: 22px}},
+    fill: t.colors.sidebar,
+    border: {color: t.colors.border, sides: .bottom},
+    padding: [0px, 16px],
+    children: [brand, nav, gap, wal, theme, reload],
+
+    brand = text {
+      fill: t.colors.text-primary,
+      contents: "Obelisk",
+      font-size: 14,
+      font-style: "Bold"
+    }
+
+    nav = frame {
+      height: 100%,
+      layout: {stack: {align-items: .center, item-gap: 20px}},
+      children: [tabSessions, tabMemories, tabSettings],
+
+      tabSessions = frame {
+        height: 100%,
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        border: {color: t.colors.accent, width: 2px, sides: .bottom},
+        children: [label, count, key],
+
+        label = text {
+          fill: t.colors.text-primary,
+          contents: "Sessions",
+          font-size: 13,
+          font-style: "Semibold"
+        }
+
+        count = text {
+          fill: t.colors.text-muted,
+          contents: "1284",
+          font-size: 11,
+          font-family: "SF Mono",
+          font-style: "Regular"
+        }
+
+        key = frame : ui.kbd {
+          key {
+            contents: "1"
+          }
+        }
+      }
+
+      tabMemories = frame {
+        height: 100%,
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        border: {
+          color: opacity(t.colors.accent, 0%),
+          width: 2px,
+          sides: .bottom
+        },
+        children: [label, count, key],
+
+        label = text {
+          fill: t.colors.text-muted,
+          contents: "Memories",
+          font-size: 13,
+          font-style: "Medium"
+        }
+
+        count = text {
+          fill: t.colors.text-muted,
+          contents: "37",
+          font-size: 11,
+          font-family: "SF Mono",
+          font-style: "Regular"
+        }
+
+        key = frame : ui.kbd {
+          key {
+            contents: "2"
+          }
+        }
+      }
+
+      tabSettings = frame {
+        height: 100%,
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        border: {
+          color: opacity(t.colors.accent, 0%),
+          width: 2px,
+          sides: .bottom
+        },
+        children: [label, key],
+
+        label = text {
+          fill: t.colors.text-muted,
+          contents: "Settings",
+          font-size: 13,
+          font-style: "Medium"
+        }
+
+        key = frame : ui.kbd {
+          key {
+            contents: "3"
+          }
+        }
+      }
+    }
+
+    gap = frame {
+      width: 100%,
+      height: 1px
+    }
+
+    wal = frame {
+      layout: {stack: {align-items: .center, item-gap: 6px}},
+      children: [dot, label],
+
+      dot = frame {
+        width: 7px,
+        height: 7px,
+        fill: t.colors.diff-add-fg,
+        corner-radius: 4px
+      }
+
+      label = text {
+        fill: t.colors.text-muted,
+        contents: "Local · read-only WAL",
+        font-size: 11.5,
+        font-style: "Medium"
+      }
+    }
+
+    theme = frame : ui.buttonGhost {
+      label {
+        contents: "Light"
+      }
+    }
+
+    reload = frame : ui.button {
+      label {
+        contents: "Reload"
+      }
+    }
+  }
+
+  body = frame {
+    width: 100%,
+    height: 760px,
+    layout: {stack: {}},
+    children: [master, split, detail],
+
+    master = frame {
+      width: 380px,
+      height: 100%,
+      layout: {stack: {direction: .column}},
+      fill: t.colors.sidebar,
+      overflow: .clip,
+      children: [controls, list, pager],
+
+      controls = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 10px}},
+        border: {color: t.colors.border, sides: .bottom},
+        padding: [12px, 14px, 10px],
+        children: [search, sources, options],
+
+        search = frame {
+          width: 100%,
+          height: 30px,
+          layout: {stack: {align-items: .center}},
+          fill: t.colors.canvas,
+          border: t.colors.border,
+          corner-radius: 6px,
+          padding: [0px, 10px],
+          children: [placeholder, gap, key],
+
+          placeholder = text {
+            fill: t.colors.text-muted,
+            contents: "Search sessions & messages",
+            font-size: 12.5,
+            font-style: "Regular"
+          }
+
+          gap = frame {
+            width: 100%,
+            height: 1px
+          }
+
+          key = frame : ui.kbd {
+            key {
+              contents: "/"
+            }
+          }
+        }
+
+        sources = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 12px}},
+          children: [src0, src1, src2, src3, src4, src5],
+
+          src0 = frame {
+            height: 26px,
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            border: {color: t.colors.accent, width: 2px, sides: .bottom},
+            children: label,
+
+            label = text {
+              fill: t.colors.text-primary,
+              contents: "All",
+              font-size: 12,
+              font-style: "Semibold"
+            }
+          }
+
+          src1 = frame {
+            height: 26px,
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            border: {
+              color: opacity(t.colors.accent, 0%),
+              width: 2px,
+              sides: .bottom
+            },
+            children: [label, count],
+
+            label = text {
+              fill: t.colors.text-muted,
+              contents: "claude",
+              font-size: 12,
+              font-style: "Medium"
+            }
+
+            count = text {
+              fill: t.colors.text-muted,
+              contents: "412",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+          }
+
+          src2 = frame {
+            height: 26px,
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            border: {
+              color: opacity(t.colors.accent, 0%),
+              width: 2px,
+              sides: .bottom
+            },
+            children: [label, count],
+
+            label = text {
+              fill: t.colors.text-muted,
+              contents: "codex",
+              font-size: 12,
+              font-style: "Medium"
+            }
+
+            count = text {
+              fill: t.colors.text-muted,
+              contents: "356",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+          }
+
+          src3 = frame {
+            height: 26px,
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            border: {
+              color: opacity(t.colors.accent, 0%),
+              width: 2px,
+              sides: .bottom
+            },
+            children: [label, count],
+
+            label = text {
+              fill: t.colors.text-muted,
+              contents: "kiro",
+              font-size: 12,
+              font-style: "Medium"
+            }
+
+            count = text {
+              fill: t.colors.text-muted,
+              contents: "201",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+          }
+
+          src4 = frame {
+            height: 26px,
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            border: {
+              color: opacity(t.colors.accent, 0%),
+              width: 2px,
+              sides: .bottom
+            },
+            children: [label, count],
+
+            label = text {
+              fill: t.colors.text-muted,
+              contents: "omp",
+              font-size: 12,
+              font-style: "Medium"
+            }
+
+            count = text {
+              fill: t.colors.text-muted,
+              contents: "148",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+          }
+
+          src5 = frame {
+            height: 26px,
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            border: {
+              color: opacity(t.colors.accent, 0%),
+              width: 2px,
+              sides: .bottom
+            },
+            children: [label, count],
+
+            label = text {
+              fill: t.colors.text-muted,
+              contents: "pi",
+              font-size: 12,
+              font-style: "Medium"
+            }
+
+            count = text {
+              fill: t.colors.text-muted,
+              contents: "97",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+          }
+        }
+
+        options = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 6px}},
+          children: [plabel, pvalue, gap, check, clabel],
+
+          plabel = text {
+            fill: t.colors.text-muted,
+            contents: "Project",
+            font-size: 11.5,
+            font-style: "Regular"
+          }
+
+          pvalue = text {
+            fill: t.colors.text-primary,
+            contents: "All projects ▾",
+            font-size: 11.5,
+            font-style: "Semibold"
+          }
+
+          gap = frame {
+            width: 100%,
+            height: 1px
+          }
+
+          check = frame {
+            width: 12px,
+            height: 12px,
+            border: t.colors.text-muted,
+            corner-radius: 3px
+          }
+
+          clabel = text {
+            fill: t.colors.text-muted,
+            contents: "Include untitled",
+            font-size: 11.5,
+            font-style: "Regular"
+          }
+        }
+      }
+
+      list = frame {
+        width: 100%,
+        height: 100%,
+        layout: {stack: {direction: .column}},
+        overflow: .clip,
+        children: [
+          row1,
+          row2,
+          row3,
+          row4,
+          row5,
+          row6,
+          row7,
+          row8,
+          row9,
+          row10,
+          row11
+        ],
+
+        row1 = frame : sessRow {
+          fill[0].color: t.colors.accent-tint,
+
+          bar {
+            fill[0].color: t.colors.accent
+          }
+
+          content {
+            title {
+              contents: "Reopen cleanly closed WAL databases from Finder",
+              font-style: "Semibold"
+            }
+
+            meta {
+              src {
+                contents: "claude"
+              }
+
+              rest {
+                contents: "obelisk · zig-nanoui"
+              }
+
+              stat {
+                contents: "214 msgs · Dec 19 13:49"
+              }
+            }
+          }
+        }
+
+        row2 = frame : sessRow {
+          content {
+            title {
+              contents: "Match schema.sql columns in WAL benchmark seed"
+            }
+
+            meta {
+              src {
+                contents: "claude"
+              }
+
+              rest {
+                contents: "obelisk · zig-nanoui"
+              }
+
+              stat {
+                contents: "88 msgs · Dec 19 11:02"
+              }
+            }
+          }
+        }
+
+        row3 = frame : sessRow {
+          content {
+            title {
+              contents: "Index equivalent archived Codex roots once"
+            }
+
+            meta {
+              src {
+                contents: "codex"
+              }
+
+              rest {
+                contents: "obelisk · fix/codex-roots"
+              }
+
+              stat {
+                contents: "156 msgs · Dec 18 22:17"
+              }
+            }
+          }
+        }
+
+        row4 = frame : sessRow {
+          content {
+            title {
+              contents: "Verify macOS 15 arm64 Obelisk.app in CI"
+            }
+
+            meta {
+              src {
+                contents: "claude"
+              }
+
+              rest {
+                contents: "obelisk · zig-nanoui"
+              }
+
+              stat {
+                contents: "131 msgs · Dec 18 17:40"
+              }
+            }
+          }
+        }
+
+        row5 = frame : sessRow {
+          content {
+            title {
+              contents: "Bounded messages retrieval surface (ADR 0017)"
+            }
+
+            meta {
+              src {
+                contents: "kiro"
+              }
+
+              rest {
+                contents: "obelisk · main"
+              }
+
+              stat {
+                contents: "302 msgs · Dec 17 09:25"
+              }
+            }
+          }
+        }
+
+        row6 = frame : sessRow {
+          content {
+            title {
+              contents: "Virtualized list row height drift in nanoui"
+            }
+
+            meta {
+              src {
+                contents: "pi"
+              }
+
+              rest {
+                contents: "nanoui · list-fix"
+              }
+
+              stat {
+                contents: "47 msgs · Dec 16 20:11"
+              }
+            }
+          }
+        }
+
+        row7 = frame : sessRow {
+          content {
+            title {
+              contents: "Sparkle appcast signing for desktop updates"
+            }
+
+            meta {
+              src {
+                contents: "codex"
+              }
+
+              rest {
+                contents: "obelisk · desktop-update"
+              }
+
+              stat {
+                contents: "96 msgs · Dec 16 14:03"
+              }
+            }
+          }
+        }
+
+        row8 = frame : sessRow {
+          content {
+            title {
+              contents: "DSH plugin retrieval contract review"
+            }
+
+            meta {
+              src {
+                contents: "omp"
+              }
+
+              rest {
+                contents: "dsh · main"
+              }
+
+              stat {
+                contents: "64 msgs · Dec 15 10:48"
+              }
+            }
+          }
+        }
+
+        row9 = frame : sessRow {
+          content {
+            title {
+              contents: "Stage 1 Zig + NanoUI read-only WAL viewer"
+            }
+
+            meta {
+              src {
+                contents: "claude"
+              }
+
+              rest {
+                contents: "obelisk · zig-nanoui"
+              }
+
+              stat {
+                contents: "517 msgs · Dec 14 23:59"
+              }
+            }
+          }
+        }
+
+        row10 = frame : sessRow {
+          content {
+            title {
+              contents: "Retry flaky Codex watcher test"
+            }
+
+            meta {
+              src {
+                contents: "codex"
+              }
+
+              rest {
+                contents: "obelisk · main"
+              }
+
+              stat {
+                contents: "41 msgs · Dec 14 16:20"
+              }
+            }
+          }
+        }
+
+        row11 = frame : sessRow {
+          content {
+            title {
+              contents: "Kiro export schema drift"
+            }
+
+            meta {
+              src {
+                contents: "kiro"
+              }
+
+              rest {
+                contents: "obelisk · main"
+              }
+
+              stat {
+                contents: "73 msgs · Dec 13 11:30"
+              }
+            }
+          }
+        }
+      }
+
+      pager = frame {
+        width: 100%,
+        height: 34px,
+        layout: {stack: {align-items: .center, item-gap: 14px}},
+        fill: t.colors.sidebar,
+        border: {color: t.colors.border, sides: .top},
+        padding: [0px, 14px],
+        children: [range, gap, prev, next],
+
+        range = text {
+          fill: t.colors.text-muted,
+          contents: "1–100 of 1284",
+          font-size: 11,
+          font-family: "SF Mono",
+          font-style: "Regular"
+        }
+
+        gap = frame {
+          width: 100%,
+          height: 1px
+        }
+
+        prev = text {
+          fill: opacity(t.colors.text-muted, 55%),
+          contents: "‹ Prev",
+          font-size: 12,
+          font-style: "Medium"
+        }
+
+        next = text {
+          fill: t.colors.text-primary,
+          contents: "Next ›",
+          font-size: 12,
+          font-style: "Medium"
+        }
+      }
+    }
+
+    split = frame {
+      width: 1px,
+      height: 100%,
+      fill: t.colors.border
+    }
+
+    detail = frame {
+      width: 100%,
+      height: 100%,
+      layout: {stack: {direction: .column}},
+      overflow: .clip,
+      children: [head, cols, turns],
+
+      head = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 6px}},
+        padding: [16px, 20px, 12px],
+        children: [title, meta],
+
+        title = text {
+          width: 100%,
+          height: 22px,
+          fill: t.colors.text-primary,
+          contents: "Reopen cleanly closed WAL databases from Finder",
+          font-size: 18,
+          font-style: "Semibold"
+        }
+
+        meta = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 10px}},
+          children: [facts, gap, sid, copyId],
+
+          facts = text {
+            fill: t.colors.text-muted,
+            contents: "claude · obelisk · zig-nanoui · Dec 19 12:31 → 13:49 · 214 turns · 3 subagents · 1 workflow",
+            font-size: 11.5,
+            font-style: "Regular"
+          }
+
+          gap = frame {
+            width: 100%,
+            height: 1px
+          }
+
+          sid = text {
+            fill: t.colors.text-muted,
+            contents: "7c2e91a4-0b3f…a41d09e6c5f2",
+            font-size: 11,
+            font-family: "SF Mono",
+            font-style: "Regular"
+          }
+
+          copyId = text {
+            fill: t.colors.accent-bright,
+            contents: "Copy ID",
+            font-size: 11.5,
+            font-style: "Medium"
+          }
+        }
+      }
+
+      cols = frame {
+        width: 100%,
+        height: 24px,
+        layout: {stack: {align-items: .center}},
+        border: {color: t.colors.border-strong, sides: [.top, .bottom]},
+        children: [c1, c2, c3],
+
+        c1 = frame {
+          width: 88px,
+          layout: {stack: {}},
+          padding: [0px, 0px, 0px, 20px],
+          children: label,
+
+          label = text {
+            fill: t.colors.text-muted,
+            contents: "# · TIME",
+            font-size: 10,
+            font-family: "SF Mono",
+            font-style: "Semibold"
+          }
+        }
+
+        c2 = frame {
+          width: 76px,
+          layout: {stack: {}},
+          children: label,
+
+          label = text {
+            fill: t.colors.text-muted,
+            contents: "SPEAKER",
+            font-size: 10,
+            font-family: "SF Mono",
+            font-style: "Semibold"
+          }
+        }
+
+        c3 = frame {
+          width: 100%,
+          layout: {stack: {}},
+          children: label,
+
+          label = text {
+            fill: t.colors.text-muted,
+            contents: "RECORD",
+            font-size: 10,
+            font-family: "SF Mono",
+            font-style: "Semibold"
+          }
+        }
+      }
+
+      turns = frame {
+        width: 100%,
+        height: 100%,
+        layout: {stack: {direction: .column}},
+        overflow: .clip,
+        children: [turn41, turn42, turn43, turn44, more],
+
+        turn41 = frame {
+          width: 100%,
+          layout: {stack: {}},
+          fill: opacity(t.colors.elevated, 45%),
+          border: {color: t.colors.border, sides: .bottom},
+          children: [gutter, role, body, copy],
+
+          gutter = frame {
+            width: 88px,
+            layout: {stack: {direction: .column, item-gap: 2px}},
+            padding: [11px, 0px, 10px, 20px],
+            children: [num, time],
+
+            num = text {
+              fill: t.colors.text-primary,
+              contents: "#41",
+              font-size: 12,
+              font-family: "SF Mono",
+              font-style: "Semibold"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "13:02",
+              font-size: 11,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+          }
+
+          role = frame {
+            width: 76px,
+            layout: {stack: {}},
+            padding: [12px, 0px, 0px],
+            children: label,
+
+            label = text {
+              fill: t.colors.text-primary,
+              contents: "User",
+              font-size: 12,
+              font-style: "Semibold"
+            }
+          }
+
+          body = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 8px}},
+            padding: [11px, 16px, 12px, 0px],
+            children: msg,
+
+            msg = text {
+              width: 100%,
+              fill: t.colors.text-primary,
+              contents: "The viewer shows \"No Index DB\" when launched from Finder even though ~/.obelisk/obelisk.sqlite exists. It works from the terminal. Find out why and fix it without taking a write lock.",
+              font-size: 13.5,
+              font-style: "Regular"
+            }
+          }
+
+          copy = frame {
+            width: 64px,
+            layout: {stack: {}},
+            padding: [12px, 20px, 0px, 0px],
+            children: label,
+
+            label = text {
+              width: 100%,
+              fill: t.colors.text-muted,
+              contents: "Copy",
+              font-size: 11.5,
+              font-style: "Medium",
+              align: .right
+            }
+          }
+        }
+
+        turn42 = frame {
+          width: 100%,
+          layout: {stack: {}},
+          border: {color: t.colors.border, sides: .bottom},
+          children: [gutter, role, body, copy],
+
+          gutter = frame {
+            width: 88px,
+            layout: {stack: {direction: .column, item-gap: 2px}},
+            padding: [11px, 0px, 0px, 20px],
+            children: [num, time],
+
+            num = text {
+              fill: t.colors.text-primary,
+              contents: "#42",
+              font-size: 12,
+              font-family: "SF Mono",
+              font-style: "Semibold"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "13:03",
+              font-size: 11,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+          }
+
+          role = frame {
+            width: 76px,
+            layout: {stack: {}},
+            padding: [12px, 0px, 0px],
+            children: label,
+
+            label = text {
+              fill: t.colors.text-primary,
+              contents: "Assistant",
+              font-size: 12,
+              font-style: "Semibold"
+            }
+          }
+
+          body = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 8px}},
+            padding: [11px, 16px, 12px, 0px],
+            children: [thinking, msg, tools, meta],
+
+            thinking = frame {
+              width: 100%,
+              height: 20px,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [caret, label, stat],
+
+              caret = text {
+                width: 12px,
+                fill: t.colors.text-muted,
+                contents: "▸",
+                font-size: 12,
+                font-style: "Bold"
+              }
+
+              label = text {
+                fill: t.colors.text-muted,
+                contents: "Thinking",
+                font-size: 12,
+                font-style: "Medium"
+              }
+
+              stat = text {
+                fill: t.colors.text-muted,
+                contents: "23 lines · 1840 chars",
+                font-size: 11,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+            }
+
+            msg = text {
+              width: 100%,
+              fill: t.colors.text-primary,
+              contents: "Finder launches the app with no shell environment and a cleanly closed database has no -wal file, so the read-only WAL open failed and the viewer fell back to \"No Index DB\". I reopen such databases immutable and resolve the obelisk binary from well-known install paths.",
+              font-size: 13,
+              font-style: "Regular"
+            }
+
+            tools = frame {
+              width: 100%,
+              layout: {stack: {direction: .column}},
+              border: {color: t.colors.border, sides: .top},
+              children: [editLine, editDiff, bashLine, agentLine, agentSub],
+
+              editLine = frame : toolLine {
+                a {
+                  fill[0].color: t.colors.diff-add-fg,
+                  contents: "+4"
+                }
+
+                b {
+                  fill[0].color: t.colors.diff-del-fg,
+                  contents: "-1"
+                }
+
+                caret {
+                  contents: "▾"
+                }
+
+                name {
+                  contents: "Edit"
+                }
+
+                target {
+                  contents: "native/zig-nanoui/src/store.zig"
+                }
+
+                status {
+                  contents: "✓ ok"
+                }
+              }
+
+              editDiff = frame {
+                width: 100%,
+                layout: {stack: {direction: .column}},
+                fill: t.colors.code-bg,
+                padding: [4px, 0px],
+                children: [hunk, d1, d2, d3, d4, d5, d6, d7],
+
+                hunk = text {
+                  width: 100%,
+                  height: 16px,
+                  fill: t.colors.text-muted,
+                  contents: "@@ -412,3 +412,6 @@",
+                  font-size: 10.5,
+                  font-family: "SF Mono",
+                  font-style: "Regular"
+                }
+
+                d1 = frame : diffRow {
+                  sign {
+                    fill[0].color: t.colors.text-muted,
+                    contents: " "
+                  }
+
+                  code {
+                    fill[0].color: t.colors.text-primary,
+                    contents: "    const flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX;"
+                  }
+
+                  old {
+                    contents: "412"
+                  }
+
+                  new {
+                    contents: "412"
+                  }
+                }
+
+                d2 = frame : diffRow {
+                  fill[0].color: t.colors.diff-del-bg,
+
+                  sign {
+                    fill[0].color: t.colors.diff-del-fg,
+                    contents: "-"
+                  }
+
+                  code {
+                    fill[0].color: t.colors.diff-del-fg,
+                    contents: "    if (walMissing(path)) return error.WalUnavailable;"
+                  }
+
+                  old {
+                    contents: "413"
+                  }
+
+                  new {
+                    contents: ""
+                  }
+                }
+
+                d3 = frame : diffRow {
+                  fill[0].color: t.colors.diff-add-bg,
+
+                  sign {
+                    fill[0].color: t.colors.diff-add-fg,
+                    contents: "+"
+                  }
+
+                  code {
+                    fill[0].color: t.colors.diff-add-fg,
+                    contents: "    if (walMissing(path)) {"
+                  }
+
+                  old {
+                    contents: ""
+                  }
+
+                  new {
+                    contents: "413"
+                  }
+                }
+
+                d4 = frame : diffRow {
+                  fill[0].color: t.colors.diff-add-bg,
+
+                  sign {
+                    fill[0].color: t.colors.diff-add-fg,
+                    contents: "+"
+                  }
+
+                  code {
+                    fill[0].color: t.colors.diff-add-fg,
+                    contents: "        // Cleanly closed: SQLite removed -wal/-shm; reopen immutable."
+                  }
+
+                  old {
+                    contents: ""
+                  }
+
+                  new {
+                    contents: "414"
+                  }
+                }
+
+                d5 = frame : diffRow {
+                  fill[0].color: t.colors.diff-add-bg,
+
+                  sign {
+                    fill[0].color: t.colors.diff-add-fg,
+                    contents: "+"
+                  }
+
+                  code {
+                    fill[0].color: t.colors.diff-add-fg,
+                    contents: "        return openImmutable(path, flags);"
+                  }
+
+                  old {
+                    contents: ""
+                  }
+
+                  new {
+                    contents: "415"
+                  }
+                }
+
+                d6 = frame : diffRow {
+                  fill[0].color: t.colors.diff-add-bg,
+
+                  sign {
+                    fill[0].color: t.colors.diff-add-fg,
+                    contents: "+"
+                  }
+
+                  code {
+                    fill[0].color: t.colors.diff-add-fg,
+                    contents: "    }"
+                  }
+
+                  old {
+                    contents: ""
+                  }
+
+                  new {
+                    contents: "416"
+                  }
+                }
+
+                d7 = frame : diffRow {
+                  sign {
+                    fill[0].color: t.colors.text-muted,
+                    contents: " "
+                  }
+
+                  code {
+                    fill[0].color: t.colors.text-primary,
+                    contents: "    return openWal(path, flags);"
+                  }
+
+                  old {
+                    contents: "414"
+                  }
+
+                  new {
+                    contents: "417"
+                  }
+                }
+              }
+
+              bashLine = frame : toolLine {
+                target {
+                  fill[0].color: t.colors.text-muted,
+                  contents: "zig build test --summary all"
+                }
+
+                caret {
+                  contents: "▸"
+                }
+
+                name {
+                  contents: "Bash"
+                }
+
+                a {
+                  contents: ""
+                }
+
+                b {
+                  contents: ""
+                }
+
+                status {
+                  contents: "✓ ok"
+                }
+              }
+
+              agentLine = frame : toolLine {
+                caret {
+                  contents: "▾"
+                }
+
+                name {
+                  contents: "Subagent"
+                }
+
+                target {
+                  contents: "Find every place the viewer resolves the obelisk binary path.",
+                  font-family: "SF Pro Text"
+                }
+
+                a {
+                  contents: "1m 12s"
+                }
+
+                b {
+                  contents: ""
+                }
+
+                status {
+                  contents: "✓ done"
+                }
+              }
+
+              agentSub = frame {
+                width: 100%,
+                height: 24px,
+                layout: {stack: {align-items: .center, item-gap: 8px}},
+                border: {color: t.colors.border, sides: .bottom},
+                children: [pad, id, gap, inspect],
+
+                pad = frame {
+                  width: 84px,
+                  height: 1px
+                }
+
+                id = text {
+                  fill: t.colors.text-muted,
+                  contents: "Explore · a41f…9c02 · 41250 tok",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular"
+                }
+
+                gap = frame {
+                  width: 100%,
+                  height: 1px
+                }
+
+                inspect = text {
+                  fill: t.colors.accent-bright,
+                  contents: "Inspect timeline ↵",
+                  font-size: 12,
+                  font-style: "Medium"
+                }
+              }
+            }
+
+            meta = text {
+              fill: t.colors.text-muted,
+              contents: "claude-fable-5-2 · 48.2s · 18204 in / 2311 out",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+          }
+
+          copy = frame {
+            width: 64px,
+            layout: {stack: {}},
+            padding: [12px, 20px, 0px, 0px],
+            children: label,
+
+            label = text {
+              width: 100%,
+              fill: t.colors.text-muted,
+              contents: "Copy",
+              font-size: 11.5,
+              font-style: "Medium",
+              align: .right
+            }
+          }
+        }
+
+        turn43 = frame {
+          width: 100%,
+          height: 46px,
+          layout: {stack: {}},
+          fill: opacity(t.colors.elevated, 45%),
+          border: {color: t.colors.border, sides: .bottom},
+          children: [gutter, role, body, copy],
+
+          gutter = frame {
+            width: 88px,
+            layout: {stack: {direction: .column, item-gap: 2px}},
+            padding: [11px, 0px, 0px, 20px],
+            children: [num, time],
+
+            num = text {
+              fill: t.colors.text-primary,
+              contents: "#43",
+              font-size: 12,
+              font-family: "SF Mono",
+              font-style: "Semibold"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "13:41",
+              font-size: 11,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+          }
+
+          role = frame {
+            width: 76px,
+            layout: {stack: {}},
+            padding: [12px, 0px, 0px],
+            children: label,
+
+            label = text {
+              fill: t.colors.text-primary,
+              contents: "User",
+              font-size: 12,
+              font-style: "Semibold"
+            }
+          }
+
+          body = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 8px}},
+            padding: [11px, 16px, 12px, 0px],
+            children: msg,
+
+            msg = text {
+              width: 100%,
+              fill: t.colors.text-primary,
+              contents: "Good. Also stop the Finder path lookup from shelling out to which.",
+              font-size: 13.5,
+              font-style: "Regular"
+            }
+          }
+
+          copy = frame {
+            width: 64px,
+            layout: {stack: {}},
+            padding: [12px, 20px, 0px, 0px],
+            children: label,
+
+            label = text {
+              width: 100%,
+              fill: t.colors.text-muted,
+              contents: "Copy",
+              font-size: 11.5,
+              font-style: "Medium",
+              align: .right
+            }
+          }
+        }
+
+        turn44 = frame {
+          width: 100%,
+          layout: {stack: {}},
+          border: {color: t.colors.border, sides: .bottom},
+          children: [gutter, role, body, copy],
+
+          gutter = frame {
+            width: 88px,
+            layout: {stack: {direction: .column, item-gap: 2px}},
+            padding: [11px, 0px, 0px, 20px],
+            children: [num, time],
+
+            num = text {
+              fill: t.colors.text-primary,
+              contents: "#44",
+              font-size: 12,
+              font-family: "SF Mono",
+              font-style: "Semibold"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "13:42",
+              font-size: 11,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+          }
+
+          role = frame {
+            width: 76px,
+            layout: {stack: {}},
+            padding: [12px, 0px, 0px],
+            children: label,
+
+            label = text {
+              fill: t.colors.text-primary,
+              contents: "Assistant",
+              font-size: 12,
+              font-style: "Semibold"
+            }
+          }
+
+          body = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 8px}},
+            padding: [11px, 16px, 12px, 0px],
+            children: [msg, tools, meta],
+
+            msg = text {
+              width: 100%,
+              fill: t.colors.text-primary,
+              contents: "Done: paths.zig now probes /opt/homebrew/bin, /usr/local/bin and ~/.local/bin directly, no subprocess.",
+              font-size: 13,
+              font-style: "Regular"
+            }
+
+            tools = frame {
+              width: 100%,
+              layout: {stack: {direction: .column}},
+              border: {color: t.colors.border, sides: .top},
+              children: readLine,
+
+              readLine = frame : toolLine {
+                caret {
+                  contents: "▸"
+                }
+
+                name {
+                  contents: "Read"
+                }
+
+                target {
+                  contents: "native/zig-nanoui/src/paths.zig"
+                }
+
+                a {
+                  contents: ""
+                }
+
+                b {
+                  contents: ""
+                }
+
+                status {
+                  contents: "✓ ok"
+                }
+              }
+            }
+
+            meta = text {
+              fill: t.colors.text-muted,
+              contents: "claude-fable-5-2 · 21.6s · 9733 in / 804 out",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+          }
+
+          copy = frame {
+            width: 64px,
+            layout: {stack: {}},
+            padding: [12px, 20px, 0px, 0px],
+            children: label,
+
+            label = text {
+              width: 100%,
+              fill: t.colors.text-muted,
+              contents: "Copy",
+              font-size: 11.5,
+              font-style: "Medium",
+              align: .right
+            }
+          }
+        }
+
+        more = frame {
+          width: 100%,
+          height: 32px,
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          border: {color: t.colors.border, sides: .bottom},
+          children: [pad, label, gap, load, endpad],
+
+          pad = frame {
+            width: 164px,
+            height: 1px
+          }
+
+          label = text {
+            fill: t.colors.text-muted,
+            contents: "⋯  #45–#214 · 170 more turns · 2 subagents · 1 workflow",
+            font-size: 11.5,
+            font-family: "SF Mono",
+            font-style: "Regular"
+          }
+
+          gap = frame {
+            width: 100%,
+            height: 1px
+          }
+
+          load = text {
+            fill: t.colors.accent-bright,
+            contents: "Load next 50 ↵",
+            font-size: 12,
+            font-style: "Medium"
+          }
+
+          endpad = frame {
+            width: 20px,
+            height: 1px
+          }
+        }
+      }
+    }
+  }
+}

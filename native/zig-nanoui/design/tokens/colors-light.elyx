@@ -1,0 +1,36 @@
+import "./colors.elyx" as base
+
+@context(appearance="light")
+file {}
+
+// Docket palette, light (Stone and ink): warm paper with one oxblood signal.
+export lightColors = tokens : base.colors {
+  board: #ddd8cd,
+  canvas: #f4f1ea,
+  sidebar: #eae6dd,
+  surface: #faf8f4,
+  elevated: #e1dcd1,
+  elevated-hover: #d6d0c3,
+  code-bg: #ece8df,
+  border: #d2ccc0,
+  border-strong: #b3ac9e,
+  text-primary: #181715,
+  text-muted: #59554e,
+  accent: #9e2a2b,
+  accent-bright: #9e2a2b,
+  accent-tint: #efe2df,
+  on-accent: #faf8f4,
+  diff-add-fg: #1b6535,
+  diff-add-bg: #e1efe4,
+  diff-del-fg: #9e2a2b,
+  diff-del-bg: #f4e2e1,
+  warning: #8a4b06,
+  warning-bg: #f3e7cc,
+  info: #0369a1,
+  source-1: #6d28d9,
+  source-2: #0369a1,
+  source-3: #047857,
+  source-4: #b45309,
+  source-5: #be185d,
+  source-6: #4338ca
+}

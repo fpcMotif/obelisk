@@ -1,0 +1,100 @@
+# Copyright (C) 2026 tommy0103 and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: EffectUI macOS
+
+on:
+  push:
+    branches: [effectui]
+    paths:
+      - 'native/effectui/**'
+      - '.github/workflows/effectui.yml'
+  pull_request:
+    branches: [main, effectui]
+    paths:
+      - 'native/effectui/**'
+      - '.github/workflows/effectui.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: effectui-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typescript-portable:
+    name: Portable Effect UI + Bun SQLite Suites (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.2.14'
+
+      - name: Install dependencies, typecheck, test, and verify bundle parity
+        working-directory: native/effectui
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run typecheck
+          bun test
+
+  macos:
+    name: EffectUI (macOS 15 + Universal arm64/x86_64)
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.2.14'
+
+      - name: Ensure Xcode with Swift 6.0+ and macOS 15+ SDK
+        id: xcode
+        run: |
+          set -euo pipefail
+          if ! swift --version | grep -Eq 'Swift version (6|7)\.'; then
+            latest_xcode=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -n 1 || true)
+            if [[ -z "$latest_xcode" ]]; then
+              latest_xcode=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            fi
+            if [[ -n "$latest_xcode" ]]; then
+              echo "DEVELOPER_DIR=$latest_xcode/Contents/Developer" >> "$GITHUB_ENV"
+              export DEVELOPER_DIR="$latest_xcode/Contents/Developer"
+            fi
+          fi
+          xcodebuild -version
+          swift --version
+          swift_id=$(swift --version | head -n 1 | tr -cs 'A-Za-z0-9._-' '-')
+          echo "swift_id=$swift_id" >> "$GITHUB_OUTPUT"
+
+      - name: Cache SwiftPM dependencies and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            native/effectui/mac/dist/.build
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.swift_id }}-${{ hashFiles('native/effectui/mac/Package.swift', 'native/effectui/mac/Package.resolved') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.swift_id }}-
+
+      - name: Install TypeScript dependencies, typecheck, test, and bundle
+        working-directory: native/effectui
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run typecheck
+          bun test
+          bun run build:bundle
+
+      - name: Test, build Universal2 (arm64 + x86_64), and package macOS SwiftUI host
+        working-directory: native/effectui/mac
+        run: |
+          swift test --scratch-path dist/.build
+          swift build -c release --scratch-path dist/.build --arch arm64 --arch x86_64 --product ObeliskMac
+          bash scripts/package-app.sh
+          du -sh dist/ObeliskMac.app
+          file dist/ObeliskMac.app/Contents/MacOS/ObeliskMac

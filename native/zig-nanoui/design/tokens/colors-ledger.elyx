@@ -1,0 +1,36 @@
+import "./colors.elyx" as base
+
+@context(palette="ledger")
+file {}
+
+// Ledger palette, dark: neutral graphite with one blue accent. Used by the earlier explorations.
+export ledgerColors = tokens : base.colors {
+  board: #08090b,
+  canvas: #0d0e11,
+  sidebar: #121418,
+  surface: #16181d,
+  elevated: #1d2027,
+  elevated-hover: #252933,
+  code-bg: #0a0b0e,
+  border: #2a2e38,
+  border-strong: #3a404f,
+  text-primary: #eceef2,
+  text-muted: #8f96a3,
+  accent: #6ea8fe,
+  accent-bright: #6ea8fe,
+  accent-tint: #172336,
+  on-accent: #0d0e11,
+  diff-add-fg: #4ade80,
+  diff-add-bg: #10261a,
+  diff-del-fg: #f87171,
+  diff-del-bg: #2c1418,
+  warning: #fbbf24,
+  warning-bg: #261e0f,
+  info: #6ea8fe,
+  source-1: #a78bfa,
+  source-2: #38bdf8,
+  source-3: #34d399,
+  source-4: #fbbf24,
+  source-5: #f472b6,
+  source-6: #818cf8
+}

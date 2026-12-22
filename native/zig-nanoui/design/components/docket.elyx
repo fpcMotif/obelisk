@@ -1,0 +1,368 @@
+import "tokens/colors.elyx" as t
+import "components/controls.elyx" as ui
+
+@variants(outlineRowCurrent)
+export outlineRow = frame {
+  doc: "One user prompt in the turn outline. Uniform 56px, two lines, so the list virtualizes.",
+  left: 0px,
+  top: 0px,
+  width: 300px,
+  height: 56px,
+  layout: {stack: {direction: .column, justify-content: .center, item-gap: 5px}},
+  overflow: .clip,
+  padding: [0px, 14px],
+  children: [bar, rule, head, title],
+
+  bar = frame {
+    left: 0px,
+    top: 0px,
+    width: 3px,
+    height: 100%,
+    ignore-stack: .true,
+    fill: opacity(t.colors.accent, 0%)
+  }
+
+  rule = frame {
+    left: 0px,
+    bottom: 0px,
+    width: 100%,
+    height: 1px,
+    ignore-stack: .true,
+    fill: t.colors.border
+  }
+
+  head = frame {
+    width: 100%,
+    height: 14px,
+    layout: {stack: {align-items: .center, item-gap: 6px}},
+    children: [num, time, gap, strip, sum],
+
+    num = text {
+      fill: t.colors.text-primary,
+      contents: "#14",
+      font-size: 11,
+      font-family: "SF Mono",
+      font-style: "Medium"
+    }
+
+    time = text {
+      fill: t.colors.text-muted,
+      contents: "12:40",
+      font-size: 11,
+      font-family: "SF Mono"
+    }
+
+    gap = frame {
+      width: 100%,
+      height: 1px
+    }
+
+    strip = frame {
+      doc: "Work done under this prompt: one block per step, edits taller and darker.",
+      height: 10px,
+      layout: {stack: {align-items: .end, item-gap: 2px}},
+      children: [b0, b1, b2, b3, b4, b5, b6],
+
+      b0 = frame {
+        width: 4px,
+        height: 5px,
+        fill: opacity(t.colors.text-muted, 0%)
+      }
+
+      b1 = frame {
+        width: 4px,
+        height: 5px,
+        fill: opacity(t.colors.text-muted, 0%)
+      }
+
+      b2 = frame {
+        width: 4px,
+        height: 5px,
+        fill: opacity(t.colors.text-muted, 0%)
+      }
+
+      b3 = frame {
+        width: 4px,
+        height: 5px,
+        fill: opacity(t.colors.text-muted, 0%)
+      }
+
+      b4 = frame {
+        width: 4px,
+        height: 5px,
+        fill: opacity(t.colors.text-muted, 0%)
+      }
+
+      b5 = frame {
+        width: 4px,
+        height: 5px,
+        fill: opacity(t.colors.text-muted, 0%)
+      }
+
+      b6 = frame {
+        width: 4px,
+        height: 5px,
+        fill: opacity(t.colors.text-muted, 0%)
+      }
+    }
+
+    sum = text {
+      fill: t.colors.text-muted,
+      contents: "3 steps",
+      font-size: 10.5,
+      font-family: "SF Mono"
+    }
+  }
+
+  title = text {
+    fill: t.colors.text-primary,
+    contents: "Check walMissing() behavior on closed db",
+    font-size: 13
+  }
+}
+
+outlineRowCurrent = frame : outlineRow {
+  left: 0px,
+  top: 104px,
+  fill[0].color: t.colors.accent-tint,
+
+  bar {
+    fill[0].color: t.colors.accent
+  }
+
+  head {
+    num {
+      fill[0].color: t.colors.accent,
+      contents: "▸ #41",
+      font-style: "Semibold"
+    }
+
+    time {
+      fill[0].color: t.colors.accent
+    }
+  }
+
+  title {
+    font-style: "Semibold"
+  }
+}
+
+export promptRow = frame {
+  doc: "A user prompt opens an exchange. It is the loudest row on the grid: serif text, a 3px signal bar, and the clock time in the gutter.",
+  left: 400px,
+  top: 0px,
+  width: 780px,
+  layout: {stack: {direction: .column, item-gap: 5px}},
+  fill: t.colors.surface,
+  padding: [9px, 24px, 8px, 87px],
+  children: [bar, vr, rule, time, turn, head, prompt],
+
+  bar = frame {
+    left: 0px,
+    top: 0px,
+    width: 3px,
+    height: 100%,
+    ignore-stack: .true,
+    fill: t.colors.accent
+  }
+
+  vr = frame {
+    left: 72px,
+    top: 0px,
+    width: 1px,
+    height: 100%,
+    ignore-stack: .true,
+    fill: t.colors.border
+  }
+
+  rule = frame {
+    left: 0px,
+    bottom: 0px,
+    width: 100%,
+    height: 1px,
+    ignore-stack: .true,
+    fill: t.colors.border
+  }
+
+  time = text {
+    left: 16px,
+    top: 11px,
+    ignore-stack: .true,
+    fill: t.colors.text-primary,
+    contents: "13:21",
+    font-size: 12,
+    font-family: "SF Mono",
+    font-style: "Semibold"
+  }
+
+  turn = text {
+    left: 16px,
+    top: 29px,
+    ignore-stack: .true,
+    fill: t.colors.text-muted,
+    contents: "#43",
+    font-size: 11,
+    font-family: "SF Mono"
+  }
+
+  head = frame {
+    width: 100%,
+    height: 18px,
+    layout: {stack: {align-items: .center, item-gap: 8px}},
+    children: [cap, gap, copy],
+
+    cap = text {
+      fill: t.colors.accent,
+      contents: "PROMPT",
+      font-size: 10.5,
+      font-style: "Semibold",
+      letter-spacing: 8%
+    }
+
+    gap = frame {
+      width: 100%,
+      height: 1px
+    }
+
+    copy = frame : ui.buttonGhost {
+      width: 52px,
+      padding-top: 2px,
+      padding-left: 0px,
+      padding-bottom: 2px,
+      padding-right: 0px,
+      layout.stack.align-items: .center,
+      layout.stack.direction: .row,
+      layout.stack.justify-content: .end,
+
+      label {
+        contents: "Copy",
+        font-size: 11
+      }
+    }
+  }
+
+  prompt = text {
+    width: 100%,
+    fill: t.colors.text-primary,
+    contents: "Add a regression test for the cleanly closed case, and check the Finder path fallback too.",
+    font-size: 16,
+    font-family: "Charter",
+    font-style: "Bold",
+    line-height: 1.3
+  }
+}
+
+@variants(stepRowOpen)
+export stepRow = frame {
+  doc: "One assistant step on the docket grid. Fixed columns: 72px time gutter, caret 12, kind 64, target fills, metrics, 52px status. 30px high so every step aligns.",
+  left: 400px,
+  top: 220px,
+  width: 780px,
+  height: 28px,
+  layout: {stack: {align-items: .center, item-gap: 8px}},
+  padding: [0px, 24px, 0px, 87px],
+  children: [bar, vr, rule, dur, caret, kind, target, action, metrics, status],
+
+  bar = frame {
+    left: 0px,
+    top: 0px,
+    width: 3px,
+    height: 100%,
+    ignore-stack: .true,
+    fill: opacity(t.colors.accent, 0%)
+  }
+
+  vr = frame {
+    left: 72px,
+    top: 0px,
+    width: 1px,
+    height: 100%,
+    ignore-stack: .true,
+    fill: t.colors.border
+  }
+
+  rule = frame {
+    left: 0px,
+    bottom: 0px,
+    width: 100%,
+    height: 1px,
+    ignore-stack: .true,
+    fill: t.colors.border
+  }
+
+  dur = text {
+    left: 16px,
+    top: 7px,
+    ignore-stack: .true,
+    fill: t.colors.text-muted,
+    contents: "4.1s",
+    font-size: 11,
+    font-family: "SF Mono"
+  }
+
+  caret = text {
+    width: 12px,
+    fill: t.colors.text-muted,
+    contents: "▸",
+    font-size: 10
+  }
+
+  kind = text {
+    width: 64px,
+    fill: t.colors.text-primary,
+    contents: "Bash",
+    font-size: 12,
+    font-style: "Semibold"
+  }
+
+  target = text {
+    width: 100%,
+    height: 15px,
+    fill: t.colors.text-primary,
+    contents: "zig build test --summary all",
+    font-size: 11.5,
+    font-family: "SF Mono"
+  }
+
+  action = frame : ui.button {
+    padding-top: 2px,
+    padding-left: 8px,
+    padding-bottom: 2px,
+    padding-right: 8px,
+
+    label {
+      contents: "Inspect",
+      font-size: 11
+    }
+  }
+
+  metrics = text {
+    fill: t.colors.text-muted,
+    contents: "exit 0",
+    font-size: 11,
+    font-family: "SF Mono"
+  }
+
+  status = text {
+    width: 52px,
+    fill: t.colors.diff-add-fg,
+    contents: "✓ OK",
+    font-size: 12,
+    font-style: "Semibold",
+    align: .right
+  }
+}
+
+stepRowOpen = frame : stepRow {
+  left: 400px,
+  top: 300px,
+  fill[0].color: t.colors.accent-tint,
+
+  bar {
+    fill[0].color: t.colors.accent
+  }
+
+  caret {
+    contents: "▾"
+  }
+}

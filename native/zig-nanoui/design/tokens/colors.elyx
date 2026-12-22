@@ -1,0 +1,44 @@
+import "./colors-light.elyx" as light
+import "./colors-stage1.elyx" as stage1
+import "./colors-stage1-light.elyx" as stage1Light
+import "./colors-ledger.elyx" as ledger
+import "./colors-ledger-light.elyx" as ledgerLight
+
+// Docket palette (dark, the base appearance; Obsidian): neutral blacks with one terracotta signal.
+@variants(
+  light.lightColors,
+  stage1.stage1Colors,
+  stage1Light.stage1LightColors,
+  ledger.ledgerColors,
+  ledgerLight.ledgerLightColors
+)
+export colors = tokens {
+  board: #050505,
+  canvas: #0b0b0b,
+  sidebar: #121212,
+  surface: #171717,
+  elevated: #212121,
+  elevated-hover: #2a2a2a,
+  code-bg: #070707,
+  border: #282828,
+  border-strong: #3c3c3c,
+  text-primary: #ececec,
+  text-muted: #949494,
+  accent: #e07b58,
+  accent-bright: #e07b58,
+  accent-tint: #221713,
+  on-accent: #0b0b0b,
+  diff-add-fg: #4ade80,
+  diff-add-bg: #10261a,
+  diff-del-fg: #f87171,
+  diff-del-bg: #2c1418,
+  warning: #fbbf24,
+  warning-bg: #261e0f,
+  info: #38bdf8,
+  source-1: #a78bfa,
+  source-2: #38bdf8,
+  source-3: #34d399,
+  source-4: #fbbf24,
+  source-5: #f472b6,
+  source-6: #818cf8
+}
