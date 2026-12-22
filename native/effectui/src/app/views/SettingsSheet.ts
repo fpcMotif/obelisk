@@ -189,6 +189,18 @@ export const SettingsSheet = SettingsSheetDef.make({
             )
       )
 
+    const valueRow = (title: string, value: string) =>
+      h.row.prop("style", styles.sheetRow).children(
+        h.label
+          .prop("value", title)
+          .prop("style", styles.contractKeyLabel),
+        h.label
+          .prop("value", value)
+          .prop("fontDesign", "monospaced")
+          .prop("textSelectable", true)
+          .prop("style", styles.contractValueLabel)
+      )
+
     const body = AsyncResult.match(h.queries.bootstrap, {
       onInitial: () =>
         h.stack.prop("style", styles.sheetSectionCard).children(
@@ -236,7 +248,7 @@ export const SettingsSheet = SettingsSheetDef.make({
                 h.spacer,
                 h.label
                   .prop("value", describeStorageLayout(bootstrap.layout))
-                  .prop("style", styles.pillAccent),
+                  .prop("style", styles.pillNeutral),
                 h.label
                   .prop("value", bootstrap.db_exists ? "DB Exists" : "DB Missing")
                   .prop("style", bootstrap.db_exists ? styles.pillOk : styles.pillWarn)
@@ -248,19 +260,9 @@ export const SettingsSheet = SettingsSheetDef.make({
               pathRow("config_dir", bootstrap.config_dir, "reveal-config-dir"),
               pathRow("writer_lock_path", bootstrap.writer_lock_path, null),
               h.divider,
-              h.row.prop("style", styles.sheetRow).children(
-                h.labeledContent
-                  .prop("title", "DB Size")
-                  .prop("value", `${formatBytes(bootstrap.db_size_bytes)} (${bootstrap.db_size_bytes} B)`),
-                h.spacer,
-                h.labeledContent
-                  .prop("title", "WAL Size")
-                  .prop("value", `${formatBytes(bootstrap.wal_size_bytes)} (${bootstrap.wal_size_bytes} B)`),
-                h.spacer,
-                h.labeledContent
-                  .prop("title", "Editor Scheme")
-                  .prop("value", bootstrap.editor_scheme)
-              )
+              valueRow("DB Size", `${formatBytes(bootstrap.db_size_bytes)} (${bootstrap.db_size_bytes} B)`),
+              valueRow("WAL Size", `${formatBytes(bootstrap.wal_size_bytes)} (${bootstrap.wal_size_bytes} B)`),
+              valueRow("Editor Scheme", bootstrap.editor_scheme)
             ),
 
           h.stack
@@ -278,6 +280,7 @@ export const SettingsSheet = SettingsSheetDef.make({
                 .prop("style", styles.mutedText),
               h.checkbox
                 .prop("accessibilityIdentifier", "spotlight-excluded-checkbox")
+                .prop("style", styles.accentButton)
                 .prop("title", "Exclude data directory from Spotlight (.metadata_never_index)")
                 .prop("checked", bootstrap.spotlight_excluded)
                 .prop("disabled", spotlightRunning)
@@ -328,23 +331,10 @@ export const SettingsSheet = SettingsSheetDef.make({
                   )
               ),
               h.divider,
-              h.row.prop("style", styles.sheetRow).children(
-                h.labeledContent
-                  .prop("title", "journal_mode")
-                  .prop("value", bootstrap.sqlite_pragmas.journal_mode),
-                h.spacer,
-                h.labeledContent
-                  .prop("title", "busy_timeout")
-                  .prop("value", `${bootstrap.sqlite_pragmas.busy_timeout} ms`),
-                h.spacer,
-                h.labeledContent
-                  .prop("title", "cache_size")
-                  .prop("value", String(bootstrap.sqlite_pragmas.cache_size)),
-                h.spacer,
-                h.labeledContent
-                  .prop("title", "mmap_size")
-                  .prop("value", formatBytes(bootstrap.sqlite_pragmas.mmap_size))
-              )
+              valueRow("journal_mode", bootstrap.sqlite_pragmas.journal_mode),
+              valueRow("busy_timeout", `${bootstrap.sqlite_pragmas.busy_timeout} ms`),
+              valueRow("cache_size", String(bootstrap.sqlite_pragmas.cache_size)),
+              valueRow("mmap_size", formatBytes(bootstrap.sqlite_pragmas.mmap_size))
             ),
 
           h.stack
@@ -360,6 +350,7 @@ export const SettingsSheet = SettingsSheetDef.make({
                   .prop("accessibilityIdentifier", "settings-run-build")
                   .prop("title", buildRunning ? "Rebuilding Index…" : "Rebuild Index")
                   .prop("buttonStyle", "borderedProminent")
+                  .prop("style", styles.accentButton)
                   .prop("disabled", buildRunning)
                   .on("press", SettingsSheetMessage.PressedRebuild())
               ),
@@ -394,27 +385,26 @@ export const SettingsSheet = SettingsSheetDef.make({
         )
     })
 
-    return h.scroll.prop("style", styles.fullScroll).children(
-      h.stack
-        .prop("accessibilityIdentifier", "settings-sheet")
-        .prop("style", styles.sheetContainer)
-        .children(
-          h.row.prop("style", styles.sheetRow).children(
-            h.label
-              .prop("value", "Settings & Storage Diagnostics")
-              .prop("accessibilityHeading", true)
-              .prop("style", styles.paneTitle),
-            h.spacer,
-            h.button
-              .prop("accessibilityIdentifier", "settings-close-button")
-              .prop("title", "Done")
-              .prop("buttonStyle", "borderedProminent")
-              .prop("keyboardShortcut", { key: "escape" })
-              .on("press", SettingsSheetMessage.PressedClose())
-          ),
-          h.divider,
-          body
-        )
-    )
+    return h.stack
+      .prop("accessibilityIdentifier", "settings-sheet")
+      .prop("style", styles.sheetContainer)
+      .children(
+        h.row.prop("style", styles.sheetRow).children(
+          h.label
+            .prop("value", "Settings & Storage Diagnostics")
+            .prop("accessibilityHeading", true)
+            .prop("style", styles.paneTitle),
+          h.spacer,
+          h.button
+            .prop("accessibilityIdentifier", "settings-close-button")
+            .prop("title", "Done")
+            .prop("buttonStyle", "borderedProminent")
+            .prop("style", styles.accentButton)
+            .prop("keyboardShortcut", { key: "escape" })
+            .on("press", SettingsSheetMessage.PressedClose())
+        ),
+        h.divider,
+        h.scroll.prop("style", styles.fullScroll).children(body)
+      )
   }
 })

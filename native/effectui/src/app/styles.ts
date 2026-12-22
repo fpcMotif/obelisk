@@ -23,44 +23,35 @@ import type {
  * alone (`PRODUCT.md`).
  */
 export const palette = {
-  canvas: { light: "#F5F6F8", dark: "#131519" },
-  surface: { light: "#FFFFFF", dark: "#1A1D24" },
-  surfaceMuted: { light: "#EEF0F4", dark: "#21252E" },
-  surfaceElevated: { light: "#F9FAFC", dark: "#242934" },
-  hairline: { light: "#D7DCE5", dark: "#2E3442" },
-  hairlineStrong: { light: "#B8C0CF", dark: "#3E4658" },
+  canvas: { light: "#F4F1EA", dark: "#0B0B0B" },
+  sidebar: { light: "#EAE6DD", dark: "#121212" },
+  surface: { light: "#FAF8F4", dark: "#171717" },
+  elevated: { light: "#E1DCD1", dark: "#212121" },
+  codeBg: { light: "#ECE8DF", dark: "#070707" },
+  hairline: { light: "#D2CCC0", dark: "#282828" },
 
-  accentInk: { light: "#184A8C", dark: "#8FC0FF" },
-  accentWash: { light: "#E4EEFC", dark: "#1E314D" },
-  accentBorder: { light: "#B8D2F7", dark: "#2E4B75" },
+  textPrimary: { light: "#181715", dark: "#ECECEC" },
+  textMuted: { light: "#59554E", dark: "#949494" },
 
-  okInk: { light: "#145A34", dark: "#7EE2A8" },
-  okWash: { light: "#E4F5EC", dark: "#183626" },
-  okBorder: { light: "#B4E2C8", dark: "#27583D" },
+  accentInk: { light: "#9E2A2B", dark: "#E07B58" },
+  accentFill: { light: "#9E2A2B", dark: "#B4512F" },
+  accentWash: { light: "#EFE2DF", dark: "#221713" },
 
-  warnInk: { light: "#784308", dark: "#F5C276" },
-  warnWash: { light: "#FCF1E1", dark: "#3B2B17" },
-  warnBorder: { light: "#EDD1A7", dark: "#5E4523" },
+  okInk: { light: "#1B6535", dark: "#4ADE80" },
+  okWash: { light: "#E1EFE4", dark: "#10261A" },
 
-  errorInk: { light: "#8A1C22", dark: "#FFA4A9" },
-  errorWash: { light: "#FCE8E9", dark: "#3D1D21" },
-  errorBorder: { light: "#F2BCC0", dark: "#662F35" },
+  warnInk: { light: "#8A4B06", dark: "#FBBF24" },
+  warnWash: { light: "#F3E7CC", dark: "#261E0F" },
 
-  metaInk: { light: "#475161", dark: "#B4BECE" },
-  metaWash: { light: "#EBEEF3", dark: "#262B36" },
-  metaBorder: { light: "#CFD6E2", dark: "#383F4F" },
+  errorInk: { light: "#9E2A2B", dark: "#F87171" },
+  errorWash: { light: "#F4E2E1", dark: "#2C1418" },
 
-  skillInk: { light: "#522D8A", dark: "#CEB3FF" },
-  skillWash: { light: "#EFE8FC", dark: "#2D2145" },
-  skillBorder: { light: "#D5C3F7", dark: "#4A3670" },
-
-  diffAddWash: { light: "#E6F6EC", dark: "#163022" },
-  diffAddInk: { light: "#135531", dark: "#8CE8B1" },
-  diffDelWash: { light: "#FCEBEC", dark: "#361A1E" },
-  diffDelInk: { light: "#8A1C22", dark: "#FFA4A9" },
-  diffHeaderWash: { light: "#EAEFF7", dark: "#212836" },
-  diffHeaderInk: { light: "#334769", dark: "#9EB7E5" },
-  diffContextWash: { light: "#FAFBFD", dark: "#171A20" }
+  source1: { light: "#6D28D9", dark: "#A78BFA" },
+  source2: { light: "#0369A1", dark: "#38BDF8" },
+  source3: { light: "#047857", dark: "#34D399" },
+  source4: { light: "#B45309", dark: "#FBBF24" },
+  source5: { light: "#BE185D", dark: "#F472B6" },
+  source6: { light: "#4338CA", dark: "#818CF8" }
 } as const satisfies Record<string, PortableColor>
 
 export interface ObeliskStyles {
@@ -68,6 +59,7 @@ export interface ObeliskStyles {
   readonly appShell: StackStyle
   readonly headerBar: RowStyle
   readonly headerCluster: RowStyle
+  readonly sourceTag: RowStyle
   readonly workspaceSplit: RowStyle
   readonly sidebarPane: StackStyle
   readonly detailPane: StackStyle
@@ -153,7 +145,9 @@ export interface ObeliskStyles {
   readonly pillSkill: TextElementStyle
 
   readonly accentButton: TintableStyle
-  readonly neutralButton: TintableStyle
+  readonly quietButton: TintableStyle
+  readonly filterButton: TintableStyle
+  readonly filterButtonSelected: TintableStyle
 }
 
 export const styles: ObeliskStyles = {
@@ -174,10 +168,14 @@ export const styles: ObeliskStyles = {
     alignment: "center",
     maxWidth: "fill",
     padding: { top: 10, bottom: 10, leading: 14, trailing: 14 },
-    fill: palette.surface
+    fill: palette.sidebar
   },
   headerCluster: {
     spacing: 8,
+    alignment: "center"
+  },
+  sourceTag: {
+    spacing: 5,
     alignment: "center"
   },
   workspaceSplit: {
@@ -193,7 +191,7 @@ export const styles: ObeliskStyles = {
     idealWidth: 360,
     maxWidth: 420,
     maxHeight: "fill",
-    fill: palette.surface
+    fill: palette.canvas
   },
   detailPane: {
     spacing: 0,
@@ -207,7 +205,7 @@ export const styles: ObeliskStyles = {
     alignment: "leading",
     maxWidth: "fill",
     padding: 10,
-    fill: palette.surfaceMuted
+    fill: palette.sidebar
   },
   searchBox: {
     spacing: 6,
@@ -241,7 +239,7 @@ export const styles: ObeliskStyles = {
     alignment: "center",
     maxWidth: "fill",
     padding: { top: 8, bottom: 8, leading: 12, trailing: 12 },
-    fill: palette.surfaceMuted
+    fill: palette.sidebar
   },
 
   bannerOk: {
@@ -250,7 +248,7 @@ export const styles: ObeliskStyles = {
     maxWidth: "fill",
     padding: { top: 8, bottom: 8, leading: 14, trailing: 14 },
     fill: palette.okWash,
-    border: { color: palette.okBorder, width: 1 }
+    border: { color: palette.hairline, width: 1 }
   },
   bannerError: {
     spacing: 8,
@@ -258,15 +256,15 @@ export const styles: ObeliskStyles = {
     maxWidth: "fill",
     padding: { top: 8, bottom: 8, leading: 14, trailing: 14 },
     fill: palette.errorWash,
-    border: { color: palette.errorBorder, width: 1 }
+    border: { color: palette.hairline, width: 1 }
   },
   bannerInfo: {
     spacing: 8,
     alignment: "center",
     maxWidth: "fill",
     padding: { top: 8, bottom: 8, leading: 14, trailing: 14 },
-    fill: palette.accentWash,
-    border: { color: palette.accentBorder, width: 1 }
+    fill: palette.elevated,
+    border: { color: palette.hairline, width: 1 }
   },
   bannerWarn: {
     spacing: 8,
@@ -274,7 +272,7 @@ export const styles: ObeliskStyles = {
     maxWidth: "fill",
     padding: { top: 8, bottom: 8, leading: 14, trailing: 14 },
     fill: palette.warnWash,
-    border: { color: palette.warnBorder, width: 1 }
+    border: { color: palette.hairline, width: 1 }
   },
 
   sessionCard: {
@@ -282,9 +280,8 @@ export const styles: ObeliskStyles = {
     alignment: "leading",
     maxWidth: "fill",
     padding: 8,
-    fill: palette.surface,
-    cornerRadius: 8,
-    border: { color: palette.hairline, width: 1 }
+    fill: palette.canvas,
+    cornerRadius: 8
   },
   sessionCardSelected: {
     spacing: 5,
@@ -292,15 +289,14 @@ export const styles: ObeliskStyles = {
     maxWidth: "fill",
     padding: 8,
     fill: palette.accentWash,
-    cornerRadius: 8,
-    border: { color: palette.accentBorder, width: 1 }
+    cornerRadius: 8
   },
   ftsSnippetBox: {
     spacing: 3,
     alignment: "leading",
     maxWidth: "fill",
     padding: 6,
-    fill: palette.surfaceMuted,
+    fill: palette.codeBg,
     cornerRadius: 6,
     border: { color: palette.hairline, width: 1 }
   },
@@ -310,12 +306,12 @@ export const styles: ObeliskStyles = {
     alignment: "leading",
     maxWidth: "fill",
     padding: 14,
-    fill: palette.surface
+    fill: palette.canvas
   },
   summaryBox: {
     maxWidth: "fill",
     padding: { top: 6, bottom: 6, leading: 14, trailing: 14 },
-    fill: palette.surfaceMuted
+    fill: palette.sidebar
   },
   summaryInner: {
     spacing: 6,
@@ -333,14 +329,14 @@ export const styles: ObeliskStyles = {
     padding: 12,
     fill: palette.surface,
     cornerRadius: 10,
-    border: { color: palette.accentBorder, width: 1 }
+    border: { color: palette.hairline, width: 1 }
   },
   messageCardAssistant: {
     spacing: 8,
     alignment: "leading",
     maxWidth: "fill",
     padding: 12,
-    fill: palette.surface,
+    fill: palette.canvas,
     cornerRadius: 10,
     border: { color: palette.hairline, width: 1 }
   },
@@ -349,9 +345,9 @@ export const styles: ObeliskStyles = {
     alignment: "leading",
     maxWidth: "fill",
     padding: 10,
-    fill: palette.metaWash,
+    fill: palette.sidebar,
     cornerRadius: 8,
-    border: { color: palette.metaBorder, width: 1 }
+    border: { color: palette.hairline, width: 1 }
   },
   messageHeaderRow: {
     spacing: 8,
@@ -360,7 +356,7 @@ export const styles: ObeliskStyles = {
   },
   evidenceBox: {
     maxWidth: "fill",
-    fill: palette.surfaceElevated,
+    fill: palette.surface,
     cornerRadius: 8,
     border: { color: palette.hairline, width: 1 }
   },
@@ -375,7 +371,7 @@ export const styles: ObeliskStyles = {
     alignment: "leading",
     maxWidth: "fill",
     padding: 8,
-    fill: palette.surfaceMuted,
+    fill: palette.codeBg,
     cornerRadius: 6,
     border: { color: palette.hairline, width: 1 }
   },
@@ -384,18 +380,18 @@ export const styles: ObeliskStyles = {
     alignment: "leading",
     maxWidth: "fill",
     padding: 10,
-    fill: palette.accentWash,
+    fill: palette.sidebar,
     cornerRadius: 8,
-    border: { color: palette.accentBorder, width: 1 }
+    border: { color: palette.hairline, width: 1 }
   },
   workflowCard: {
     spacing: 8,
     alignment: "leading",
     maxWidth: "fill",
     padding: 10,
-    fill: palette.surfaceMuted,
+    fill: palette.sidebar,
     cornerRadius: 8,
-    border: { color: palette.hairlineStrong, width: 1 }
+    border: { color: palette.hairline, width: 1 }
   },
   workflowAgentRow: {
     spacing: 8,
@@ -412,7 +408,7 @@ export const styles: ObeliskStyles = {
     alignment: "leading",
     maxWidth: "fill",
     padding: 4,
-    fill: palette.surface,
+    fill: palette.codeBg,
     cornerRadius: 6,
     border: { color: palette.hairline, width: 1 }
   },
@@ -421,7 +417,7 @@ export const styles: ObeliskStyles = {
     alignment: "center",
     maxWidth: "fill",
     padding: { top: 4, bottom: 4, leading: 8, trailing: 8 },
-    fill: palette.diffHeaderWash,
+    fill: palette.sidebar,
     cornerRadius: 4
   },
   diffRowAdd: {
@@ -429,73 +425,73 @@ export const styles: ObeliskStyles = {
     alignment: "top",
     maxWidth: "fill",
     padding: { top: 2, bottom: 2, leading: 6, trailing: 6 },
-    fill: palette.diffAddWash
+    fill: palette.okWash
   },
   diffRowDel: {
     spacing: 6,
     alignment: "top",
     maxWidth: "fill",
     padding: { top: 2, bottom: 2, leading: 6, trailing: 6 },
-    fill: palette.diffDelWash
+    fill: palette.errorWash
   },
   diffRowHeader: {
     spacing: 6,
     alignment: "top",
     maxWidth: "fill",
     padding: { top: 3, bottom: 3, leading: 6, trailing: 6 },
-    fill: palette.diffHeaderWash
+    fill: palette.sidebar
   },
   diffRowContext: {
     spacing: 6,
     alignment: "top",
     maxWidth: "fill",
     padding: { top: 2, bottom: 2, leading: 6, trailing: 6 },
-    fill: palette.diffContextWash
+    fill: palette.codeBg
   },
   diffLineNumber: {
     width: 38,
     frameAlignment: "trailing",
     textStyle: "caption2",
-    foreground: "secondary"
+    foreground: palette.textMuted
   },
   diffPrefixAdd: {
     width: 14,
     textStyle: "caption",
-    foreground: palette.diffAddInk
+    foreground: palette.okInk
   },
   diffPrefixDel: {
     width: 14,
     textStyle: "caption",
-    foreground: palette.diffDelInk
+    foreground: palette.errorInk
   },
   diffPrefixNeutral: {
     width: 14,
     textStyle: "caption",
-    foreground: "secondary"
+    foreground: palette.textMuted
   },
   diffCodeAdd: {
     maxWidth: "fill",
     frameAlignment: "leading",
     textStyle: "caption",
-    foreground: palette.diffAddInk
+    foreground: palette.textPrimary
   },
   diffCodeDel: {
     maxWidth: "fill",
     frameAlignment: "leading",
     textStyle: "caption",
-    foreground: palette.diffDelInk
+    foreground: palette.textPrimary
   },
   diffCodeHeader: {
     maxWidth: "fill",
     frameAlignment: "leading",
     textStyle: "caption",
-    foreground: palette.diffHeaderInk
+    foreground: palette.textMuted
   },
   diffCodeContext: {
     maxWidth: "fill",
     frameAlignment: "leading",
     textStyle: "caption",
-    foreground: "primary"
+    foreground: palette.textPrimary
   },
 
   memoryCard: {
@@ -503,9 +499,8 @@ export const styles: ObeliskStyles = {
     alignment: "leading",
     maxWidth: "fill",
     padding: 8,
-    fill: palette.surface,
-    cornerRadius: 8,
-    border: { color: palette.hairline, width: 1 }
+    fill: palette.canvas,
+    cornerRadius: 8
   },
   memoryCardSelected: {
     spacing: 5,
@@ -513,8 +508,7 @@ export const styles: ObeliskStyles = {
     maxWidth: "fill",
     padding: 8,
     fill: palette.accentWash,
-    cornerRadius: 8,
-    border: { color: palette.accentBorder, width: 1 }
+    cornerRadius: 8
   },
   memoryDetailContent: {
     spacing: 14,
@@ -540,21 +534,20 @@ export const styles: ObeliskStyles = {
     width: 128,
     frameAlignment: "leading",
     textStyle: "caption",
-    foreground: "secondary"
+    foreground: palette.textMuted
   },
   contractValueLabel: {
     maxWidth: "fill",
     frameAlignment: "leading",
     textStyle: "callout",
-    foreground: "primary"
+    foreground: palette.textPrimary
   },
 
   sheetContainer: {
     spacing: 14,
     alignment: "leading",
-    minWidth: 580,
-    idealWidth: 660,
-    maxWidth: 760,
+    width: 660,
+    height: 480,
     padding: 20,
     fill: palette.canvas
   },
@@ -582,45 +575,45 @@ export const styles: ObeliskStyles = {
   },
   appTitle: {
     textStyle: "headline",
-    foreground: "primary"
+    foreground: palette.textPrimary
   },
   paneTitle: {
     textStyle: "title3",
-    foreground: "primary"
+    foreground: palette.textPrimary
   },
   cardTitle: {
     textStyle: "headline",
-    foreground: "primary"
+    foreground: palette.textPrimary
   },
   sectionHeading: {
     textStyle: "subheadline",
-    foreground: "primary"
+    foreground: palette.textPrimary
   },
   bodyText: {
     textStyle: "body",
-    foreground: "primary"
+    foreground: palette.textPrimary
   },
   mutedText: {
     textStyle: "callout",
-    foreground: "secondary"
+    foreground: palette.textMuted
   },
   captionText: {
     textStyle: "caption",
-    foreground: "secondary"
+    foreground: palette.textMuted
   },
   monoCaption: {
     textStyle: "caption",
-    foreground: "secondary"
+    foreground: palette.textMuted
   },
   monoBody: {
     textStyle: "callout",
-    foreground: "primary"
+    foreground: palette.textPrimary
   },
   markdownBody: {
     maxWidth: "fill",
     frameAlignment: "leading",
     textStyle: "body",
-    foreground: "primary"
+    foreground: palette.textPrimary
   },
   errorText: {
     textStyle: "callout",
@@ -640,55 +633,73 @@ export const styles: ObeliskStyles = {
     foreground: palette.accentInk,
     fill: palette.accentWash,
     padding: { top: 2, bottom: 2, leading: 6, trailing: 6 },
-    cornerRadius: 5,
-    border: { color: palette.accentBorder, width: 1 }
+    cornerRadius: 5
   },
   pillOk: {
     textStyle: "caption",
-    foreground: palette.okInk,
-    fill: palette.okWash,
-    padding: { top: 2, bottom: 2, leading: 6, trailing: 6 },
-    cornerRadius: 5,
-    border: { color: palette.okBorder, width: 1 }
+    foreground: palette.okInk
   },
   pillWarn: {
     textStyle: "caption",
     foreground: palette.warnInk,
     fill: palette.warnWash,
     padding: { top: 2, bottom: 2, leading: 6, trailing: 6 },
-    cornerRadius: 5,
-    border: { color: palette.warnBorder, width: 1 }
+    cornerRadius: 5
   },
   pillError: {
     textStyle: "caption",
     foreground: palette.errorInk,
     fill: palette.errorWash,
     padding: { top: 2, bottom: 2, leading: 6, trailing: 6 },
-    cornerRadius: 5,
-    border: { color: palette.errorBorder, width: 1 }
+    cornerRadius: 5
   },
   pillNeutral: {
     textStyle: "caption",
-    foreground: palette.metaInk,
-    fill: palette.metaWash,
+    foreground: palette.textMuted,
+    fill: palette.elevated,
     padding: { top: 2, bottom: 2, leading: 6, trailing: 6 },
-    cornerRadius: 5,
-    border: { color: palette.metaBorder, width: 1 }
+    cornerRadius: 5
   },
   pillSkill: {
     textStyle: "caption",
-    foreground: palette.skillInk,
-    fill: palette.skillWash,
+    foreground: palette.source1,
+    fill: palette.elevated,
     padding: { top: 2, bottom: 2, leading: 6, trailing: 6 },
-    cornerRadius: 5,
-    border: { color: palette.skillBorder, width: 1 }
+    cornerRadius: 5
   },
 
   accentButton: {
-    tint: palette.accentInk
+    tint: palette.accentFill
   },
-  neutralButton: {
-    tint: palette.metaInk
+  quietButton: {
+    tint: palette.textMuted
+  },
+  filterButton: {
+    tint: palette.textMuted,
+    padding: { top: 3, bottom: 3, leading: 8, trailing: 8 }
+  },
+  filterButtonSelected: {
+    tint: palette.textPrimary,
+    padding: { top: 3, bottom: 3, leading: 8, trailing: 8 },
+    fill: palette.elevated,
+    cornerRadius: 6
+  }
+}
+
+const SOURCE_COLORS: Readonly<Record<string, PortableColor>> = {
+  claude: palette.source1,
+  codex: palette.source2,
+  kiro: palette.source3,
+  omp: palette.source4,
+  pi: palette.source5
+}
+
+export function sourceDotStyle(source: string): BaseBoxStyle {
+  return {
+    width: 7,
+    height: 7,
+    cornerRadius: 3.5,
+    fill: SOURCE_COLORS[source] ?? palette.source6
   }
 }
 

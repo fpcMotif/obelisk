@@ -194,14 +194,16 @@ export const ObeliskApp = ObeliskAppDef.make({
           h.button
             .prop("accessibilityIdentifier", "mode-sessions-button")
             .prop("title", sessionsTabTitle)
-            .prop("buttonStyle", model.mode === "sessions" ? "borderedProminent" : "bordered")
+            .prop("buttonStyle", "borderless")
+            .prop("style", model.mode === "sessions" ? styles.filterButtonSelected : styles.filterButton)
             .prop("controlSize", "small")
             .prop("keyboardShortcut", { key: "1", modifiers: ["command"] })
             .on("press", ObeliskAppMessage.SwitchedMode({ mode: "sessions" })),
           h.button
             .prop("accessibilityIdentifier", "mode-memories-button")
             .prop("title", memoriesTabTitle)
-            .prop("buttonStyle", model.mode === "memories" ? "borderedProminent" : "bordered")
+            .prop("buttonStyle", "borderless")
+            .prop("style", model.mode === "memories" ? styles.filterButtonSelected : styles.filterButton)
             .prop("controlSize", "small")
             .prop("keyboardShortcut", { key: "2", modifiers: ["command"] })
             .on("press", ObeliskAppMessage.SwitchedMode({ mode: "memories" }))
@@ -282,6 +284,7 @@ export const ObeliskApp = ObeliskAppDef.make({
                 .prop("accessibilityIdentifier", "dismiss-status-banner")
                 .prop("title", "Dismiss")
                 .prop("buttonStyle", "borderless")
+                .prop("style", styles.quietButton)
                 .prop("controlSize", "small")
                 .on("press", ObeliskAppMessage.DismissedBanner())
             )

@@ -12,6 +12,7 @@ import {
   formatFailureMessage,
   formatTimestamp,
   resolveListSelection,
+  sourceDotStyle,
   styles
 } from "../styles.js"
 import { ui } from "../vocabulary.js"
@@ -115,9 +116,12 @@ const renderSessionCard = SessionsPaneDef.fragment(
             .prop("style", styles.cardTitle)
             .prop("lineLimit", 2),
           h.spacer,
-          h.label
-            .prop("value", session.source)
-            .prop("style", styles.pillAccent)
+          h.row.prop("style", styles.sourceTag).children(
+            h.stack.prop("style", sourceDotStyle(session.source)),
+            h.label
+              .prop("value", session.source)
+              .prop("style", styles.captionText)
+          )
         ),
         h.row.prop("style", styles.filterChipRow).children(
           h.symbolLabel
@@ -132,7 +136,7 @@ const renderSessionCard = SessionsPaneDef.fragment(
           h.spacer,
           h.label
             .prop("value", `${session.message_count} turns`)
-            .prop("style", styles.pillNeutral)
+            .prop("style", styles.captionText)
         ),
         h.row.prop("style", styles.filterChipRow).children(
           h.label
@@ -142,7 +146,7 @@ const renderSessionCard = SessionsPaneDef.fragment(
           selected &&
             h.label
               .prop("value", "Selected")
-              .prop("style", styles.pillOk)
+              .prop("style", styles.pillAccent)
         ),
         snippet !== null &&
           h.stack.prop("style", styles.ftsSnippetBox).children(
@@ -301,6 +305,7 @@ export const SessionsPane = SessionsPaneDef.make({
             .prop("accessibilityIdentifier", "sessions-search-clear")
             .prop("title", "Clear")
             .prop("buttonStyle", "borderless")
+            .prop("style", styles.quietButton)
             .prop("controlSize", "small")
             .on("press", SessionsPaneMessage.ClearedSearch())
       ),
@@ -316,7 +321,8 @@ export const SessionsPane = SessionsPaneDef.make({
                 .key(`src-${src}`)
                 .prop("accessibilityIdentifier", `source-filter-${src}`)
                 .prop("title", src === "all" ? "All sources" : src)
-                .prop("buttonStyle", model.source === src ? "borderedProminent" : "bordered")
+                .prop("buttonStyle", "borderless")
+                .prop("style", model.source === src ? styles.filterButtonSelected : styles.filterButton)
                 .prop("controlSize", "small")
                 .on("press", SessionsPaneMessage.SelectedSource({ source: src }))
             )
@@ -341,17 +347,16 @@ export const SessionsPane = SessionsPaneDef.make({
                   ? `All projects (${facetsData.total_sessions})`
                   : "All projects"
               )
-              .prop("buttonStyle", model.project === "all" ? "borderedProminent" : "bordered")
+              .prop("buttonStyle", "borderless")
+              .prop("style", model.project === "all" ? styles.filterButtonSelected : styles.filterButton)
               .prop("controlSize", "small")
               .on("press", SessionsPaneMessage.SelectedProject({ project: "all" })),
             projects.map((proj) =>
               h.button
                 .key(`proj-${proj.project}`)
                 .prop("title", `${basenameOfPath(proj.project)} (${proj.session_count})`)
-                .prop(
-                  "buttonStyle",
-                  model.project === proj.project ? "borderedProminent" : "bordered"
-                )
+                .prop("buttonStyle", "borderless")
+                .prop("style", model.project === proj.project ? styles.filterButtonSelected : styles.filterButton)
                 .prop("controlSize", "small")
                 .on(
                   "press",
@@ -364,6 +369,7 @@ export const SessionsPane = SessionsPaneDef.make({
       h.row.prop("style", styles.filterChipRow).children(
         h.checkbox
           .prop("accessibilityIdentifier", "quiet-sessions-toggle")
+          .prop("style", styles.accentButton)
           .prop("title", `Quiet sessions (${catalogueQuietCount})`)
           .prop("checked", model.quietOnly)
           .prop("controlSize", "small")
@@ -374,6 +380,7 @@ export const SessionsPane = SessionsPaneDef.make({
             .prop("accessibilityIdentifier", "reset-session-filters")
             .prop("title", "Reset")
             .prop("buttonStyle", "borderless")
+            .prop("style", styles.quietButton)
             .prop("controlSize", "small")
             .on("press", SessionsPaneMessage.ResetFilters())
       )
@@ -403,6 +410,7 @@ export const SessionsPane = SessionsPaneDef.make({
           h.button
             .prop("title", "Run obelisk --build")
             .prop("buttonStyle", "borderedProminent")
+            .prop("style", styles.accentButton)
             .prop("disabled", h.props.buildRunning)
             .on("press", SessionsPaneMessage.PressedRunBuild())
         ),
@@ -431,6 +439,7 @@ export const SessionsPane = SessionsPaneDef.make({
                 .prop("accessibilityIdentifier", "onboarding-run-build")
                 .prop("title", h.props.buildRunning ? "Building Index…" : "Run obelisk --build")
                 .prop("buttonStyle", "borderedProminent")
+                .prop("style", styles.accentButton)
                 .prop("disabled", h.props.buildRunning)
                 .on("press", SessionsPaneMessage.PressedRunBuild())
             )
@@ -469,6 +478,7 @@ export const SessionsPane = SessionsPaneDef.make({
                     .prop("accessibilityIdentifier", "empty-run-build")
                     .prop("title", h.props.buildRunning ? "Building Index…" : "Run obelisk --build")
                     .prop("buttonStyle", "borderedProminent")
+                    .prop("style", styles.accentButton)
                     .prop("disabled", h.props.buildRunning)
                     .on("press", SessionsPaneMessage.PressedRunBuild())
             )

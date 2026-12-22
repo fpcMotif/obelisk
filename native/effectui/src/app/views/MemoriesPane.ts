@@ -139,7 +139,7 @@ const renderMemoryCard = MemoriesPaneDef.fragment(
             memory.project.trim().length > 0 &&
             h.label
               .prop("value", basenameOfPath(memory.project))
-              .prop("style", styles.pillAccent),
+              .prop("style", styles.pillNeutral),
           h.label
             .prop("value", timestamp)
             .prop("style", styles.captionText),
@@ -158,7 +158,7 @@ function provenanceBadgeStyle(source: MemoryBodySource) {
     case "inline":
       return styles.pillOk
     case "file":
-      return styles.pillAccent
+      return styles.pillNeutral
     case "missing":
       return styles.pillWarn
   }
@@ -265,11 +265,13 @@ export const MemoriesPane = MemoriesPaneDef.make({
             .prop("accessibilityIdentifier", "memories-search-clear")
             .prop("title", "Clear")
             .prop("buttonStyle", "borderless")
+            .prop("style", styles.quietButton)
             .prop("controlSize", "small")
             .on("press", MemoriesPaneMessage.ClearedSearch())
       ),
       h.checkbox
         .prop("accessibilityIdentifier", "memories-include-archived")
+        .prop("style", styles.accentButton)
         .prop("title", `Include archived (${activeCount} active / ${archivedCount} archived)`)
         .prop("checked", model.includeArchived)
         .prop("controlSize", "small")
@@ -569,6 +571,7 @@ export const MemoriesPane = MemoriesPaneDef.make({
                             .prop("accessibilityIdentifier", "jump-to-source-session")
                             .prop("title", "Jump to Source Session")
                             .prop("buttonStyle", "borderedProminent")
+                            .prop("style", styles.accentButton)
                             .prop("controlSize", "small")
                             .on("press", () =>
                               MemoriesPaneMessage.PressedJumpToSession({

@@ -29,6 +29,7 @@ import {
   formatFailureMessage,
   formatTimestamp,
   formatTokenPair,
+  sourceDotStyle,
   styles
 } from "../styles.js"
 import { type PortableElements, ui } from "../vocabulary.js"
@@ -215,7 +216,7 @@ function renderWorkflowCard<Msg>(h: PortableH<Msg>, wf: AssembledWorkflow) {
     .prop("style", styles.workflowCard)
     .children(
       h.row.prop("style", styles.messageHeaderRow).children(
-        h.label.prop("value", "Workflow").prop("style", styles.pillAccent),
+        h.label.prop("value", "Workflow").prop("style", styles.pillNeutral),
         h.label
           .prop("value", title)
           .prop("style", styles.cardTitle)
@@ -397,6 +398,7 @@ function renderToolCallEvidenceCard<Msg, RSub = never>(
                   h.button
                     .prop("title", "Copy JSON")
                     .prop("buttonStyle", "borderless")
+                    .prop("style", styles.quietButton)
                     .prop("controlSize", "small")
                     .on("press", () => actions.onCopyText(tc.input_json ?? ""))
                 ),
@@ -428,6 +430,7 @@ function renderToolCallEvidenceCard<Msg, RSub = never>(
                   h.button
                     .prop("title", "Copy Output")
                     .prop("buttonStyle", "borderless")
+                    .prop("style", styles.quietButton)
                     .prop("controlSize", "small")
                     .on("press", () => actions.onCopyText(tc.result?.content ?? ""))
                 ),
@@ -446,7 +449,7 @@ function renderToolCallEvidenceCard<Msg, RSub = never>(
             .prop("style", styles.subagentCard)
             .children(
               h.row.prop("style", styles.messageHeaderRow).children(
-                h.label.prop("value", "Subagent").prop("style", styles.pillAccent),
+                h.label.prop("value", "Subagent").prop("style", styles.pillNeutral),
                 h.label
                   .prop("value", subagent.agent_type ?? subagent.agent_id)
                   .prop("fontDesign", "monospaced")
@@ -471,7 +474,7 @@ function renderToolCallEvidenceCard<Msg, RSub = never>(
                         ? "Hide Subagent Transcript"
                         : "Inspect Subagent Transcript"
                     )
-                    .prop("buttonStyle", subagentOpen ? "borderedProminent" : "bordered")
+                    .prop("buttonStyle", "bordered")
                     .prop("controlSize", "small")
                     .on("press", () =>
                       actions.onToggleDisclosure("subagent", subagent.agent_id, !subagentOpen)
@@ -502,9 +505,7 @@ function renderCanonicalMessageCard<Msg, RSub = never>(
   const roleBadgeStyle =
     roleInfo.kind === "user"
       ? styles.pillAccent
-      : roleInfo.kind === "system"
-        ? styles.pillNeutral
-        : styles.pillOk
+      : styles.pillNeutral
 
   const cardStyle =
     msg.is_meta === 1
@@ -552,6 +553,7 @@ function renderCanonicalMessageCard<Msg, RSub = never>(
         .prop("accessibilityIdentifier", `copy-msg-${msg.uuid}`)
         .prop("title", "Copy")
         .prop("buttonStyle", "borderless")
+        .prop("style", styles.quietButton)
         .prop("controlSize", "small")
         .on("press", () => actions.onCopyText(messageText))
   )
@@ -613,6 +615,7 @@ function renderCanonicalMessageCard<Msg, RSub = never>(
                 h.button
                   .prop("title", "Copy Thinking")
                   .prop("buttonStyle", "borderless")
+                  .prop("style", styles.quietButton)
                   .prop("controlSize", "small")
                   .on("press", () => actions.onCopyText(msg.thinking ?? ""))
               ),
@@ -1070,9 +1073,12 @@ export const SessionDetailPane = SessionDetailPaneDef.make({
                 h.label
                   .prop("value", "Refreshing…")
                   .prop("style", styles.captionText),
-              h.label
-                .prop("value", sourceBadge)
-                .prop("style", styles.pillAccent)
+              h.row.prop("style", styles.sourceTag).children(
+                h.stack.prop("style", sourceDotStyle(sourceBadge)),
+                h.label
+                  .prop("value", sourceBadge)
+                  .prop("style", styles.captionText)
+              )
             ),
 
             h.row.prop("style", styles.filterChipRow).children(
@@ -1108,6 +1114,7 @@ export const SessionDetailPane = SessionDetailPaneDef.make({
               h.button
                 .prop("title", "Copy ID")
                 .prop("buttonStyle", "borderless")
+                .prop("style", styles.quietButton)
                 .prop("controlSize", "small")
                 .on("press", SessionDetailPaneMessage.RequestedCopy({ text: activeSessionId })),
               h.spacer,
@@ -1116,6 +1123,7 @@ export const SessionDetailPane = SessionDetailPaneDef.make({
                   .prop("accessibilityIdentifier", "load-all-messages")
                   .prop("title", `Load all ${detail.total_visible_messages} messages`)
                   .prop("buttonStyle", "borderedProminent")
+                  .prop("style", styles.accentButton)
                   .prop("controlSize", "small")
                   .on("press", SessionDetailPaneMessage.LoadedAllMessages()),
               session?.jsonl_path !== null &&

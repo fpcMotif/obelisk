@@ -120,6 +120,7 @@ final class ObeliskMacCoordinator {
 
         fsWatcher.start()
         installIdleMemoryObservers()
+        installListSelectionObserver()
     }
 
     private func installIdleMemoryObservers() {
@@ -138,6 +139,39 @@ final class ObeliskMacCoordinator {
             notificationObservers.append(token)
         }
     }
+
+    private func installListSelectionObserver() {
+        let names: [Notification.Name] = [
+            NSTableView.selectionDidChangeNotification,
+            NSOutlineView.selectionDidChangeNotification,
+        ]
+        for name in names {
+            let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                let table = note.object as? NSTableView
+                MainActor.assumeIsolated {
+                    table?.selectionHighlightStyle = .none
+                }
+            }
+            notificationObservers.append(token)
+        }
+    }
+}
+
+enum ObeliskMacTheme {
+    static let accent = dynamicColor(light: 0x9E2A2B, dark: 0xE07B58)
+    static let sidebar = dynamicColor(light: 0xEAE6DD, dark: 0x121212)
+
+    private static func dynamicColor(light: UInt32, dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: 1
+            )
+        })
+    }
 }
 
 @MainActor
@@ -150,6 +184,9 @@ struct ObeliskMacApp: App {
                 script: coordinator.script,
                 services: coordinator.services
             )
+            .scrollContentBackground(.hidden)
+            .tint(ObeliskMacTheme.accent)
+            .background(ObeliskMacTheme.sidebar.ignoresSafeArea())
         }
     }
 }
