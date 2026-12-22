@@ -1,0 +1,430 @@
+import "tokens/colors.elyx" as t
+import "components/controls.elyx" as ui
+
+@variants(sidebarItemSelected)
+export sidebarItem = frame {
+  left: 0px,
+  top: 0px,
+  width: 184px,
+  height: 28px,
+  layout: {stack: {align-items: .center, item-gap: 8px}},
+  corner-radius: 6px,
+  padding: [0px, 8px],
+  children: [dot, label, gap, count, key],
+
+  dot = frame {
+    width: 6px,
+    height: 6px,
+    fill: t.colors.source-1,
+    corner-radius: 3px
+  }
+
+  label = text {
+    fill: t.colors.text-muted,
+    contents: "claude",
+    font-size: 13
+  }
+
+  gap = frame {
+    width: 100%,
+    height: 1px
+  }
+
+  count = text {
+    fill: t.colors.text-muted,
+    contents: "412",
+    font-size: 11,
+    font-family: "SF Mono"
+  }
+
+  key = frame : ui.kbd {
+    key {
+      contents: "1"
+    }
+  }
+}
+
+sidebarItemSelected = frame : sidebarItem {
+  left: 0px,
+  top: 76px,
+  fill[0].color: t.colors.elevated,
+
+  count {
+    fill[0].color: t.colors.text-primary
+  }
+
+  label {
+    fill[0].color: t.colors.text-primary,
+    font-style: "Semibold"
+  }
+}
+
+export sidebarCaption = frame {
+  left: 0px,
+  top: 152px,
+  width: 184px,
+  height: 24px,
+  layout: {stack: {align-items: .center}},
+  padding: [0px, 8px],
+  children: label,
+
+  label = text {
+    fill: t.colors.text-muted,
+    contents: "SOURCES",
+    font-size: 10.5,
+    font-style: "Semibold",
+    letter-spacing: 6%
+  }
+}
+
+export checkbox = frame {
+  left: 0px,
+  top: 224px,
+  layout: {stack: {align-items: .center, item-gap: 6px}},
+  children: [box, label],
+
+  box = frame {
+    width: 12px,
+    height: 12px,
+    fill: t.colors.surface,
+    border: t.colors.border-strong,
+    corner-radius: 3px
+  }
+
+  label = text {
+    fill: t.colors.text-muted,
+    contents: "Include untitled",
+    font-size: 11
+  }
+}
+
+@variants(sessionRowSelected)
+export sessionRow = frame {
+  doc: "Uniform 54px list row; the virtualized list relies on this fixed height.",
+  left: 484px,
+  top: 0px,
+  width: 344px,
+  height: 54px,
+  layout: {stack: {direction: .column, justify-content: .center, item-gap: 4px}},
+  border: {color: t.colors.border, sides: .bottom},
+  overflow: .clip,
+  padding: [0px, 16px],
+  children: [bar, title, meta],
+
+  bar = frame {
+    left: 0px,
+    top: 0px,
+    width: 3px,
+    height: 100%,
+    ignore-stack: .true,
+    fill: opacity(t.colors.accent, 0%)
+  }
+
+  title = text {
+    fill: t.colors.text-primary,
+    contents: "Match schema.sql columns in benchmark seed",
+    font-size: 13,
+    font-style: "Medium"
+  }
+
+  meta = frame {
+    width: 100%,
+    height: 14px,
+    layout: {stack: {align-items: .center, item-gap: 4px}},
+    children: [dot, src, proj, branch, gap, msgs, time],
+
+    dot = frame {
+      width: 6px,
+      height: 6px,
+      fill: t.colors.source-1,
+      corner-radius: 3px
+    }
+
+    src = text {
+      fill: t.colors.text-muted,
+      contents: "claude",
+      font-size: 11,
+      font-style: "Medium"
+    }
+
+    proj = text {
+      fill: t.colors.text-muted,
+      contents: "· obelisk",
+      font-size: 11
+    }
+
+    branch = text {
+      fill: t.colors.text-muted,
+      contents: "zig-nanoui",
+      font-size: 11,
+      font-family: "SF Mono"
+    }
+
+    gap = frame {
+      width: 100%,
+      height: 1px
+    }
+
+    msgs = text {
+      fill: t.colors.text-muted,
+      contents: "88 msgs",
+      font-size: 11,
+      font-family: "SF Mono"
+    }
+
+    time = text {
+      fill: t.colors.text-muted,
+      contents: "· Dec 19",
+      font-size: 11
+    }
+  }
+}
+
+sessionRowSelected = frame : sessionRow {
+  left: 484px,
+  top: 102px,
+  fill[0].color: t.colors.accent-tint,
+
+  bar {
+    fill[0].color: t.colors.accent
+  }
+
+  title {
+    font-style: "Semibold"
+  }
+}
+
+export toolStatus = frame {
+  left: 0px,
+  top: 288px,
+  width: 44px,
+  layout: {stack: {justify-content: .end, align-items: .center, item-gap: 4px}},
+  children: [glyph, word],
+
+  glyph = text {
+    fill: t.colors.diff-add-fg,
+    contents: "✓",
+    font-size: 12,
+    font-style: "Semibold"
+  }
+
+  word = text {
+    fill: t.colors.diff-add-fg,
+    contents: "OK",
+    font-size: 12,
+    font-style: "Semibold"
+  }
+}
+
+export promptAnchor = frame {
+  doc: "Each user prompt anchors an exchange; its filled accent node is the only filled node on the spine.",
+  left: 1400px,
+  top: 0px,
+  width: 656px,
+  layout: {stack: {direction: .column, item-gap: 4px}},
+  border: {color: t.colors.border-strong, sides: .left},
+  padding: [0px, 0px, 8px, 24px],
+  children: [node, meta, prompt],
+
+  node = frame {
+    left: -5px,
+    top: 4.5px,
+    width: 11px,
+    height: 11px,
+    ignore-stack: .true,
+    fill: t.colors.accent,
+    corner-radius: 6px
+  }
+
+  meta = frame {
+    width: 100%,
+    height: 20px,
+    layout: {stack: {align-items: .center, item-gap: 8px}},
+    children: [who, num, time, gap, copy],
+
+    who = text {
+      fill: t.colors.text-primary,
+      contents: "User",
+      font-size: 12,
+      font-style: "Semibold"
+    }
+
+    num = text {
+      fill: t.colors.text-muted,
+      contents: "#41",
+      font-size: 11,
+      font-family: "SF Mono"
+    }
+
+    time = text {
+      fill: t.colors.text-muted,
+      contents: "13:02",
+      font-size: 11,
+      font-family: "SF Mono"
+    }
+
+    gap = frame {
+      width: 100%,
+      height: 1px
+    }
+
+    copy = frame : ui.buttonGhost {
+      width: 44px,
+      padding-top: 2px,
+      padding-left: 8px,
+      padding-bottom: 2px,
+      padding-right: 8px,
+
+      label {
+        contents: "Copy",
+        font-size: 11
+      }
+    }
+  }
+
+  prompt = text {
+    width: 100%,
+    fill: t.colors.text-primary,
+    contents: "Add a regression test for the cleanly closed case, and check the Finder path fallback too.",
+    font-size: 15,
+    font-style: "Semibold"
+  }
+}
+
+export timelineStep = frame {
+  doc: "One assistant step on the spine. Fixed columns: caret 12, kind 64, target fills, then stats and a 44px status, so targets and statuses align on every line.",
+  left: 1400px,
+  top: 176px,
+  width: 656px,
+  layout: {stack: {direction: .column, item-gap: 4px}},
+  border: {color: t.colors.border-strong, sides: .left},
+  padding: [0px, 0px, 0px, 24px],
+  children: [node, line],
+
+  node = frame {
+    left: -3px,
+    top: 10.5px,
+    width: 7px,
+    height: 7px,
+    ignore-stack: .true,
+    fill: t.colors.canvas,
+    border: t.colors.text-muted,
+    corner-radius: 4px
+  }
+
+  line = frame {
+    width: 100%,
+    height: 28px,
+    layout: {stack: {align-items: .center, item-gap: 8px}},
+    children: [caret, kind, target, stats, status],
+
+    caret = text {
+      width: 12px,
+      fill: t.colors.text-muted,
+      contents: "▸",
+      font-size: 11
+    }
+
+    kind = text {
+      width: 64px,
+      fill: t.colors.text-primary,
+      contents: "Bash",
+      font-size: 12,
+      font-style: "Semibold"
+    }
+
+    target = text {
+      width: 100%,
+      height: 15px,
+      fill: t.colors.text-primary,
+      contents: "zig build test --summary all",
+      font-size: 11.5,
+      font-family: "SF Mono"
+    }
+
+    stats = text {
+      fill: t.colors.text-muted,
+      contents: "4.1s",
+      font-size: 11,
+      font-family: "SF Mono"
+    }
+
+    status = frame : toolStatus {}
+  }
+}
+
+@variants(diffLineDel, diffLineAdd)
+export diffLine = frame {
+  left: 484px,
+  top: 240px,
+  width: 560px,
+  height: 18px,
+  layout: {stack: {align-items: .center, item-gap: 8px}},
+  padding: [0px, 8px],
+  children: [old, new, sign, code],
+
+  old = text {
+    width: 28px,
+    fill: t.colors.text-muted,
+    contents: "412",
+    font-size: 11,
+    font-family: "SF Mono",
+    align: .right
+  }
+
+  new = text {
+    width: 28px,
+    fill: t.colors.text-muted,
+    contents: "412",
+    font-size: 11,
+    font-family: "SF Mono",
+    align: .right
+  }
+
+  sign = text {
+    width: 10px,
+    fill: t.colors.text-muted,
+    contents: " ",
+    font-size: 11.5,
+    font-family: "SF Mono",
+    font-style: "Semibold",
+    align: .center
+  }
+
+  code = text {
+    fill: t.colors.text-primary,
+    contents: "    const flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX;",
+    font-size: 11.5,
+    font-family: "SF Mono"
+  }
+}
+
+diffLineDel = frame : diffLine {
+  left: 484px,
+  top: 306px,
+  fill[0].color: t.colors.diff-del-bg,
+
+  sign {
+    fill[0].color: t.colors.diff-del-fg,
+    contents: "−"
+  }
+
+  new {
+    contents: ""
+  }
+}
+
+diffLineAdd = frame : diffLine {
+  left: 484px,
+  top: 372px,
+  fill[0].color: t.colors.diff-add-bg,
+
+  sign {
+    fill[0].color: t.colors.diff-add-fg,
+    contents: "+"
+  }
+
+  old {
+    contents: ""
+  }
+}

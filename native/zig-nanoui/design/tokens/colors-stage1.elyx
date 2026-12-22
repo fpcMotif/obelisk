@@ -1,0 +1,36 @@
+import "./colors.elyx" as base
+
+@context(palette="stage1")
+file {}
+
+// The purple Stage 1 palette of src/theme.zig at commit 020d311 (dark_palette), kept so the reference screen stays faithful.
+export stage1Colors = tokens : base.colors {
+  board: #05060c,
+  canvas: #0a0b14,
+  sidebar: #111320,
+  surface: #111320,
+  elevated: #181b2c,
+  elevated-hover: #21253b,
+  code-bg: #0d0e1a,
+  border: #23273d,
+  border-strong: #323856,
+  text-primary: #e5e7ef,
+  text-muted: #8e95ab,
+  accent: #8b5cf6,
+  accent-bright: #a78bfa,
+  accent-tint: #1f1a3a,
+  on-accent: .white,
+  diff-add-fg: #34d399,
+  diff-add-bg: #112922,
+  diff-del-fg: #f87171,
+  diff-del-bg: #2d1418,
+  warning: #fbbf24,
+  warning-bg: #272011,
+  info: #60a5fa,
+  source-1: #a78bfa,
+  source-2: #38bdf8,
+  source-3: #34d399,
+  source-4: #fbbf24,
+  source-5: #f472b6,
+  source-6: #818cf8
+}

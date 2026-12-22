@@ -1,0 +1,20 @@
+{
+  "name": "obelisk-native",
+  "baseAppearance": "dark",
+  "canvasColor": {
+    "file": "tokens/colors.elyx",
+    "token": "colors.board"
+  },
+  "defaults": {
+    "text": {
+      "font": {
+        "family": "SF Pro Text",
+        "style": "Regular"
+      },
+      "fontSize": 13
+    }
+  },
+  "color": {
+    "encoding": "hex"
+  }
+}

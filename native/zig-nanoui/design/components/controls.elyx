@@ -1,0 +1,155 @@
+import "tokens/colors.elyx" as t
+
+@variants(badgeInfo, badgeSuccess, badgeWarning, badgeDanger, badgeMuted)
+export badge = frame {
+  left: 0px,
+  top: 0px,
+  layout: {stack: {align-items: .center}},
+  fill: opacity(t.colors.accent-bright, 16%),
+  corner-radius: 5px,
+  padding: [2px, 6px],
+  children: label,
+
+  label = text {
+    fill: t.colors.accent-bright,
+    contents: "Badge",
+    font-size: 11,
+    font-style: "Semibold"
+  }
+}
+
+export badgeInfo = frame : badge {
+  left: 0px,
+  top: 48px,
+  fill[0].color: opacity(t.colors.info, 16%),
+
+  label {
+    fill[0].color: t.colors.info
+  }
+}
+
+export badgeSuccess = frame : badge {
+  left: 0px,
+  top: 96px,
+  fill[0].color: opacity(t.colors.diff-add-fg, 16%),
+
+  label {
+    fill[0].color: t.colors.diff-add-fg
+  }
+}
+
+export badgeWarning = frame : badge {
+  left: 0px,
+  top: 144px,
+  fill[0].color: opacity(t.colors.warning, 16%),
+
+  label {
+    fill[0].color: t.colors.warning
+  }
+}
+
+export badgeDanger = frame : badge {
+  left: 0px,
+  top: 192px,
+  fill[0].color: opacity(t.colors.diff-del-fg, 16%),
+
+  label {
+    fill[0].color: t.colors.diff-del-fg
+  }
+}
+
+export badgeMuted = frame : badge {
+  left: 0px,
+  top: 240px,
+  fill[0].color: opacity(t.colors.text-muted, 16%),
+
+  label {
+    fill[0].color: t.colors.text-muted
+  }
+}
+
+export kbd = frame {
+  left: 200px,
+  top: 0px,
+  layout: {stack: {align-items: .center}},
+  fill: t.colors.canvas,
+  border: t.colors.border-strong,
+  corner-radius: 4px,
+  padding: [1px, 5px],
+  children: key,
+
+  key = text {
+    fill: t.colors.text-muted,
+    contents: "1",
+    font-size: 10.5,
+    font-family: "SF Mono",
+    font-style: "Medium"
+  }
+}
+
+@variants(buttonGhost)
+export button = frame {
+  left: 200px,
+  top: 48px,
+  layout: {stack: {align-items: .center}},
+  fill: t.colors.elevated,
+  border: t.colors.border,
+  corner-radius: 6px,
+  padding: [5px, 10px],
+  children: label,
+
+  label = text {
+    fill: t.colors.text-primary,
+    contents: "Button",
+    font-size: 12,
+    font-style: "Medium"
+  }
+}
+
+export buttonGhost = frame : button {
+  left: 200px,
+  top: 96px,
+  border[0].color: opacity(t.colors.border, 0%),
+  fill[0].color: opacity(t.colors.elevated, 0%),
+
+  label {
+    fill[0].color: t.colors.text-muted
+  }
+}
+
+@variants(pillSelected)
+export pill = frame {
+  left: 200px,
+  top: 144px,
+  layout: {stack: {align-items: .center, item-gap: 4px}},
+  fill: t.colors.elevated,
+  border: t.colors.border,
+  corner-radius: 12px,
+  padding: [3.5px, 9px],
+  children: [label, count],
+
+  label = text {
+    fill: t.colors.text-muted,
+    contents: "claude",
+    font-size: 11.5,
+    font-style: "Medium"
+  }
+
+  count = text {
+    fill: t.colors.text-muted,
+    contents: "412",
+    font-size: 10.5
+  }
+}
+
+export pillSelected = frame : pill {
+  left: 200px,
+  top: 192px,
+  border[0].color: t.colors.accent,
+  fill[0].color: t.colors.accent-tint,
+
+  label {
+    fill[0].color: t.colors.accent-bright,
+    font-style: "Semibold"
+  }
+}

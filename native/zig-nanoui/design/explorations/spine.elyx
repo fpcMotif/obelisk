@@ -1,0 +1,2669 @@
+import "tokens/colors.elyx" as t
+import "components/controls.elyx" as ui
+
+@with-context(palette="ledger")
+sessionsSpine = frame {
+  doc: "Spine: the transcript is a list of exchanges; each prompt is an anchor and the assistant's work hangs off a thin vertical spine as one-line steps, with only the evidence (the diff) expanded.",
+  left: 0px,
+  top: 0px,
+  width: 1280px,
+  height: 800px,
+  layout: {stack: {direction: .column}},
+  fill: t.colors.canvas,
+  overflow: .clip,
+  children: [topBar, body],
+
+  topBar = frame {
+    width: 100%,
+    height: 44px,
+    layout: {stack: {align-items: .center, item-gap: 20px}},
+    fill: t.colors.sidebar,
+    border: {color: t.colors.border, sides: .bottom},
+    padding: [0px, 16px],
+    children: [brand, nav, gap, wal, theme, reload],
+
+    brand = frame {
+      layout: {stack: {align-items: .center, item-gap: 8px}},
+      children: [dot, word],
+
+      dot = frame {
+        width: 10px,
+        height: 10px,
+        fill: t.colors.accent,
+        corner-radius: 3px
+      }
+
+      word = text {
+        fill: t.colors.text-primary,
+        contents: "Obelisk",
+        font-size: 15,
+        font-style: "Bold"
+      }
+    }
+
+    nav = frame {
+      height: 100%,
+      layout: {stack: {align-items: .center, item-gap: 2px}},
+      children: [tabS, tabM, tabC],
+
+      tabS = frame {
+        height: 100%,
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        border: {color: t.colors.accent, width: 2px, sides: .bottom},
+        padding: [0px, 12px],
+        children: [l, c, k],
+
+        l = text {
+          fill: t.colors.text-primary,
+          contents: "Sessions",
+          font-size: 13,
+          font-style: "Semibold"
+        }
+
+        c = text {
+          fill: t.colors.text-muted,
+          contents: "1284",
+          font-size: 11,
+          font-family: "SF Mono",
+          font-style: "Regular"
+        }
+
+        k = frame : ui.kbd {
+          key {
+            contents: "1"
+          }
+        }
+      }
+
+      tabM = frame {
+        height: 100%,
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        padding: [0px, 12px],
+        children: [l, c, k],
+
+        l = text {
+          fill: t.colors.text-muted,
+          contents: "Memories",
+          font-size: 13,
+          font-style: "Medium"
+        }
+
+        c = text {
+          fill: t.colors.text-muted,
+          contents: "37",
+          font-size: 11,
+          font-family: "SF Mono",
+          font-style: "Regular"
+        }
+
+        k = frame : ui.kbd {
+          key {
+            contents: "2"
+          }
+        }
+      }
+
+      tabC = frame {
+        height: 100%,
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        padding: [0px, 12px],
+        children: [l, k],
+
+        l = text {
+          fill: t.colors.text-muted,
+          contents: "Settings",
+          font-size: 13,
+          font-style: "Medium"
+        }
+
+        k = frame : ui.kbd {
+          key {
+            contents: "3"
+          }
+        }
+      }
+    }
+
+    gap = frame {
+      width: 100%,
+      height: 1px
+    }
+
+    wal = frame {
+      layout: {stack: {align-items: .center, item-gap: 6px}},
+      children: [dot, l, mode],
+
+      dot = frame {
+        width: 7px,
+        height: 7px,
+        fill: t.colors.diff-add-fg,
+        corner-radius: 4px
+      }
+
+      l = text {
+        fill: t.colors.text-primary,
+        contents: "Local · read-only",
+        font-size: 12,
+        font-style: "Medium"
+      }
+
+      mode = text {
+        fill: t.colors.text-muted,
+        contents: "WAL",
+        font-size: 11,
+        font-family: "SF Mono",
+        font-style: "Medium"
+      }
+    }
+
+    theme = frame : ui.buttonGhost {
+      label {
+        contents: "Light"
+      }
+    }
+
+    reload = frame : ui.button {
+      label {
+        contents: "Reload"
+      }
+    }
+  }
+
+  body = frame {
+    width: 100%,
+    height: 756px,
+    layout: {stack: {}},
+    children: [master, detail],
+
+    master = frame {
+      width: 368px,
+      height: 100%,
+      layout: {stack: {direction: .column}},
+      fill: t.colors.sidebar,
+      border: {color: t.colors.border, sides: .right},
+      overflow: .clip,
+      children: [controls, listHead, list, pager],
+
+      controls = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 6px}},
+        padding: [12px, 12px, 4px],
+        children: [search, sources, projects],
+
+        search = frame {
+          width: 100%,
+          height: 30px,
+          layout: {stack: {align-items: .center, item-gap: 6px}},
+          fill: t.colors.surface,
+          border: t.colors.border,
+          corner-radius: 6px,
+          padding: [0px, 10px],
+          children: [ph, gap, key],
+
+          ph = text {
+            fill: t.colors.text-muted,
+            contents: "Search sessions & messages…",
+            font-size: 13,
+            font-style: "Regular"
+          }
+
+          gap = frame {
+            width: 100%,
+            height: 1px
+          }
+
+          key = frame : ui.kbd {
+            key {
+              contents: "/"
+            }
+          }
+        }
+
+        sources = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 2px}},
+          children: [s0, s1, s2, s3, s4, s5],
+
+          s0 = frame {
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            border: {color: t.colors.accent, width: 2px, sides: .bottom},
+            padding: [4px, 5px],
+            children: l,
+
+            l = text {
+              fill: t.colors.text-primary,
+              contents: "All",
+              font-size: 12,
+              font-style: "Semibold"
+            }
+          }
+
+          s1 = frame {
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            padding: [4px, 5px],
+            children: [l, c],
+
+            l = text {
+              fill: t.colors.text-muted,
+              contents: "claude",
+              font-size: 12,
+              font-style: "Medium"
+            }
+
+            c = text {
+              fill: t.colors.text-muted,
+              contents: "412",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+
+          s2 = frame {
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            padding: [4px, 5px],
+            children: [l, c],
+
+            l = text {
+              fill: t.colors.text-muted,
+              contents: "codex",
+              font-size: 12,
+              font-style: "Medium"
+            }
+
+            c = text {
+              fill: t.colors.text-muted,
+              contents: "356",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+
+          s3 = frame {
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            padding: [4px, 5px],
+            children: [l, c],
+
+            l = text {
+              fill: t.colors.text-muted,
+              contents: "kiro",
+              font-size: 12,
+              font-style: "Medium"
+            }
+
+            c = text {
+              fill: t.colors.text-muted,
+              contents: "201",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+
+          s4 = frame {
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            padding: [4px, 5px],
+            children: [l, c],
+
+            l = text {
+              fill: t.colors.text-muted,
+              contents: "omp",
+              font-size: 12,
+              font-style: "Medium"
+            }
+
+            c = text {
+              fill: t.colors.text-muted,
+              contents: "148",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+
+          s5 = frame {
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            padding: [4px, 5px],
+            children: [l, c],
+
+            l = text {
+              fill: t.colors.text-muted,
+              contents: "pi",
+              font-size: 12,
+              font-style: "Medium"
+            }
+
+            c = text {
+              fill: t.colors.text-muted,
+              contents: "97",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+
+        projects = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 2px}},
+          children: [p0, p1, p2, p3, p4],
+
+          p0 = frame {
+            layout: {stack: {align-items: .center}},
+            border: {color: t.colors.accent, width: 2px, sides: .bottom},
+            padding: [3px, 5px],
+            children: l,
+
+            l = text {
+              fill: t.colors.text-primary,
+              contents: "All projects",
+              font-size: 11.5,
+              font-style: "Semibold"
+            }
+          }
+
+          p1 = frame {
+            layout: {stack: {align-items: .center}},
+            padding: [3px, 5px],
+            children: l,
+
+            l = text {
+              fill: t.colors.text-muted,
+              contents: "obelisk",
+              font-size: 11.5,
+              font-style: "Regular"
+            }
+          }
+
+          p2 = frame {
+            layout: {stack: {align-items: .center}},
+            padding: [3px, 5px],
+            children: l,
+
+            l = text {
+              fill: t.colors.text-muted,
+              contents: "nanoui",
+              font-size: 11.5,
+              font-style: "Regular"
+            }
+          }
+
+          p3 = frame {
+            layout: {stack: {align-items: .center}},
+            padding: [3px, 5px],
+            children: l,
+
+            l = text {
+              fill: t.colors.text-muted,
+              contents: "dsh",
+              font-size: 11.5,
+              font-style: "Regular"
+            }
+          }
+
+          p4 = frame {
+            layout: {stack: {align-items: .center}},
+            padding: [3px, 5px],
+            children: l,
+
+            l = text {
+              fill: t.colors.text-muted,
+              contents: "dotfiles",
+              font-size: 11.5,
+              font-style: "Regular"
+            }
+          }
+        }
+      }
+
+      listHead = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        border: {color: t.colors.border, sides: .bottom},
+        padding: [4px, 14px, 8px],
+        children: [check, lab, gap, total],
+
+        check = frame {
+          width: 13px,
+          height: 13px,
+          fill: t.colors.surface,
+          border: t.colors.border-strong,
+          corner-radius: 3px
+        }
+
+        lab = text {
+          fill: t.colors.text-muted,
+          contents: "Include untitled",
+          font-size: 11.5,
+          font-style: "Regular"
+        }
+
+        gap = frame {
+          width: 100%,
+          height: 1px
+        }
+
+        total = text {
+          fill: t.colors.text-muted,
+          contents: "1284 sessions",
+          font-size: 11.5,
+          font-style: "Regular"
+        }
+      }
+
+      list = frame {
+        width: 100%,
+        height: 100%,
+        layout: {stack: {direction: .column}},
+        overflow: .clip,
+        children: [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10],
+
+        r0 = frame {
+          width: 100%,
+          height: 54px,
+          layout: {
+            stack: {direction: .column, justify-content: .center, item-gap: 5px}
+          },
+          fill: t.colors.accent-tint,
+          border: {color: t.colors.border, sides: .bottom},
+          overflow: .clip,
+          padding: [0px, 14px],
+          children: [bar, title, meta],
+
+          bar = frame {
+            left: 0px,
+            top: 0px,
+            width: 3px,
+            height: 100%,
+            ignore-stack: .true,
+            fill: t.colors.accent
+          }
+
+          title = text {
+            width: 100%,
+            height: 16px,
+            fill: t.colors.text-primary,
+            contents: "Reopen cleanly closed WAL databases from Finder",
+            font-size: 13,
+            font-style: "Semibold"
+          }
+
+          meta = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, src, proj, branch, gap, msgs, time],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-1,
+              corner-radius: 3px
+            }
+
+            src = text {
+              fill: t.colors.text-muted,
+              contents: "claude",
+              font-size: 11,
+              font-style: "Medium"
+            }
+
+            proj = text {
+              fill: t.colors.text-muted,
+              contents: "· obelisk",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            branch = text {
+              fill: t.colors.text-muted,
+              contents: "zig-nanoui",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+
+            gap = frame {
+              width: 100%,
+              height: 1px
+            }
+
+            msgs = text {
+              fill: t.colors.text-muted,
+              contents: "214 msgs",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "Dec 19 13:49",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+
+        r1 = frame {
+          width: 100%,
+          height: 54px,
+          layout: {
+            stack: {direction: .column, justify-content: .center, item-gap: 5px}
+          },
+          border: {color: t.colors.border, sides: .bottom},
+          overflow: .clip,
+          padding: [0px, 14px],
+          children: [title, meta],
+
+          title = text {
+            width: 100%,
+            height: 16px,
+            fill: t.colors.text-primary,
+            contents: "Match schema.sql columns in WAL benchmark seed",
+            font-size: 13,
+            font-style: "Medium"
+          }
+
+          meta = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, src, proj, branch, gap, msgs, time],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-1,
+              corner-radius: 3px
+            }
+
+            src = text {
+              fill: t.colors.text-muted,
+              contents: "claude",
+              font-size: 11,
+              font-style: "Medium"
+            }
+
+            proj = text {
+              fill: t.colors.text-muted,
+              contents: "· obelisk",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            branch = text {
+              fill: t.colors.text-muted,
+              contents: "zig-nanoui",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+
+            gap = frame {
+              width: 100%,
+              height: 1px
+            }
+
+            msgs = text {
+              fill: t.colors.text-muted,
+              contents: "88 msgs",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "Dec 19 11:02",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+
+        r2 = frame {
+          width: 100%,
+          height: 54px,
+          layout: {
+            stack: {direction: .column, justify-content: .center, item-gap: 5px}
+          },
+          border: {color: t.colors.border, sides: .bottom},
+          overflow: .clip,
+          padding: [0px, 14px],
+          children: [title, meta],
+
+          title = text {
+            width: 100%,
+            height: 16px,
+            fill: t.colors.text-primary,
+            contents: "Index equivalent archived Codex roots once",
+            font-size: 13,
+            font-style: "Medium"
+          }
+
+          meta = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, src, proj, branch, gap, msgs, time],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-2,
+              corner-radius: 3px
+            }
+
+            src = text {
+              fill: t.colors.text-muted,
+              contents: "codex",
+              font-size: 11,
+              font-style: "Medium"
+            }
+
+            proj = text {
+              fill: t.colors.text-muted,
+              contents: "· obelisk",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            branch = text {
+              fill: t.colors.text-muted,
+              contents: "fix/codex-roots",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+
+            gap = frame {
+              width: 100%,
+              height: 1px
+            }
+
+            msgs = text {
+              fill: t.colors.text-muted,
+              contents: "156 msgs",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "Dec 18 22:17",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+
+        r3 = frame {
+          width: 100%,
+          height: 54px,
+          layout: {
+            stack: {direction: .column, justify-content: .center, item-gap: 5px}
+          },
+          border: {color: t.colors.border, sides: .bottom},
+          overflow: .clip,
+          padding: [0px, 14px],
+          children: [title, meta],
+
+          title = text {
+            width: 100%,
+            height: 16px,
+            fill: t.colors.text-primary,
+            contents: "Verify macOS 15 arm64 Obelisk.app in CI",
+            font-size: 13,
+            font-style: "Medium"
+          }
+
+          meta = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, src, proj, branch, gap, msgs, time],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-1,
+              corner-radius: 3px
+            }
+
+            src = text {
+              fill: t.colors.text-muted,
+              contents: "claude",
+              font-size: 11,
+              font-style: "Medium"
+            }
+
+            proj = text {
+              fill: t.colors.text-muted,
+              contents: "· obelisk",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            branch = text {
+              fill: t.colors.text-muted,
+              contents: "zig-nanoui",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+
+            gap = frame {
+              width: 100%,
+              height: 1px
+            }
+
+            msgs = text {
+              fill: t.colors.text-muted,
+              contents: "131 msgs",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "Dec 18 17:40",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+
+        r4 = frame {
+          width: 100%,
+          height: 54px,
+          layout: {
+            stack: {direction: .column, justify-content: .center, item-gap: 5px}
+          },
+          border: {color: t.colors.border, sides: .bottom},
+          overflow: .clip,
+          padding: [0px, 14px],
+          children: [title, meta],
+
+          title = text {
+            width: 100%,
+            height: 16px,
+            fill: t.colors.text-primary,
+            contents: "Bounded messages retrieval surface (ADR 0017)",
+            font-size: 13,
+            font-style: "Medium"
+          }
+
+          meta = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, src, proj, branch, gap, msgs, time],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-3,
+              corner-radius: 3px
+            }
+
+            src = text {
+              fill: t.colors.text-muted,
+              contents: "kiro",
+              font-size: 11,
+              font-style: "Medium"
+            }
+
+            proj = text {
+              fill: t.colors.text-muted,
+              contents: "· obelisk",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            branch = text {
+              fill: t.colors.text-muted,
+              contents: "main",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+
+            gap = frame {
+              width: 100%,
+              height: 1px
+            }
+
+            msgs = text {
+              fill: t.colors.text-muted,
+              contents: "302 msgs",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "Dec 17 09:25",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+
+        r5 = frame {
+          width: 100%,
+          height: 54px,
+          layout: {
+            stack: {direction: .column, justify-content: .center, item-gap: 5px}
+          },
+          border: {color: t.colors.border, sides: .bottom},
+          overflow: .clip,
+          padding: [0px, 14px],
+          children: [title, meta],
+
+          title = text {
+            width: 100%,
+            height: 16px,
+            fill: t.colors.text-primary,
+            contents: "Virtualized list row height drift in nanoui",
+            font-size: 13,
+            font-style: "Medium"
+          }
+
+          meta = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, src, proj, branch, gap, msgs, time],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-5,
+              corner-radius: 3px
+            }
+
+            src = text {
+              fill: t.colors.text-muted,
+              contents: "pi",
+              font-size: 11,
+              font-style: "Medium"
+            }
+
+            proj = text {
+              fill: t.colors.text-muted,
+              contents: "· nanoui",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            branch = text {
+              fill: t.colors.text-muted,
+              contents: "list-fix",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+
+            gap = frame {
+              width: 100%,
+              height: 1px
+            }
+
+            msgs = text {
+              fill: t.colors.text-muted,
+              contents: "47 msgs",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "Dec 16 20:11",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+
+        r6 = frame {
+          width: 100%,
+          height: 54px,
+          layout: {
+            stack: {direction: .column, justify-content: .center, item-gap: 5px}
+          },
+          border: {color: t.colors.border, sides: .bottom},
+          overflow: .clip,
+          padding: [0px, 14px],
+          children: [title, meta],
+
+          title = text {
+            width: 100%,
+            height: 16px,
+            fill: t.colors.text-primary,
+            contents: "Sparkle appcast signing for desktop updates",
+            font-size: 13,
+            font-style: "Medium"
+          }
+
+          meta = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, src, proj, branch, gap, msgs, time],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-2,
+              corner-radius: 3px
+            }
+
+            src = text {
+              fill: t.colors.text-muted,
+              contents: "codex",
+              font-size: 11,
+              font-style: "Medium"
+            }
+
+            proj = text {
+              fill: t.colors.text-muted,
+              contents: "· obelisk",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            branch = text {
+              fill: t.colors.text-muted,
+              contents: "desktop-update",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+
+            gap = frame {
+              width: 100%,
+              height: 1px
+            }
+
+            msgs = text {
+              fill: t.colors.text-muted,
+              contents: "96 msgs",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "Dec 16 14:03",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+
+        r7 = frame {
+          width: 100%,
+          height: 54px,
+          layout: {
+            stack: {direction: .column, justify-content: .center, item-gap: 5px}
+          },
+          border: {color: t.colors.border, sides: .bottom},
+          overflow: .clip,
+          padding: [0px, 14px],
+          children: [title, meta],
+
+          title = text {
+            width: 100%,
+            height: 16px,
+            fill: t.colors.text-primary,
+            contents: "DSH plugin retrieval contract review",
+            font-size: 13,
+            font-style: "Medium"
+          }
+
+          meta = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, src, proj, branch, gap, msgs, time],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-4,
+              corner-radius: 3px
+            }
+
+            src = text {
+              fill: t.colors.text-muted,
+              contents: "omp",
+              font-size: 11,
+              font-style: "Medium"
+            }
+
+            proj = text {
+              fill: t.colors.text-muted,
+              contents: "· dsh",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            branch = text {
+              fill: t.colors.text-muted,
+              contents: "main",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+
+            gap = frame {
+              width: 100%,
+              height: 1px
+            }
+
+            msgs = text {
+              fill: t.colors.text-muted,
+              contents: "64 msgs",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "Dec 15 10:48",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+
+        r8 = frame {
+          width: 100%,
+          height: 54px,
+          layout: {
+            stack: {direction: .column, justify-content: .center, item-gap: 5px}
+          },
+          border: {color: t.colors.border, sides: .bottom},
+          overflow: .clip,
+          padding: [0px, 14px],
+          children: [title, meta],
+
+          title = text {
+            width: 100%,
+            height: 16px,
+            fill: t.colors.text-primary,
+            contents: "Stage 1 Zig + NanoUI read-only WAL viewer",
+            font-size: 13,
+            font-style: "Medium"
+          }
+
+          meta = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, src, proj, branch, gap, msgs, time],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-1,
+              corner-radius: 3px
+            }
+
+            src = text {
+              fill: t.colors.text-muted,
+              contents: "claude",
+              font-size: 11,
+              font-style: "Medium"
+            }
+
+            proj = text {
+              fill: t.colors.text-muted,
+              contents: "· obelisk",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            branch = text {
+              fill: t.colors.text-muted,
+              contents: "zig-nanoui",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+
+            gap = frame {
+              width: 100%,
+              height: 1px
+            }
+
+            msgs = text {
+              fill: t.colors.text-muted,
+              contents: "517 msgs",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "Dec 14 23:59",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+
+        r9 = frame {
+          width: 100%,
+          height: 54px,
+          layout: {
+            stack: {direction: .column, justify-content: .center, item-gap: 5px}
+          },
+          border: {color: t.colors.border, sides: .bottom},
+          overflow: .clip,
+          padding: [0px, 14px],
+          children: [title, meta],
+
+          title = text {
+            width: 100%,
+            height: 16px,
+            fill: t.colors.text-primary,
+            contents: "Wire kiro provider into the transcript seam",
+            font-size: 13,
+            font-style: "Medium"
+          }
+
+          meta = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, src, proj, branch, gap, msgs, time],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-3,
+              corner-radius: 3px
+            }
+
+            src = text {
+              fill: t.colors.text-muted,
+              contents: "kiro",
+              font-size: 11,
+              font-style: "Medium"
+            }
+
+            proj = text {
+              fill: t.colors.text-muted,
+              contents: "· obelisk",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            branch = text {
+              fill: t.colors.text-muted,
+              contents: "main",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+
+            gap = frame {
+              width: 100%,
+              height: 1px
+            }
+
+            msgs = text {
+              fill: t.colors.text-muted,
+              contents: "173 msgs",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "Dec 13 18:20",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+
+        r10 = frame {
+          width: 100%,
+          height: 54px,
+          layout: {
+            stack: {direction: .column, justify-content: .center, item-gap: 5px}
+          },
+          border: {color: t.colors.border, sides: .bottom},
+          overflow: .clip,
+          padding: [0px, 14px],
+          children: [title, meta],
+
+          title = text {
+            width: 100%,
+            height: 16px,
+            fill: t.colors.text-primary,
+            contents: "Tune FTS5 ranking for memory search",
+            font-size: 13,
+            font-style: "Medium"
+          }
+
+          meta = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, src, proj, branch, gap, msgs, time],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-2,
+              corner-radius: 3px
+            }
+
+            src = text {
+              fill: t.colors.text-muted,
+              contents: "codex",
+              font-size: 11,
+              font-style: "Medium"
+            }
+
+            proj = text {
+              fill: t.colors.text-muted,
+              contents: "· obelisk",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            branch = text {
+              fill: t.colors.text-muted,
+              contents: "fts-rank",
+              font-size: 10.5,
+              font-family: "SF Mono",
+              font-style: "Regular"
+            }
+
+            gap = frame {
+              width: 100%,
+              height: 1px
+            }
+
+            msgs = text {
+              fill: t.colors.text-muted,
+              contents: "109 msgs",
+              font-size: 11,
+              font-style: "Regular"
+            }
+
+            time = text {
+              fill: t.colors.text-muted,
+              contents: "Dec 12 09:31",
+              font-size: 10.5,
+              font-style: "Regular"
+            }
+          }
+        }
+      }
+
+      pager = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        fill: t.colors.surface,
+        border: {color: t.colors.border, sides: .top},
+        padding: [7px, 12px],
+        children: [range, gap, prev, next],
+
+        range = text {
+          fill: t.colors.text-muted,
+          contents: "1–100 of 1284",
+          font-size: 11.5,
+          font-style: "Regular"
+        }
+
+        gap = frame {
+          width: 100%,
+          height: 1px
+        }
+
+        prev = frame : ui.button {
+          label {
+            contents: "Prev"
+          }
+        }
+
+        next = frame : ui.button {
+          label {
+            contents: "Next"
+          }
+        }
+      }
+    }
+
+    detail = frame {
+      width: 100%,
+      height: 100%,
+      layout: {stack: {direction: .column}},
+      overflow: .clip,
+      children: [header, timeline],
+
+      header = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 6px}},
+        fill: t.colors.canvas,
+        border: {color: t.colors.border, sides: .bottom},
+        padding: [16px, 28px, 12px],
+        children: [titleRow, metaRow],
+
+        titleRow = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 12px}},
+          children: [title, gap, copyId],
+
+          title = text {
+            fill: t.colors.text-primary,
+            contents: "Reopen cleanly closed WAL databases from Finder",
+            font-size: 18,
+            font-style: "Semibold"
+          }
+
+          gap = frame {
+            width: 100%,
+            height: 1px
+          }
+
+          copyId = frame : ui.button {
+            label {
+              contents: "Copy ID"
+            }
+          }
+        }
+
+        metaRow = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [src, proj, branch, span, turns, subs, wf, gap, view],
+
+          src = frame {
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [dot, l],
+
+            dot = frame {
+              width: 6px,
+              height: 6px,
+              fill: t.colors.source-1,
+              corner-radius: 3px
+            }
+
+            l = text {
+              fill: t.colors.text-primary,
+              contents: "claude",
+              font-size: 12,
+              font-style: "Medium"
+            }
+          }
+
+          proj = text {
+            fill: t.colors.text-primary,
+            contents: "· obelisk",
+            font-size: 12,
+            font-style: "Medium"
+          }
+
+          branch = text {
+            fill: t.colors.text-muted,
+            contents: "zig-nanoui",
+            font-size: 11.5,
+            font-family: "SF Mono",
+            font-style: "Regular"
+          }
+
+          span = text {
+            fill: t.colors.text-muted,
+            contents: "· Dec 19 12:31 → 13:49",
+            font-size: 12,
+            font-style: "Regular"
+          }
+
+          turns = text {
+            fill: t.colors.text-muted,
+            contents: "· 214 turns",
+            font-size: 12,
+            font-style: "Regular"
+          }
+
+          subs = text {
+            fill: t.colors.text-muted,
+            contents: "· 3 subagents",
+            font-size: 12,
+            font-style: "Regular"
+          }
+
+          wf = text {
+            fill: t.colors.text-muted,
+            contents: "· 1 workflow",
+            font-size: 12,
+            font-style: "Regular"
+          }
+
+          gap = frame {
+            width: 100%,
+            height: 1px
+          }
+
+          view = text {
+            fill: t.colors.text-muted,
+            contents: "7c2e91a4-0b3f…a41d09e6c5f2",
+            font-size: 11,
+            font-family: "SF Mono",
+            font-style: "Regular"
+          }
+        }
+      }
+
+      timeline = frame {
+        width: 100%,
+        height: 100%,
+        layout: {stack: {direction: .column, item-gap: 26px}},
+        overflow: .clip,
+        padding: [22px, 36px, 0px],
+        children: [ex1, ex2, ex3],
+
+        ex1 = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 2px}},
+          border: {color: t.colors.border-strong, sides: .left},
+          children: [anchor, think, answer, edit, bash, sub],
+
+          anchor = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 6px}},
+            padding: [0px, 0px, 8px, 20px],
+            children: [node, meta, prompt],
+
+            node = frame {
+              left: -5px,
+              top: 5px,
+              width: 11px,
+              height: 11px,
+              ignore-stack: .true,
+              fill: t.colors.accent,
+              corner-radius: 6px
+            }
+
+            meta = frame {
+              width: 100%,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [who, num, time, gap, copy],
+
+              who = text {
+                fill: t.colors.text-primary,
+                contents: "You",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              num = text {
+                fill: t.colors.text-muted,
+                contents: "#41",
+                font-size: 11,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+
+              time = text {
+                fill: t.colors.text-muted,
+                contents: "Dec 19 13:02",
+                font-size: 11,
+                font-style: "Regular"
+              }
+
+              gap = frame {
+                width: 100%,
+                height: 1px
+              }
+
+              copy = frame : ui.buttonGhost {
+                label {
+                  contents: "Copy"
+                }
+              }
+            }
+
+            prompt = text {
+              width: 100%,
+              fill: t.colors.text-primary,
+              contents: "The viewer shows \"No Index DB\" when launched from Finder even though ~/.obelisk/obelisk.sqlite exists. It works from the terminal. Find out why and fix it without taking a write lock.",
+              font-size: 15,
+              font-style: "Medium"
+            }
+          }
+
+          think = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            padding: [0px, 0px, 0px, 20px],
+            children: [node, head],
+
+            node = frame {
+              left: -3px,
+              top: 9px,
+              width: 7px,
+              height: 7px,
+              ignore-stack: .true,
+              fill: t.colors.canvas,
+              border: t.colors.text-muted,
+              corner-radius: 4px
+            }
+
+            head = frame {
+              width: 100%,
+              height: 26px,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [caret, label, body, trail],
+
+              caret = text {
+                width: 10px,
+                fill: t.colors.text-muted,
+                contents: "▸",
+                font-size: 11,
+                font-style: "Bold"
+              }
+
+              label = text {
+                width: 62px,
+                fill: t.colors.text-primary,
+                contents: "Thinking",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              body = text {
+                width: 100%,
+                height: 16px,
+                fill: t.colors.text-muted,
+                contents: "No shell environment, so the cleanly closed database has no -wal",
+                font-size: 12,
+                font-style: "Regular"
+              }
+
+              trail = text {
+                fill: t.colors.text-muted,
+                contents: "23 lines · 1840 chars",
+                font-size: 11,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+            }
+          }
+
+          answer = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            padding: [0px, 0px, 4px, 20px],
+            children: [node, head, text1],
+
+            node = frame {
+              left: -3px,
+              top: 9px,
+              width: 7px,
+              height: 7px,
+              ignore-stack: .true,
+              fill: t.colors.text-muted,
+              corner-radius: 4px
+            }
+
+            head = frame {
+              width: 100%,
+              height: 26px,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [caret, label, model, gap, time, num, copy],
+
+              caret = text {
+                width: 10px,
+                fill: t.colors.text-muted,
+                contents: "▾",
+                font-size: 11,
+                font-style: "Bold"
+              }
+
+              label = text {
+                width: 62px,
+                fill: t.colors.text-primary,
+                contents: "Answer",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              model = text {
+                fill: t.colors.text-muted,
+                contents: "claude-fable-5-2 · 48.2s · 18204 in / 2311 out",
+                font-size: 11,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+
+              gap = frame {
+                width: 100%,
+                height: 1px
+              }
+
+              time = text {
+                fill: t.colors.text-muted,
+                contents: "Dec 19 13:03",
+                font-size: 11,
+                font-style: "Regular"
+              }
+
+              num = text {
+                fill: t.colors.text-muted,
+                contents: "#42",
+                font-size: 11,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+
+              copy = frame : ui.buttonGhost {
+                label {
+                  contents: "Copy"
+                }
+              }
+            }
+
+            text1 = text {
+              width: 100%,
+              fill: t.colors.text-primary,
+              contents: "Finder launches the app with no shell environment and a cleanly closed database has no -wal file, so the read-only WAL open failed and the viewer fell back to \"No Index DB\". I reopen such databases immutable and resolve the obelisk binary from well-known install paths.",
+              font-size: 13.5,
+              font-style: "Regular"
+            }
+          }
+
+          edit = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            padding: [0px, 0px, 0px, 20px],
+            children: [node, head, diff],
+
+            node = frame {
+              left: -3px,
+              top: 9px,
+              width: 7px,
+              height: 7px,
+              ignore-stack: .true,
+              fill: t.colors.accent-bright,
+              corner-radius: 2px
+            }
+
+            head = frame {
+              width: 100%,
+              height: 26px,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [caret, label, body, trail],
+
+              caret = text {
+                width: 10px,
+                fill: t.colors.text-muted,
+                contents: "▾",
+                font-size: 11,
+                font-style: "Bold"
+              }
+
+              label = text {
+                width: 62px,
+                fill: t.colors.text-primary,
+                contents: "Edit",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              body = text {
+                width: 100%,
+                height: 15px,
+                fill: t.colors.text-primary,
+                contents: "native/zig-nanoui/src/store.zig",
+                font-size: 12,
+                font-family: "SF Mono",
+                font-style: "Medium"
+              }
+
+              trail = frame {
+                layout: {stack: {align-items: .center, item-gap: 8px}},
+                children: [add, del, ok],
+
+                add = text {
+                  fill: t.colors.diff-add-fg,
+                  contents: "+4",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Semibold"
+                }
+
+                del = text {
+                  fill: t.colors.diff-del-fg,
+                  contents: "−1",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Semibold"
+                }
+
+                ok = text {
+                  fill: t.colors.diff-add-fg,
+                  contents: "✓ OK",
+                  font-size: 11.5,
+                  font-style: "Semibold"
+                }
+              }
+            }
+
+            diff = frame {
+              width: 100%,
+              layout: {stack: {direction: .column}},
+              fill: t.colors.code-bg,
+              border: t.colors.border,
+              corner-radius: 6px,
+              overflow: .clip,
+              padding: [3px, 0px],
+              children: [dl0, dl1, dl2, dl3, dl4, dl5, dl6],
+
+              dl0 = frame {
+                width: 100%,
+                layout: {stack: {item-gap: 6px}},
+                padding: [1.5px, 8px],
+                children: [old, nw, sign, code],
+
+                old = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "412",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                nw = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "412",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                sign = text {
+                  width: 8px,
+                  fill: t.colors.text-primary,
+                  contents: " ",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Semibold"
+                }
+
+                code = text {
+                  fill: t.colors.text-primary,
+                  contents: "    const flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX;",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Regular"
+                }
+              }
+
+              dl1 = frame {
+                width: 100%,
+                layout: {stack: {item-gap: 6px}},
+                fill: t.colors.diff-del-bg,
+                padding: [1.5px, 8px],
+                children: [old, nw, sign, code],
+
+                old = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "413",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                nw = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                sign = text {
+                  width: 8px,
+                  fill: t.colors.diff-del-fg,
+                  contents: "−",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Semibold"
+                }
+
+                code = text {
+                  fill: t.colors.diff-del-fg,
+                  contents: "    if (walMissing(path)) return error.WalUnavailable;",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Regular"
+                }
+              }
+
+              dl2 = frame {
+                width: 100%,
+                layout: {stack: {item-gap: 6px}},
+                fill: t.colors.diff-add-bg,
+                padding: [1.5px, 8px],
+                children: [old, nw, sign, code],
+
+                old = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                nw = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "413",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                sign = text {
+                  width: 8px,
+                  fill: t.colors.diff-add-fg,
+                  contents: "+",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Semibold"
+                }
+
+                code = text {
+                  fill: t.colors.diff-add-fg,
+                  contents: "    if (walMissing(path)) {",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Regular"
+                }
+              }
+
+              dl3 = frame {
+                width: 100%,
+                layout: {stack: {item-gap: 6px}},
+                fill: t.colors.diff-add-bg,
+                padding: [1.5px, 8px],
+                children: [old, nw, sign, code],
+
+                old = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                nw = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "414",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                sign = text {
+                  width: 8px,
+                  fill: t.colors.diff-add-fg,
+                  contents: "+",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Semibold"
+                }
+
+                code = text {
+                  fill: t.colors.diff-add-fg,
+                  contents: "        // Cleanly closed: SQLite removed -wal/-shm; reopen immutable.",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Regular"
+                }
+              }
+
+              dl4 = frame {
+                width: 100%,
+                layout: {stack: {item-gap: 6px}},
+                fill: t.colors.diff-add-bg,
+                padding: [1.5px, 8px],
+                children: [old, nw, sign, code],
+
+                old = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                nw = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "415",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                sign = text {
+                  width: 8px,
+                  fill: t.colors.diff-add-fg,
+                  contents: "+",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Semibold"
+                }
+
+                code = text {
+                  fill: t.colors.diff-add-fg,
+                  contents: "        return openImmutable(path, flags);",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Regular"
+                }
+              }
+
+              dl5 = frame {
+                width: 100%,
+                layout: {stack: {item-gap: 6px}},
+                fill: t.colors.diff-add-bg,
+                padding: [1.5px, 8px],
+                children: [old, nw, sign, code],
+
+                old = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                nw = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "416",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                sign = text {
+                  width: 8px,
+                  fill: t.colors.diff-add-fg,
+                  contents: "+",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Semibold"
+                }
+
+                code = text {
+                  fill: t.colors.diff-add-fg,
+                  contents: "    }",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Regular"
+                }
+              }
+
+              dl6 = frame {
+                width: 100%,
+                layout: {stack: {item-gap: 6px}},
+                padding: [1.5px, 8px],
+                children: [old, nw, sign, code],
+
+                old = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "414",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                nw = text {
+                  width: 28px,
+                  fill: t.colors.text-muted,
+                  contents: "417",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular",
+                  align: .right
+                }
+
+                sign = text {
+                  width: 8px,
+                  fill: t.colors.text-primary,
+                  contents: " ",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Semibold"
+                }
+
+                code = text {
+                  fill: t.colors.text-primary,
+                  contents: "    return openWal(path, flags);",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Regular"
+                }
+              }
+            }
+          }
+
+          bash = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            padding: [0px, 0px, 0px, 20px],
+            children: [node, head],
+
+            node = frame {
+              left: -3px,
+              top: 9px,
+              width: 7px,
+              height: 7px,
+              ignore-stack: .true,
+              fill: t.colors.canvas,
+              border: t.colors.text-muted,
+              corner-radius: 2px
+            }
+
+            head = frame {
+              width: 100%,
+              height: 26px,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [caret, label, body, trail],
+
+              caret = text {
+                width: 10px,
+                fill: t.colors.text-muted,
+                contents: "▸",
+                font-size: 11,
+                font-style: "Bold"
+              }
+
+              label = text {
+                width: 62px,
+                fill: t.colors.text-primary,
+                contents: "Bash",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              body = text {
+                width: 100%,
+                height: 15px,
+                fill: t.colors.text-muted,
+                contents: "zig build test --summary all",
+                font-size: 11.5,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+
+              trail = text {
+                fill: t.colors.diff-add-fg,
+                contents: "✓ OK",
+                font-size: 11.5,
+                font-style: "Semibold"
+              }
+            }
+          }
+
+          sub = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            padding: [0px, 0px, 0px, 20px],
+            children: [node, head],
+
+            node = frame {
+              left: -3px,
+              top: 9px,
+              width: 7px,
+              height: 7px,
+              ignore-stack: .true,
+              fill: t.colors.canvas,
+              border: t.colors.accent-bright,
+              corner-radius: 4px
+            }
+
+            head = frame {
+              width: 100%,
+              height: 26px,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [caret, label, body, trail],
+
+              caret = text {
+                width: 10px,
+                fill: t.colors.text-muted,
+                contents: "▸",
+                font-size: 11,
+                font-style: "Bold"
+              }
+
+              label = text {
+                width: 62px,
+                fill: t.colors.text-primary,
+                contents: "Subagent",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              body = frame {
+                width: 100%,
+                layout: {stack: {align-items: .center, item-gap: 8px}},
+                children: [kind, aid, desc],
+
+                kind = text {
+                  fill: t.colors.text-primary,
+                  contents: "Explore",
+                  font-size: 12,
+                  font-style: "Semibold"
+                }
+
+                aid = text {
+                  fill: t.colors.text-muted,
+                  contents: "a41f…9c02",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular"
+                }
+
+                desc = text {
+                  width: 100%,
+                  height: 16px,
+                  fill: t.colors.text-muted,
+                  contents: "Find where the obelisk binary path is resolved",
+                  font-size: 12,
+                  font-style: "Regular"
+                }
+              }
+
+              trail = frame {
+                layout: {stack: {align-items: .center, item-gap: 8px}},
+                children: [dur, inspect],
+
+                dur = text {
+                  fill: t.colors.text-muted,
+                  contents: "1m 12s · 41250 tok",
+                  font-size: 11,
+                  font-family: "SF Mono",
+                  font-style: "Regular"
+                }
+
+                inspect = frame : ui.button {
+                  label {
+                    contents: "Inspect ↵"
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        ex2 = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 2px}},
+          border: {color: t.colors.border-strong, sides: .left},
+          children: [anchor, think, answer, edit, bash],
+
+          anchor = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 6px}},
+            padding: [0px, 0px, 8px, 20px],
+            children: [node, meta, prompt],
+
+            node = frame {
+              left: -5px,
+              top: 5px,
+              width: 11px,
+              height: 11px,
+              ignore-stack: .true,
+              fill: t.colors.accent,
+              corner-radius: 6px
+            }
+
+            meta = frame {
+              width: 100%,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [who, num, time, gap, copy],
+
+              who = text {
+                fill: t.colors.text-primary,
+                contents: "You",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              num = text {
+                fill: t.colors.text-muted,
+                contents: "#43",
+                font-size: 11,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+
+              time = text {
+                fill: t.colors.text-muted,
+                contents: "Dec 19 13:21",
+                font-size: 11,
+                font-style: "Regular"
+              }
+
+              gap = frame {
+                width: 100%,
+                height: 1px
+              }
+
+              copy = frame : ui.buttonGhost {
+                label {
+                  contents: "Copy"
+                }
+              }
+            }
+
+            prompt = text {
+              width: 100%,
+              fill: t.colors.text-primary,
+              contents: "Add a regression test for the cleanly closed case, and check the Finder path fallback too.",
+              font-size: 14.5,
+              font-style: "Medium"
+            }
+          }
+
+          think = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            padding: [0px, 0px, 0px, 20px],
+            children: [node, head],
+
+            node = frame {
+              left: -3px,
+              top: 9px,
+              width: 7px,
+              height: 7px,
+              ignore-stack: .true,
+              fill: t.colors.canvas,
+              border: t.colors.text-muted,
+              corner-radius: 4px
+            }
+
+            head = frame {
+              width: 100%,
+              height: 26px,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [caret, label, body, trail],
+
+              caret = text {
+                width: 10px,
+                fill: t.colors.text-muted,
+                contents: "▸",
+                font-size: 11,
+                font-style: "Bold"
+              }
+
+              label = text {
+                width: 62px,
+                fill: t.colors.text-primary,
+                contents: "Thinking",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              body = text {
+                width: 100%,
+                height: 16px,
+                fill: t.colors.text-muted,
+                contents: "Fixture must close the database after a checkpoint, no -wal left",
+                font-size: 12,
+                font-style: "Regular"
+              }
+
+              trail = text {
+                fill: t.colors.text-muted,
+                contents: "9 lines · 612 chars",
+                font-size: 11,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+            }
+          }
+
+          answer = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            padding: [0px, 0px, 0px, 20px],
+            children: [node, head],
+
+            node = frame {
+              left: -3px,
+              top: 9px,
+              width: 7px,
+              height: 7px,
+              ignore-stack: .true,
+              fill: t.colors.text-muted,
+              corner-radius: 4px
+            }
+
+            head = frame {
+              width: 100%,
+              height: 26px,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [caret, label, body, trail],
+
+              caret = text {
+                width: 10px,
+                fill: t.colors.text-muted,
+                contents: "▸",
+                font-size: 11,
+                font-style: "Bold"
+              }
+
+              label = text {
+                width: 62px,
+                fill: t.colors.text-primary,
+                contents: "Answer",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              body = text {
+                width: 100%,
+                height: 16px,
+                fill: t.colors.text-muted,
+                contents: "Added a checkpointed, closed fixture and asserted a read-only open.",
+                font-size: 12,
+                font-style: "Regular"
+              }
+
+              trail = text {
+                fill: t.colors.text-muted,
+                contents: "#44",
+                font-size: 11,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+            }
+          }
+
+          edit = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            padding: [0px, 0px, 0px, 20px],
+            children: [node, head],
+
+            node = frame {
+              left: -3px,
+              top: 9px,
+              width: 7px,
+              height: 7px,
+              ignore-stack: .true,
+              fill: t.colors.accent-bright,
+              corner-radius: 2px
+            }
+
+            head = frame {
+              width: 100%,
+              height: 26px,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [caret, label, body, trail],
+
+              caret = text {
+                width: 10px,
+                fill: t.colors.text-muted,
+                contents: "▸",
+                font-size: 11,
+                font-style: "Bold"
+              }
+
+              label = text {
+                width: 62px,
+                fill: t.colors.text-primary,
+                contents: "Edit",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              body = text {
+                width: 100%,
+                height: 15px,
+                fill: t.colors.text-muted,
+                contents: "native/zig-nanoui/src/store_test.zig",
+                font-size: 11.5,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+
+              trail = frame {
+                layout: {stack: {align-items: .center, item-gap: 8px}},
+                children: [add, del, ok],
+
+                add = text {
+                  fill: t.colors.diff-add-fg,
+                  contents: "+18",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Semibold"
+                }
+
+                del = text {
+                  fill: t.colors.diff-del-fg,
+                  contents: "−0",
+                  font-size: 11.5,
+                  font-family: "SF Mono",
+                  font-style: "Semibold"
+                }
+
+                ok = text {
+                  fill: t.colors.diff-add-fg,
+                  contents: "✓ OK",
+                  font-size: 11.5,
+                  font-style: "Semibold"
+                }
+              }
+            }
+          }
+
+          bash = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            padding: [0px, 0px, 0px, 20px],
+            children: [node, head],
+
+            node = frame {
+              left: -3px,
+              top: 9px,
+              width: 7px,
+              height: 7px,
+              ignore-stack: .true,
+              fill: t.colors.canvas,
+              border: t.colors.text-muted,
+              corner-radius: 2px
+            }
+
+            head = frame {
+              width: 100%,
+              height: 26px,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [caret, label, body, trail],
+
+              caret = text {
+                width: 10px,
+                fill: t.colors.text-muted,
+                contents: "▸",
+                font-size: 11,
+                font-style: "Bold"
+              }
+
+              label = text {
+                width: 62px,
+                fill: t.colors.text-primary,
+                contents: "Bash",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              body = text {
+                width: 100%,
+                height: 15px,
+                fill: t.colors.text-muted,
+                contents: "zig build test --summary all",
+                font-size: 11.5,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+
+              trail = text {
+                fill: t.colors.diff-add-fg,
+                contents: "✓ OK",
+                font-size: 11.5,
+                font-style: "Semibold"
+              }
+            }
+          }
+        }
+
+        ex3 = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 2px}},
+          border: {color: t.colors.border-strong, sides: .left},
+          children: [anchor, answer],
+
+          anchor = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 6px}},
+            padding: [0px, 0px, 8px, 20px],
+            children: [node, meta, prompt],
+
+            node = frame {
+              left: -5px,
+              top: 5px,
+              width: 11px,
+              height: 11px,
+              ignore-stack: .true,
+              fill: t.colors.accent,
+              corner-radius: 6px
+            }
+
+            meta = frame {
+              width: 100%,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [who, num, time, gap, copy],
+
+              who = text {
+                fill: t.colors.text-primary,
+                contents: "You",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              num = text {
+                fill: t.colors.text-muted,
+                contents: "#45",
+                font-size: 11,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+
+              time = text {
+                fill: t.colors.text-muted,
+                contents: "Dec 19 13:38",
+                font-size: 11,
+                font-style: "Regular"
+              }
+
+              gap = frame {
+                width: 100%,
+                height: 1px
+              }
+
+              copy = frame : ui.buttonGhost {
+                label {
+                  contents: "Copy"
+                }
+              }
+            }
+
+            prompt = text {
+              width: 100%,
+              fill: t.colors.text-primary,
+              contents: "Does the Sparkle updater still find the bundle when the app is launched from Finder?",
+              font-size: 14.5,
+              font-style: "Medium"
+            }
+          }
+
+          answer = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            padding: [0px, 0px, 0px, 20px],
+            children: [node, head],
+
+            node = frame {
+              left: -3px,
+              top: 9px,
+              width: 7px,
+              height: 7px,
+              ignore-stack: .true,
+              fill: t.colors.text-muted,
+              corner-radius: 4px
+            }
+
+            head = frame {
+              width: 100%,
+              height: 26px,
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [caret, label, body, trail],
+
+              caret = text {
+                width: 10px,
+                fill: t.colors.text-muted,
+                contents: "▸",
+                font-size: 11,
+                font-style: "Bold"
+              }
+
+              label = text {
+                width: 62px,
+                fill: t.colors.text-primary,
+                contents: "Answer",
+                font-size: 12.5,
+                font-style: "Semibold"
+              }
+
+              body = text {
+                width: 100%,
+                height: 16px,
+                fill: t.colors.text-muted,
+                contents: "Yes: the updater resolves the bundle path from NSBundle, not the environment.",
+                font-size: 12,
+                font-style: "Regular"
+              }
+
+              trail = text {
+                fill: t.colors.text-muted,
+                contents: "#46",
+                font-size: 11,
+                font-family: "SF Mono",
+                font-style: "Regular"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

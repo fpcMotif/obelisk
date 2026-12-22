@@ -1,0 +1,36 @@
+import "./colors.elyx" as base
+
+@context(palette="stage1", appearance="light")
+file {}
+
+// Stage 1 palette at commit 020d311 (light_palette).
+export stage1LightColors = tokens : base.colors {
+  board: #e4e6ee,
+  canvas: #f6f7fb,
+  sidebar: #edeff6,
+  surface: .white,
+  elevated: #f3f5fa,
+  elevated-hover: #e7eaf3,
+  code-bg: #f0f2f8,
+  border: #d8dce8,
+  border-strong: #bec4d6,
+  text-primary: #141724,
+  text-muted: #555c72,
+  accent: #6d28d9,
+  accent-bright: #7c3aed,
+  accent-tint: #ede9fe,
+  on-accent: .white,
+  diff-add-fg: #047857,
+  diff-add-bg: #e6f7f0,
+  diff-del-fg: #b91c1c,
+  diff-del-bg: #fdecec,
+  warning: #b45309,
+  warning-bg: #fef3c7,
+  info: #1d4ed8,
+  source-1: #6d28d9,
+  source-2: #0369a1,
+  source-3: #047857,
+  source-4: #b45309,
+  source-5: #be185d,
+  source-6: #4338ca
+}

@@ -1,0 +1,1617 @@
+import "tokens/colors.elyx" as t
+import "components/controls.elyx" as ui
+import "components/sessions.elyx" as s
+
+@with-context(palette="ledger")
+sessionsThreeColumn = frame {
+  doc: "Three-column direction, superseded by the docket in screens/sessions.elyx: one claude session open at exchange #41, first edit expanded, 170 later turns paged.",
+  left: 0px,
+  top: 0px,
+  width: 1280px,
+  height: 800px,
+  layout: {stack: {}},
+  fill: t.colors.canvas,
+  overflow: .clip,
+  children: [sidebar, listCol, transcript],
+
+  sidebar = frame {
+    width: 200px,
+    height: 100%,
+    layout: {stack: {direction: .column, item-gap: 20px}},
+    fill: t.colors.sidebar,
+    border: {color: t.colors.border, sides: .right},
+    overflow: .clip,
+    padding: [16px, 8px],
+    children: [brand, workspaces, sources, projects, spacer, foot],
+
+    brand = frame {
+      width: 100%,
+      height: 24px,
+      layout: {stack: {align-items: .center, item-gap: 8px}},
+      padding: [0px, 8px],
+      children: [mark, name, gap, tag],
+
+      mark = frame {
+        width: 10px,
+        height: 10px,
+        fill: t.colors.text-primary,
+        corner-radius: 2px
+      }
+
+      name = text {
+        fill: t.colors.text-primary,
+        contents: "Obelisk",
+        font-size: 15,
+        font-style: "Semibold"
+      }
+
+      gap = frame {
+        width: 100%,
+        height: 1px
+      }
+
+      tag = frame : ui.badgeMuted {
+        label {
+          contents: "local"
+        }
+      }
+    }
+
+    workspaces = frame {
+      width: 100%,
+      layout: {stack: {direction: .column}},
+      children: [wsSessions, wsMemories, wsSettings],
+
+      wsSessions = frame : s.sidebarItemSelected {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.dot)],
+
+        count {
+          contents: "1,284"
+        }
+
+        label {
+          contents: "Sessions"
+        }
+      }
+
+      wsMemories = frame : s.sidebarItem {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.dot)],
+
+        key {
+          key {
+            contents: "2"
+          }
+        }
+
+        count {
+          contents: "37"
+        }
+
+        label {
+          contents: "Memories"
+        }
+      }
+
+      wsSettings = frame : s.sidebarItem {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.count), remove(s.sidebarItem.dot)],
+
+        key {
+          key {
+            contents: "3"
+          }
+        }
+
+        label {
+          contents: "Settings"
+        }
+      }
+    }
+
+    sources = frame {
+      width: 100%,
+      layout: {stack: {direction: .column}},
+      children: [head, s0, s1, s2, s3, s4, s5],
+
+      head = frame : s.sidebarCaption {
+        width: 100%,
+
+        label {
+          contents: "SOURCES"
+        }
+      }
+
+      s0 = frame : s.sidebarItemSelected {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.key)],
+
+        dot {
+          fill[0].color: t.colors.text-primary
+        }
+
+        count {
+          contents: "1,284"
+        }
+
+        label {
+          contents: "All sources"
+        }
+      }
+
+      s1 = frame : s.sidebarItem {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.key)]
+      }
+
+      s2 = frame : s.sidebarItem {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.key)],
+
+        dot {
+          fill[0].color: t.colors.source-2
+        }
+
+        count {
+          contents: "356"
+        }
+
+        label {
+          contents: "codex"
+        }
+      }
+
+      s3 = frame : s.sidebarItem {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.key)],
+
+        dot {
+          fill[0].color: t.colors.source-3
+        }
+
+        count {
+          contents: "201"
+        }
+
+        label {
+          contents: "kiro"
+        }
+      }
+
+      s4 = frame : s.sidebarItem {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.key)],
+
+        dot {
+          fill[0].color: t.colors.source-4
+        }
+
+        count {
+          contents: "148"
+        }
+
+        label {
+          contents: "omp"
+        }
+      }
+
+      s5 = frame : s.sidebarItem {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.key)],
+
+        dot {
+          fill[0].color: t.colors.source-5
+        }
+
+        count {
+          contents: "97"
+        }
+
+        label {
+          contents: "pi"
+        }
+      }
+    }
+
+    projects = frame {
+      width: 100%,
+      layout: {stack: {direction: .column}},
+      children: [head, p0, p1, p2, p3, p4],
+
+      head = frame : s.sidebarCaption {
+        width: 100%,
+
+        label {
+          contents: "PROJECTS"
+        }
+      }
+
+      p0 = frame : s.sidebarItemSelected {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.key)],
+
+        dot {
+          fill[0].color: opacity(t.colors.text-muted, 0%)
+        }
+
+        count {
+          contents: "1,284"
+        }
+
+        label {
+          contents: "All projects"
+        }
+      }
+
+      p1 = frame : s.sidebarItem {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.key)],
+
+        dot {
+          fill[0].color: opacity(t.colors.text-muted, 0%)
+        }
+
+        count {
+          contents: "702"
+        }
+
+        label {
+          contents: "obelisk"
+        }
+      }
+
+      p2 = frame : s.sidebarItem {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.key)],
+
+        dot {
+          fill[0].color: opacity(t.colors.text-muted, 0%)
+        }
+
+        count {
+          contents: "311"
+        }
+
+        label {
+          contents: "nanoui"
+        }
+      }
+
+      p3 = frame : s.sidebarItem {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.key)],
+
+        dot {
+          fill[0].color: opacity(t.colors.text-muted, 0%)
+        }
+
+        count {
+          contents: "164"
+        }
+
+        label {
+          contents: "dsh"
+        }
+      }
+
+      p4 = frame : s.sidebarItem {
+        width: 100%,
+        overrides: [remove(s.sidebarItem.key)],
+
+        dot {
+          fill[0].color: opacity(t.colors.text-muted, 0%)
+        }
+
+        count {
+          contents: "107"
+        }
+
+        label {
+          contents: "dotfiles"
+        }
+      }
+    }
+
+    spacer = frame {
+      width: 100%,
+      height: 100%
+    }
+
+    foot = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 8px}},
+      border: {color: t.colors.border, sides: .top},
+      padding: [12px, 0px, 0px],
+      children: [wal, actions],
+
+      wal = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 4px}},
+        padding: [0px, 8px],
+        children: [status, path],
+
+        status = frame {
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [dot, label],
+
+          dot = frame {
+            width: 6px,
+            height: 6px,
+            fill: t.colors.diff-add-fg,
+            corner-radius: 3px
+          }
+
+          label = text {
+            fill: t.colors.text-primary,
+            contents: "Read-only WAL",
+            font-size: 12,
+            font-style: "Medium"
+          }
+        }
+
+        path = text {
+          fill: t.colors.text-muted,
+          contents: "~/.obelisk/obelisk.sqlite",
+          font-size: 10.5,
+          font-family: "SF Mono"
+        }
+      }
+
+      actions = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center}},
+        children: [theme, gap, reload],
+
+        theme = frame : ui.buttonGhost {
+          padding-top: 4px,
+          padding-left: 8px,
+          padding-bottom: 4px,
+          padding-right: 8px,
+
+          label {
+            contents: "Light"
+          }
+        }
+
+        gap = frame {
+          width: 100%,
+          height: 1px
+        }
+
+        reload = frame : ui.buttonGhost {
+          padding-top: 4px,
+          padding-left: 8px,
+          padding-bottom: 4px,
+          padding-right: 8px,
+
+          label {
+            fill[0].color: t.colors.text-primary,
+            contents: "Reload"
+          }
+        }
+      }
+    }
+  }
+
+  listCol = frame {
+    width: 344px,
+    height: 100%,
+    layout: {stack: {direction: .column}},
+    fill: t.colors.canvas,
+    border: {color: t.colors.border, sides: .right},
+    overflow: .clip,
+    children: [head, list, pager],
+
+    head = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 12px}},
+      border: {color: t.colors.border, sides: .bottom},
+      padding: [12px, 16px],
+      children: [search, summary],
+
+      search = frame {
+        width: 100%,
+        height: 32px,
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        fill: t.colors.surface,
+        border: t.colors.border,
+        corner-radius: 6px,
+        padding: [0px, 10px],
+        children: [ph, gap, key],
+
+        ph = text {
+          fill: t.colors.text-muted,
+          contents: "Search sessions and messages",
+          font-size: 13
+        }
+
+        gap = frame {
+          width: 100%,
+          height: 1px
+        }
+
+        key = frame : ui.kbd {
+          key {
+            contents: "/"
+          }
+        }
+      }
+
+      summary = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center}},
+        children: [count, gap, untitled],
+
+        count = text {
+          fill: t.colors.text-muted,
+          contents: "1,284 sessions · newest first",
+          font-size: 11
+        }
+
+        gap = frame {
+          width: 100%,
+          height: 1px
+        }
+
+        untitled = frame : s.checkbox {}
+      }
+    }
+
+    list = frame {
+      width: 100%,
+      height: 100%,
+      layout: {stack: {direction: .column}},
+      overflow: .clip,
+      children: [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12],
+
+      r0 = frame : s.sessionRowSelected {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-1
+          }
+
+          src {
+            contents: "claude"
+          }
+
+          proj {
+            contents: "· obelisk"
+          }
+
+          branch {
+            contents: "zig-nanoui"
+          }
+
+          msgs {
+            contents: "214 msgs"
+          }
+
+          time {
+            contents: "· Dec 19"
+          }
+        }
+
+        title {
+          contents: "Reopen closed WAL databases from Finder"
+        }
+      }
+
+      r1 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-1
+          }
+
+          src {
+            contents: "claude"
+          }
+
+          proj {
+            contents: "· obelisk"
+          }
+
+          branch {
+            contents: "zig-nanoui"
+          }
+
+          msgs {
+            contents: "88 msgs"
+          }
+
+          time {
+            contents: "· Dec 19"
+          }
+        }
+
+        title {
+          contents: "Match schema.sql columns in benchmark seed"
+        }
+      }
+
+      r2 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-2
+          }
+
+          src {
+            contents: "codex"
+          }
+
+          proj {
+            contents: "· obelisk"
+          }
+
+          branch {
+            contents: "fix/codex-roots"
+          }
+
+          msgs {
+            contents: "156 msgs"
+          }
+
+          time {
+            contents: "· Dec 18"
+          }
+        }
+
+        title {
+          contents: "Index equivalent archived Codex roots once"
+        }
+      }
+
+      r3 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-1
+          }
+
+          src {
+            contents: "claude"
+          }
+
+          proj {
+            contents: "· obelisk"
+          }
+
+          branch {
+            contents: "zig-nanoui"
+          }
+
+          msgs {
+            contents: "131 msgs"
+          }
+
+          time {
+            contents: "· Dec 18"
+          }
+        }
+
+        title {
+          contents: "Verify macOS 15 arm64 Obelisk.app in CI"
+        }
+      }
+
+      r4 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-3
+          }
+
+          src {
+            contents: "kiro"
+          }
+
+          proj {
+            contents: "· obelisk"
+          }
+
+          branch {
+            contents: "main"
+          }
+
+          msgs {
+            contents: "302 msgs"
+          }
+
+          time {
+            contents: "· Dec 17"
+          }
+        }
+
+        title {
+          contents: "Bounded messages retrieval surface (ADR 0017)"
+        }
+      }
+
+      r5 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-5
+          }
+
+          src {
+            contents: "pi"
+          }
+
+          proj {
+            contents: "· nanoui"
+          }
+
+          branch {
+            contents: "list-fix"
+          }
+
+          msgs {
+            contents: "47 msgs"
+          }
+
+          time {
+            contents: "· Dec 16"
+          }
+        }
+
+        title {
+          contents: "Virtualized list row height drift in nanoui"
+        }
+      }
+
+      r6 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-2
+          }
+
+          src {
+            contents: "codex"
+          }
+
+          proj {
+            contents: "· obelisk"
+          }
+
+          branch {
+            contents: "desktop-update"
+          }
+
+          msgs {
+            contents: "96 msgs"
+          }
+
+          time {
+            contents: "· Dec 16"
+          }
+        }
+
+        title {
+          contents: "Sparkle appcast signing for desktop updates"
+        }
+      }
+
+      r7 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-4
+          }
+
+          src {
+            contents: "omp"
+          }
+
+          proj {
+            contents: "· dsh"
+          }
+
+          branch {
+            contents: "main"
+          }
+
+          msgs {
+            contents: "64 msgs"
+          }
+
+          time {
+            contents: "· Dec 15"
+          }
+        }
+
+        title {
+          contents: "DSH plugin retrieval contract review"
+        }
+      }
+
+      r8 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-1
+          }
+
+          src {
+            contents: "claude"
+          }
+
+          proj {
+            contents: "· obelisk"
+          }
+
+          branch {
+            contents: "zig-nanoui"
+          }
+
+          msgs {
+            contents: "517 msgs"
+          }
+
+          time {
+            contents: "· Dec 14"
+          }
+        }
+
+        title {
+          contents: "Stage 1 Zig + NanoUI read-only WAL viewer"
+        }
+      }
+
+      r9 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-3
+          }
+
+          src {
+            contents: "kiro"
+          }
+
+          proj {
+            contents: "· obelisk"
+          }
+
+          branch {
+            contents: "main"
+          }
+
+          msgs {
+            contents: "173 msgs"
+          }
+
+          time {
+            contents: "· Dec 13"
+          }
+        }
+
+        title {
+          contents: "Wire kiro provider into the transcript seam"
+        }
+      }
+
+      r10 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-2
+          }
+
+          src {
+            contents: "codex"
+          }
+
+          proj {
+            contents: "· obelisk"
+          }
+
+          branch {
+            contents: "fts-rank"
+          }
+
+          msgs {
+            contents: "109 msgs"
+          }
+
+          time {
+            contents: "· Dec 12"
+          }
+        }
+
+        title {
+          contents: "Tune FTS5 ranking for memory search"
+        }
+      }
+
+      r11 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-2
+          }
+
+          src {
+            contents: "codex"
+          }
+
+          proj {
+            contents: "· obelisk"
+          }
+
+          branch {
+            contents: "main"
+          }
+
+          msgs {
+            contents: "41 msgs"
+          }
+
+          time {
+            contents: "· Dec 11"
+          }
+        }
+
+        title {
+          contents: "Retry flaky Codex watcher test"
+        }
+      }
+
+      r12 = frame : s.sessionRow {
+        width: 100%,
+
+        meta {
+          dot {
+            fill[0].color: t.colors.source-3
+          }
+
+          src {
+            contents: "kiro"
+          }
+
+          proj {
+            contents: "· obelisk"
+          }
+
+          branch {
+            contents: "main"
+          }
+
+          msgs {
+            contents: "73 msgs"
+          }
+
+          time {
+            contents: "· Dec 11"
+          }
+        }
+
+        title {
+          contents: "Kiro export schema drift"
+        }
+      }
+    }
+
+    pager = frame {
+      width: 100%,
+      height: 44px,
+      layout: {stack: {align-items: .center, item-gap: 8px}},
+      border: {color: t.colors.border, sides: .top},
+      padding: [0px, 16px],
+      children: [range, gap, prev, next],
+
+      range = text {
+        fill: t.colors.text-muted,
+        contents: "1–100 of 1,284",
+        font-size: 11,
+        font-family: "SF Mono"
+      }
+
+      gap = frame {
+        width: 100%,
+        height: 1px
+      }
+
+      prev = frame : ui.buttonGhost {
+        label {
+          contents: "Prev"
+        }
+      }
+
+      next = frame : ui.button {
+        label {
+          contents: "Next"
+        }
+      }
+    }
+  }
+
+  transcript = frame {
+    width: 100%,
+    height: 100%,
+    layout: {stack: {direction: .column}},
+    fill: t.colors.canvas,
+    overflow: .clip,
+    children: [header, timeline],
+
+    header = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 8px}},
+      border: {color: t.colors.border, sides: .bottom},
+      padding: [16px, 28px],
+      children: [titleRow, metaRow],
+
+      titleRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 12px}},
+        children: [title, gap, sessionId, copyId],
+
+        title = text {
+          fill: t.colors.text-primary,
+          contents: "Reopen closed WAL databases from Finder",
+          font-size: 17,
+          font-style: "Bold"
+        }
+
+        gap = frame {
+          width: 100%,
+          height: 1px
+        }
+
+        sessionId = text {
+          fill: t.colors.text-muted,
+          contents: "7c2e91a4-0b3f…a41d09e6c5f2",
+          font-size: 11,
+          font-family: "SF Mono"
+        }
+
+        copyId = frame : ui.button {
+          padding-top: 4px,
+          padding-left: 10px,
+          padding-bottom: 4px,
+          padding-right: 10px,
+
+          label {
+            contents: "Copy ID"
+          }
+        }
+      }
+
+      metaRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        children: [dot, src, sep1, proj, sep2, branch, rest],
+
+        dot = frame {
+          width: 6px,
+          height: 6px,
+          fill: t.colors.source-1,
+          corner-radius: 3px
+        }
+
+        src = text {
+          fill: t.colors.text-primary,
+          contents: "claude",
+          font-size: 11,
+          font-style: "Medium"
+        }
+
+        sep1 = text {
+          fill: t.colors.text-muted,
+          contents: "·",
+          font-size: 11
+        }
+
+        proj = text {
+          fill: t.colors.text-primary,
+          contents: "obelisk",
+          font-size: 11,
+          font-style: "Medium"
+        }
+
+        sep2 = text {
+          fill: t.colors.text-muted,
+          contents: "·",
+          font-size: 11
+        }
+
+        branch = text {
+          fill: t.colors.text-muted,
+          contents: "zig-nanoui",
+          font-size: 11,
+          font-family: "SF Mono"
+        }
+
+        rest = text {
+          fill: t.colors.text-muted,
+          contents: "· Dec 19 12:31 → 13:49 · 214 turns · 3 subagents · 1 workflow",
+          font-size: 11
+        }
+
+        gap = frame {
+          width: 100%,
+          height: 1px
+        }
+
+        sessionId = text {
+          fill: t.colors.text-muted,
+          contents: "7c2e91a4-0b3f…a41d09e6c5f2",
+          font-size: 11,
+          font-family: "SF Mono"
+        }
+      }
+    }
+
+    timeline = frame {
+      width: 100%,
+      height: 100%,
+      layout: {stack: {direction: .column, item-gap: 20px}},
+      overflow: .clip,
+      padding: [20px, 28px, 0px],
+      children: [ex1, ex2, more],
+
+      ex1 = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        children: [anchor, think, answer, edit, bash, sub],
+
+        anchor = frame : s.promptAnchor {
+          width: 100%,
+
+          meta {
+            num {
+              contents: "#41"
+            }
+
+            time {
+              contents: "13:02"
+            }
+          }
+
+          prompt {
+            contents: "The viewer shows \"No Index DB\" when launched from Finder even though ~/.obelisk/obelisk.sqlite exists. It works from the terminal. Find out why and fix it without taking a write lock."
+          }
+        }
+
+        think = frame : s.timelineStep {
+          width: 100%,
+
+          line {
+            target {
+              fill[0].color: t.colors.text-muted,
+              contents: "Finder has no shell env; closed db has no -wal",
+              font-size: 12,
+              font-family: "SF Pro Text"
+            }
+
+            caret {
+              contents: "▸"
+            }
+
+            kind {
+              contents: "Thinking"
+            }
+
+            stats {
+              contents: "23 lines · 1,840 chars"
+            }
+
+            status {
+              glyph {
+                contents: ""
+              }
+
+              word {
+                contents: ""
+              }
+            }
+          }
+        }
+
+        answer = frame : s.timelineStep {
+          width: 100%,
+          overrides: [insert(body, after = s.timelineStep.line)],
+
+          line {
+            overrides: [
+              insert(copy, after = s.timelineStep.line.stats),
+              remove(s.timelineStep.line.status)
+            ],
+
+            target {
+              fill[0].color: t.colors.text-muted,
+              contents: "claude-fable-5-2 · 48.2s · 18,204 in / 2,311 out"
+            }
+
+            stats {
+              contents: "#42 · 13:03"
+            }
+
+            kind {
+              contents: "Answer"
+            }
+
+            caret {
+              contents: "▾"
+            }
+          }
+
+          node {
+            fill[0].color: t.colors.text-muted
+          }
+
+          copy = frame : ui.buttonGhost {
+            width: 44px,
+            padding-top: 2px,
+            padding-left: 8px,
+            padding-bottom: 2px,
+            padding-right: 8px,
+
+            label {
+              contents: "Copy",
+              font-size: 11
+            }
+          }
+
+          body = frame {
+            width: 100%,
+            layout: {stack: {direction: .column}},
+            padding: [0px, 0px, 12px, 20px],
+            children: prose,
+
+            prose = text {
+              width: 100%,
+              fill: t.colors.text-primary,
+              contents: "Finder launches the app with no shell environment and a cleanly closed database has no -wal file, so the read-only WAL open failed and the viewer fell back to \"No Index DB\". I reopen such databases immutable and resolve the obelisk binary from well-known install paths.",
+              font-size: 13,
+              line-height: 1.45
+            }
+          }
+        }
+
+        edit = frame : s.timelineStep {
+          width: 100%,
+          overrides: [insert(body, after = s.timelineStep.line)],
+
+          line {
+            overrides: [
+              insert(add, after = s.timelineStep.line.target),
+              insert(del, after = add),
+              remove(s.timelineStep.line.stats)
+            ],
+
+            target {
+              contents: "native/zig-nanoui/src/store.zig"
+            }
+
+            kind {
+              contents: "Edit"
+            }
+
+            caret {
+              contents: "▾"
+            }
+          }
+
+          add = text {
+            fill: t.colors.diff-add-fg,
+            contents: "+4",
+            font-size: 11,
+            font-family: "SF Mono",
+            font-style: "Semibold"
+          }
+
+          del = text {
+            fill: t.colors.diff-del-fg,
+            contents: "−1",
+            font-size: 11,
+            font-family: "SF Mono",
+            font-style: "Semibold"
+          }
+
+          body = frame {
+            width: 100%,
+            layout: {stack: {direction: .column}},
+            padding: [0px, 0px, 12px, 20px],
+            children: diff,
+
+            diff = frame {
+              width: 100%,
+              layout: {stack: {direction: .column}},
+              fill: t.colors.code-bg,
+              border: t.colors.border,
+              corner-radius: 6px,
+              overflow: .clip,
+              padding: [4px, 0px],
+              children: [d0, d1, d2, d3, d4, d5, d6],
+
+              d0 = frame : s.diffLine {
+                width: 100%,
+
+                old {
+                  contents: "412"
+                }
+
+                new {
+                  contents: "412"
+                }
+
+                code {
+                  contents: "    const flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX;"
+                }
+              }
+
+              d1 = frame : s.diffLineDel {
+                width: 100%,
+
+                old {
+                  contents: "413"
+                }
+
+                new {
+                  contents: ""
+                }
+
+                code {
+                  contents: "    if (walMissing(path)) return error.WalUnavailable;"
+                }
+              }
+
+              d2 = frame : s.diffLineAdd {
+                width: 100%,
+
+                old {
+                  contents: ""
+                }
+
+                new {
+                  contents: "413"
+                }
+
+                code {
+                  contents: "    if (walMissing(path)) {"
+                }
+              }
+
+              d3 = frame : s.diffLineAdd {
+                width: 100%,
+
+                old {
+                  contents: ""
+                }
+
+                new {
+                  contents: "414"
+                }
+
+                code {
+                  contents: "        // Cleanly closed: SQLite removed -wal/-shm; reopen immutable."
+                }
+              }
+
+              d4 = frame : s.diffLineAdd {
+                width: 100%,
+
+                old {
+                  contents: ""
+                }
+
+                new {
+                  contents: "415"
+                }
+
+                code {
+                  contents: "        return openImmutable(path, flags);"
+                }
+              }
+
+              d5 = frame : s.diffLineAdd {
+                width: 100%,
+
+                old {
+                  contents: ""
+                }
+
+                new {
+                  contents: "416"
+                }
+
+                code {
+                  contents: "    }"
+                }
+              }
+
+              d6 = frame : s.diffLine {
+                width: 100%,
+
+                old {
+                  contents: "414"
+                }
+
+                new {
+                  contents: "417"
+                }
+
+                code {
+                  contents: "    return openWal(path, flags);"
+                }
+              }
+            }
+          }
+        }
+
+        bash = frame : s.timelineStep {
+          width: 100%,
+
+          line {
+            caret {
+              contents: "▸"
+            }
+
+            kind {
+              contents: "Bash"
+            }
+
+            target {
+              contents: "zig build test --summary all"
+            }
+
+            stats {
+              contents: "4.1s"
+            }
+          }
+        }
+
+        sub = frame : s.timelineStep {
+          width: 100%,
+
+          line {
+            overrides: [insert(inspect, after = s.timelineStep.line.target)],
+
+            target {
+              fill[0].color: t.colors.text-muted,
+              contents: "Explore · find the obelisk binary path",
+              font-size: 12,
+              font-family: "SF Pro Text"
+            }
+
+            caret {
+              contents: "▸"
+            }
+
+            kind {
+              contents: "Subagent"
+            }
+
+            stats {
+              contents: "1m 12s · 41,250 tok"
+            }
+          }
+
+          inspect = frame : ui.button {
+            padding-top: 2px,
+            padding-left: 8px,
+            padding-bottom: 2px,
+            padding-right: 8px,
+
+            label {
+              contents: "Inspect",
+              font-size: 11
+            }
+          }
+        }
+      }
+
+      ex2 = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        children: [anchor, think, answer, edit, bash],
+
+        anchor = frame : s.promptAnchor {
+          width: 100%,
+
+          meta {
+            num {
+              contents: "#43"
+            }
+
+            time {
+              contents: "13:21"
+            }
+          }
+
+          prompt {
+            contents: "Add a regression test for the cleanly closed case, and check the Finder path fallback too."
+          }
+        }
+
+        think = frame : s.timelineStep {
+          width: 100%,
+
+          line {
+            target {
+              fill[0].color: t.colors.text-muted,
+              contents: "Fixture must checkpoint and close; no -wal left",
+              font-size: 12,
+              font-family: "SF Pro Text"
+            }
+
+            caret {
+              contents: "▸"
+            }
+
+            kind {
+              contents: "Thinking"
+            }
+
+            stats {
+              contents: "9 lines · 612 chars"
+            }
+
+            status {
+              glyph {
+                contents: ""
+              }
+
+              word {
+                contents: ""
+              }
+            }
+          }
+        }
+
+        answer = frame : s.timelineStep {
+          width: 100%,
+
+          node {
+            fill[0].color: t.colors.text-muted
+          }
+
+          line {
+            target {
+              fill[0].color: t.colors.text-muted,
+              contents: "Added a checkpointed, closed fixture; read-only open",
+              font-size: 12,
+              font-family: "SF Pro Text"
+            }
+
+            caret {
+              contents: "▸"
+            }
+
+            kind {
+              contents: "Answer"
+            }
+
+            stats {
+              contents: "#44 · 13:24"
+            }
+
+            status {
+              glyph {
+                contents: ""
+              }
+
+              word {
+                contents: ""
+              }
+            }
+          }
+        }
+
+        edit = frame : s.timelineStep {
+          width: 100%,
+
+          line {
+            overrides: [
+              insert(add, after = s.timelineStep.line.target),
+              insert(del, after = add),
+              remove(s.timelineStep.line.stats)
+            ],
+
+            target {
+              contents: "native/zig-nanoui/src/store_test.zig"
+            }
+
+            kind {
+              contents: "Edit"
+            }
+          }
+
+          add = text {
+            fill: t.colors.diff-add-fg,
+            contents: "+18",
+            font-size: 11,
+            font-family: "SF Mono",
+            font-style: "Semibold"
+          }
+
+          del = text {
+            fill: t.colors.diff-del-fg,
+            contents: "−0",
+            font-size: 11,
+            font-family: "SF Mono",
+            font-style: "Semibold"
+          }
+        }
+
+        bash = frame : s.timelineStep {
+          width: 100%,
+
+          line {
+            caret {
+              contents: "▸"
+            }
+
+            kind {
+              contents: "Bash"
+            }
+
+            target {
+              contents: "zig build test --summary all"
+            }
+
+            stats {
+              contents: "3.8s"
+            }
+          }
+        }
+      }
+
+      more = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        border: {color: t.colors.border, sides: .top},
+        padding: [12px, 0px, 0px],
+        children: [summary, gap, load],
+
+        summary = text {
+          fill: t.colors.text-muted,
+          contents: "#45–#214 · 170 more turns · 2 subagents · 1 workflow",
+          font-size: 11,
+          font-family: "SF Mono"
+        }
+
+        gap = frame {
+          width: 100%,
+          height: 1px
+        }
+
+        load = frame : ui.buttonGhost {
+          padding-top: 4px,
+          padding-left: 8px,
+          padding-bottom: 4px,
+          padding-right: 8px,
+
+          label {
+            fill[0].color: t.colors.accent-bright,
+            contents: "Load next 50"
+          }
+        }
+      }
+    }
+  }
+}
+
+@with-context(palette="ledger", appearance="light")
+sessionsThreeColumnLight = frame : sessionsThreeColumn {
+  doc: "The same screen in the light appearance.",
+  left: 1700px,
+  top: 0px
+}
