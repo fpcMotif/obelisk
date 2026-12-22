@@ -1,0 +1,152 @@
+// Copyright (C) 2026 tommy0103 and contributors.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+const std = @import("std");
+const nanoui = @import("nanoui");
+const Color = nanoui.ui.Color;
+
+pub const Palette = struct {
+    key: []const u8,
+    tc: Color,
+    tc2: Color,
+    glow: Color,
+    mid: Color,
+    soft: Color,
+    seal: []const u8,
+};
+
+pub const keys = [_][]const u8{ "architect", "debugger", "shipper", "curator", "director", "cartographer", "wanderer" };
+
+pub const palettes = [_]Palette{
+    .{
+        .key = "architect",
+        .tc = .hex(0xa78bfa),
+        .tc2 = .hex(0xc4b5fd),
+        .glow = Color.hex(0xa78bfa).alpha(0.40),
+        .mid = Color.hex(0xa78bfa).alpha(0.22),
+        .soft = Color.hex(0xa78bfa).alpha(0.10),
+        .seal = seal_architect,
+    },
+    .{
+        .key = "debugger",
+        .tc = .hex(0xfbbf24),
+        .tc2 = .hex(0xfde68a),
+        .glow = Color.hex(0xfbbf24).alpha(0.40),
+        .mid = Color.hex(0xfbbf24).alpha(0.22),
+        .soft = Color.hex(0xfbbf24).alpha(0.10),
+        .seal = seal_debugger,
+    },
+    .{
+        .key = "shipper",
+        .tc = .hex(0xf472b6),
+        .tc2 = .hex(0xfda4af),
+        .glow = Color.hex(0xf472b6).alpha(0.40),
+        .mid = Color.hex(0xf472b6).alpha(0.22),
+        .soft = Color.hex(0xf472b6).alpha(0.10),
+        .seal = seal_shipper,
+    },
+    .{
+        .key = "curator",
+        .tc = .hex(0x67e8f9),
+        .tc2 = .hex(0xa5f3fc),
+        .glow = Color.hex(0x67e8f9).alpha(0.40),
+        .mid = Color.hex(0x67e8f9).alpha(0.22),
+        .soft = Color.hex(0x67e8f9).alpha(0.10),
+        .seal = seal_curator,
+    },
+    .{
+        .key = "director",
+        .tc = .hex(0xfcd34d),
+        .tc2 = .hex(0xfde68a),
+        .glow = Color.hex(0xfcd34d).alpha(0.40),
+        .mid = Color.hex(0xfcd34d).alpha(0.22),
+        .soft = Color.hex(0xfcd34d).alpha(0.10),
+        .seal = seal_director,
+    },
+    .{
+        .key = "cartographer",
+        .tc = .hex(0x34d399),
+        .tc2 = .hex(0x6ee7b7),
+        .glow = Color.hex(0x34d399).alpha(0.40),
+        .mid = Color.hex(0x34d399).alpha(0.22),
+        .soft = Color.hex(0x34d399).alpha(0.10),
+        .seal = seal_cartographer,
+    },
+    .{
+        .key = "wanderer",
+        .tc = .hex(0x64748b),
+        .tc2 = .hex(0x94a3b8),
+        .glow = Color.hex(0x64748b).alpha(0.45),
+        .mid = Color.hex(0x64748b).alpha(0.25),
+        .soft = Color.hex(0x64748b).alpha(0.12),
+        .seal = seal_wanderer,
+    },
+};
+
+pub fn index(key: []const u8) ?usize {
+    for (keys, 0..) |k, i| {
+        if (std.mem.eql(u8, k, key)) return i;
+    }
+    return null;
+}
+
+pub fn palette(key: []const u8) *const Palette {
+    return &palettes[index(key) orelse 0];
+}
+
+pub fn sealFor(key: []const u8) ?[]const u8 {
+    const i = index(key) orelse return null;
+    return palettes[i].seal;
+}
+
+pub fn sealOrDefault(key: []const u8) []const u8 {
+    return palette(key).seal;
+}
+
+pub fn nextKey(key: []const u8) []const u8 {
+    const i = index(key) orelse return keys[1 % keys.len];
+    return keys[(i + 1) % keys.len];
+}
+
+const seal_architect =
+    \\<svg viewBox="0 0 110 110" fill="none"><defs><radialGradient id="cs-arc" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#a78bfa" stop-opacity="0.5"/><stop offset="100%" stop-color="#a78bfa" stop-opacity="0"/></radialGradient></defs><circle cx="55" cy="55" r="50" fill="url(#cs-arc)"/><circle cx="55" cy="55" r="42" stroke="rgba(255,255,255,0.20)" stroke-width="1"/><circle cx="55" cy="55" r="38" stroke="#a78bfa" stroke-width="1.4" stroke-opacity="0.85"/><polygon points="55,28 50,38 60,38" fill="#c4b5fd"/><polygon points="50,38 60,38 58,76 52,76" fill="#a78bfa"/><polygon points="55,38 60,38 58,76 55,76" fill="#7c3aed" opacity="0.75"/><rect x="48" y="76" width="14" height="2" rx="0.4" fill="#1e293b"/></svg>
+;
+
+const seal_debugger =
+    \\<svg viewBox="0 0 110 110" fill="none"><defs><radialGradient id="cs-dbg" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#fbbf24" stop-opacity="0.5"/><stop offset="100%" stop-color="#fbbf24" stop-opacity="0"/></radialGradient></defs><circle cx="55" cy="55" r="50" fill="url(#cs-dbg)"/><circle cx="55" cy="55" r="42" stroke="rgba(255,255,255,0.20)" stroke-width="1"/><circle cx="55" cy="55" r="38" stroke="#fbbf24" stroke-width="1.4" stroke-opacity="0.85"/><path d="M 55 27 A 28 28 0 1 1 27 55 A 22 22 0 1 0 55 33 A 16 16 0 1 1 39 55 A 11 11 0 1 0 55 44 A 6 6 0 1 1 49 55 L 55 55" stroke="#fde68a" stroke-width="1.7" fill="none" stroke-linecap="round"/><circle cx="55" cy="55" r="2.5" fill="#fde68a"/></svg>
+;
+
+const seal_shipper =
+    \\<svg viewBox="0 0 110 110" fill="none"><defs><radialGradient id="cs-shp" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#f472b6" stop-opacity="0.5"/><stop offset="100%" stop-color="#f472b6" stop-opacity="0"/></radialGradient></defs><circle cx="55" cy="55" r="50" fill="url(#cs-shp)"/><circle cx="55" cy="55" r="42" stroke="rgba(255,255,255,0.20)" stroke-width="1"/><circle cx="55" cy="55" r="38" stroke="#f472b6" stroke-width="1.4" stroke-opacity="0.85"/><rect x="32" y="48" width="14" height="14" rx="1.5" fill="#f472b6" opacity="0.35"/><rect x="48" y="48" width="14" height="14" rx="1.5" fill="#f472b6" opacity="0.65"/><rect x="64" y="48" width="14" height="14" rx="1.5" fill="#fda4af"/><path d="M 32 72 L 78 72 M 73 68 L 78 72 L 73 76" stroke="#fda4af" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+;
+
+const seal_curator =
+    \\<svg viewBox="0 0 110 110" fill="none"><defs><radialGradient id="cs-cur" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#67e8f9" stop-opacity="0.45"/><stop offset="100%" stop-color="#67e8f9" stop-opacity="0"/></radialGradient></defs><circle cx="55" cy="55" r="50" fill="url(#cs-cur)"/><circle cx="55" cy="55" r="42" stroke="rgba(255,255,255,0.20)" stroke-width="1"/><circle cx="55" cy="55" r="38" stroke="#67e8f9" stroke-width="1.4" stroke-opacity="0.85"/><rect x="30" y="42" width="50" height="6" rx="1" fill="#a5f3fc" opacity="0.85"/><rect x="34" y="52" width="42" height="6" rx="1" fill="#67e8f9" opacity="0.7"/><rect x="30" y="62" width="50" height="6" rx="1" fill="#22d3ee" opacity="0.55"/><rect x="38" y="72" width="34" height="4" rx="1" fill="#0891b2" opacity="0.5"/></svg>
+;
+
+const seal_director =
+    \\<svg viewBox="0 0 110 110" fill="none"><defs><radialGradient id="cs-dir" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#fcd34d" stop-opacity="0.45"/><stop offset="100%" stop-color="#fcd34d" stop-opacity="0"/></radialGradient></defs><circle cx="55" cy="55" r="50" fill="url(#cs-dir)"/><circle cx="55" cy="55" r="42" stroke="rgba(255,255,255,0.20)" stroke-width="1"/><circle cx="55" cy="55" r="38" stroke="#fcd34d" stroke-width="1.4" stroke-opacity="0.85"/><g stroke="#fde68a" stroke-width="1.1" stroke-linecap="round" opacity="0.85"><line x1="55" y1="55" x2="55" y2="32"/><line x1="55" y1="55" x2="74" y2="42"/><line x1="55" y1="55" x2="74" y2="68"/><line x1="55" y1="55" x2="55" y2="78"/><line x1="55" y1="55" x2="36" y2="68"/><line x1="55" y1="55" x2="36" y2="42"/></g><g fill="#fde68a"><circle cx="55" cy="32" r="2.5"/><circle cx="74" cy="42" r="2.5"/><circle cx="74" cy="68" r="2.5"/><circle cx="55" cy="78" r="2.5"/><circle cx="36" cy="68" r="2.5"/><circle cx="36" cy="42" r="2.5"/></g><circle cx="55" cy="55" r="3.5" fill="#fcd34d"/></svg>
+;
+
+const seal_cartographer =
+    \\<svg viewBox="0 0 110 110" fill="none"><defs><radialGradient id="cs-cart" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#34d399" stop-opacity="0.5"/><stop offset="100%" stop-color="#34d399" stop-opacity="0"/></radialGradient></defs><circle cx="55" cy="55" r="50" fill="url(#cs-cart)"/><circle cx="55" cy="55" r="42" stroke="rgba(255,255,255,0.20)" stroke-width="1"/><circle cx="55" cy="55" r="38" stroke="#34d399" stroke-width="1.4" stroke-opacity="0.85"/><g stroke="#34d399" stroke-width="0.5" stroke-opacity="0.4" stroke-dasharray="2 2"><line x1="32" y1="44" x2="78" y2="44"/><line x1="32" y1="55" x2="78" y2="55"/><line x1="32" y1="66" x2="78" y2="66"/><line x1="44" y1="32" x2="44" y2="78"/><line x1="55" y1="32" x2="55" y2="78"/><line x1="66" y1="32" x2="66" y2="78"/></g><polygon points="55,38 52.5,55 55,53 57.5,55" fill="#6ee7b7"/><polygon points="55,38 55,53 57.5,55" fill="#34d399"/><polygon points="55,72 52.5,55 55,57 57.5,55" fill="#34d399" opacity="0.6"/><polygon points="72,55 55,52.5 57,55 55,57.5" fill="#6ee7b7" opacity="0.7"/><polygon points="38,55 55,52.5 53,55 55,57.5" fill="#6ee7b7" opacity="0.7"/><circle cx="55" cy="55" r="2" fill="#0a0b14"/><circle cx="55" cy="55" r="2.4" stroke="#6ee7b7" stroke-width="0.6" fill="none"/></svg>
+;
+
+const seal_wanderer =
+    \\<svg viewBox="0 0 110 110" fill="none"><defs><radialGradient id="cs-wand" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#64748b" stop-opacity="0.5"/><stop offset="100%" stop-color="#64748b" stop-opacity="0"/></radialGradient></defs><circle cx="55" cy="55" r="50" fill="url(#cs-wand)"/><circle cx="55" cy="55" r="42" stroke="rgba(255,255,255,0.20)" stroke-width="1"/><circle cx="55" cy="55" r="38" stroke="#64748b" stroke-width="1.5" stroke-opacity="0.9"/><path d="M 36 38 C 42 50, 48 42, 54 50 C 60 60, 50 65, 56 72 C 62 78, 70 64, 76 70" stroke="#94a3b8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/><circle cx="36" cy="38" r="2.4" fill="#94a3b8"/><circle cx="54" cy="50" r="1.7" fill="#94a3b8" opacity="0.9"/><circle cx="56" cy="72" r="1.7" fill="#94a3b8" opacity="0.9"/><circle cx="76" cy="70" r="2.4" fill="#94a3b8"/></svg>
+;
+
+test "palettes follow the original archetype table" {
+    try std.testing.expectEqual(@as(usize, 7), palettes.len);
+    try std.testing.expectEqual(Color.hex(0xfbbf24), palette("debugger").tc);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.45), palette("wanderer").glow.a, 0.0001);
+    try std.testing.expectEqualStrings("architect", palette("nope").key);
+    try std.testing.expect(sealFor("nope") == null);
+    try std.testing.expect(std.mem.indexOf(u8, sealOrDefault("shipper"), "cs-shp") != null);
+}
+
+test "archetype cycling wraps like the p key" {
+    try std.testing.expectEqualStrings("debugger", nextKey("architect"));
+    try std.testing.expectEqualStrings("architect", nextKey("wanderer"));
+    try std.testing.expectEqualStrings("debugger", nextKey("unknown"));
+}
