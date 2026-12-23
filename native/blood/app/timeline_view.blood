@@ -1,0 +1,171 @@
+namespace obelisk.app
+
+const BG_CODE: u32 = 0x0c0e1a
+const ADD_BG: u32 = 0x0e291e
+const ADD_FG: u32 = 0x4ade80
+const DEL_BG: u32 = 0x2d1219
+const DEL_FG: u32 = 0xf87171
+const MARGIN: f32 = 16.0
+const INDENT: f32 = 14.0
+
+priv fn tone_color(tone: Tone) -> u32 {
+    match tone {
+        .Plain => FG_PRIMARY
+        .Muted => FG_MUTED
+        .Add => ADD_FG
+        .Del | .Error => DEL_FG
+    }
+}
+
+priv fn card_color(r: Row) -> u32 {
+    if r.tone == .Add { return ADD_BG }
+    if r.tone == .Del { return DEL_BG }
+    if r.inset { return BG_CODE }
+    match r.card {
+        .Prompt => BG_SELECTED
+        .Reply => BG_CARD
+        .Quiet => BG_PANEL
+    }
+}
+
+fn mono(size: f32, hex: u32) -> ui.Style { type_style(size, ui.FACE_MONO, hex) }
+
+fn link(mut v: ui.View<Msg>, key: str, label: str, msg: Msg) {
+    let st = v.style(ui.Style { bg: .Some(rgb(ACCENT_SOFT)), hover_bg: .Some(rgb(BG_HOVER)), border_w: 1.0, border: .Some(rgb(ACCENT)), radius: 4.0, pad: ui.Insets.xy(8.0, 2.0), ..type_style(10.5, 0, ACCENT) })
+    v.button_styled(key, label, st, msg.clone())
+}
+
+priv fn draw_bar_row(mut v: ui.View<Msg>, r: Row, ix: u64, cells: u64) {
+    v.row("line", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(INDENT, 6.0) }) { mut v =>
+        if r.kind is .Toggle { words(mut v, "arrow", if r.open { "▾" } else { "▸" }, 10.5, 0, if r.tone == .Error { DEL_FG } else { ACCENT }) }
+        let lead = ui.tokens.fit(r.lead, 28, .Right)
+        if !lead.is_empty() { words(mut v, "lead", lead, 11.5, ui.FACE_SEMIBOLD, if r.kind is .Head && r.card != .Prompt { FG_PRIMARY } else { ACCENT }) }
+        let note = ui.tokens.fit(r.note, 60, .Right)
+        let used = lead.str_width() + note.str_width() + 22
+        let text = ui.tokens.fit(r.text.replace("\n", " "), if cells > used + 8 { cells - used } else { 8 }, .Right)
+        if !text.is_empty() { words(mut v, "text", text, if r.kind is .Step { 12.0 } else { 11.5 }, 0, if r.kind is .Step { FG_PRIMARY } else { FG_MUTED }) }
+        v.space()
+        if !note.is_empty() { words(mut v, "note", note, 10.5, 0, if r.tone == .Error { DEL_FG } else { FG_SUBTLE }) }
+        if !r.agent.is_empty() { link(mut v, "agent", "Open subagent", Msg.Agent(ix)) }
+    }
+}
+
+priv fn draw_text_row(mut v: ui.View<Msg>, r: Row) {
+    let ink = tone_color(r.tone)
+    match r.kind {
+        .Heading(level) => {
+            let size: f32 = if level == 1 { 15.5 } else if level == 2 { 14.0 } else { 13.0 }
+            v.col("in", ui.Box { pad: ui.Insets.xy(INDENT, 5.0) }) { mut v => words(mut v, "t", r.text, size, ui.FACE_SEMIBOLD, ink) }
+        }
+        .Bullet => v.row("in", ui.Box { gap: 8.0, pad: ui.Insets.xy(INDENT, 3.0) }) { mut v =>
+            words(mut v, "m", r.lead, 12.5, 0, ACCENT)
+            v.col("b", ui.Box {}) { mut v => words(mut v, "t", r.text, 12.5, 0, ink) }
+        }
+        .Quote => v.row("in", ui.Box { gap: 10.0, pad: ui.Insets.xy(INDENT, 3.0) }) { mut v =>
+            words(mut v, "m", "▎", 12.0, 0, ACCENT)
+            v.col("b", ui.Box {}) { mut v => words(mut v, "t", r.text, 12.0, 0, FG_MUTED) }
+        }
+        .Rule => v.col("in", ui.Box { pad: ui.Insets.xy(INDENT, 6.0) }) { mut v => v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(surface(HAIRLINE)) }) }
+        .Lang => v.col("in", ui.Box { pad: ui.Insets.xy(INDENT, 3.0) }) { mut v => v.text("t", r.text, v.style(mono(10.5, FG_SUBTLE))) }
+        .Code => v.col("in", ui.Box { pad: ui.Insets.xy(INDENT, 4.0) }) { mut v =>
+            v.col("code", ui.Box { pad: ui.Insets.xy(10.0, 6.0), style: v.style(surface(BG_CODE)) }) { mut v => v.text("t", r.text, v.style(mono(11.5, ink))) }
+        }
+        .Line => v.row("in", ui.Box { gap: 10.0, pad: ui.Insets.xy(INDENT, 0.5) }) { mut v =>
+            if !r.lead.is_empty() { v.text("n", r.lead, v.style(mono(11.0, FG_SUBTLE))) }
+            v.col("b", ui.Box {}) { mut v => v.text("t", if r.text.is_empty() { " " } else { r.text }, v.style(mono(11.5, ink))) }
+        }
+        .Label => v.row("in", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(INDENT, 5.0) }) { mut v =>
+            v.col("b", ui.Box {}) { mut v => words(mut v, "t", r.text, 10.5, ui.FACE_SEMIBOLD, FG_MUTED) }
+            if !r.note.is_empty() { words(mut v, "n", r.note, 10.5, 0, if r.note.starts_with("error") || r.note.starts_with("failed") { DEL_FG } else { FG_SUBTLE }) }
+        }
+        .Field => v.row("in", ui.Box { gap: 12.0, pad: ui.Insets.xy(INDENT, 2.0) }) { mut v =>
+            v.col("k", ui.Box { w: .Fixed { pt: 130.0 } }) { mut v => v.text("t", r.lead, v.style(mono(11.0, FG_SUBTLE))) }
+            v.col("b", ui.Box {}) { mut v => v.text("t", r.text, v.style(mono(11.5, ink))) }
+        }
+        .Note => v.col("in", ui.Box { pad: ui.Insets.xy(INDENT, 4.0) }) { mut v => words(mut v, "t", r.text, 11.5, 0, FG_SUBTLE) }
+        .More => v.col("in", ui.Box { pad: ui.Insets.xy(INDENT, 6.0) }) { mut v => words(mut v, "t", r.text, 11.0, 0, ACCENT) }
+        .Foot => v.col("in", ui.Box { h: .Fixed { pt: 8.0 } }) { mut v => v.space() }
+        _ => v.col("in", ui.Box { pad: ui.Insets.xy(INDENT, 5.0) }) { mut v => words(mut v, "t", r.text, 12.5, 0, ink) }
+    }
+}
+
+priv fn draw_sheet_row(mut v: ui.View<Msg>, t: Sheet, mark: Option<u64>, ix: u64, cells: u64) {
+    let r = t.rows[ix]
+    if r.kind is .Gap {
+        v.row_ix(ix, ui.Box { h: .Fixed { pt: 12.0 } }) { mut v => v.space() }
+        return
+    }
+    let marked = mark is .Some(m) && m == r.item
+    let press = !r.key.is_empty()
+    let back = ui.Style { bg: .Some(rgb(card_color(r))), hover_bg: .Some(rgb(if press { BG_HOVER } else { card_color(r) })) }
+    v.row_ix(ix, ui.Box { pad: ui.Insets.xy(MARGIN, 0.0) }) { mut v =>
+        v.row("card", ui.Box { style: v.style(back) }) { mut v =>
+            if press { v.on_click(Msg.Toggle(ix)) }
+            let edge = if marked { WARNING } else if r.card == .Prompt { ACCENT } else { card_color(r) }
+            v.rect("edge", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(surface(edge)) })
+            v.col("body", ui.Box {}) { mut v =>
+                if r.kind is .Head | .Toggle | .Step { draw_bar_row(mut v, r, ix, cells) } else { draw_text_row(mut v, r) }
+            }
+        }
+    }
+}
+
+priv fn draw_header(mut v: ui.View<Msg>, s: State, row: obelisk.store.Session, cells: u64) {
+    v.col("top", ui.Box { gap: 7.0, pad: ui.Insets { left: 20.0, top: 16.0, right: 20.0, bottom: 12.0 }, style: v.style(surface(BG_PANEL)) }) { mut v =>
+        v.row("title", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            let title = or_text(row.title, "").trim()
+            words(mut v, "t", if title.is_empty() { "Untitled session" } else { ui.tokens.fit(title, if cells > 40 { cells - 30 } else { 12 }, .Right) }, 15.0, ui.FACE_SEMIBOLD, FG_PRIMARY)
+            v.space()
+            if row.jsonl_path is .Some(p) && !p.is_empty() { link(mut v, "reveal", "Show in Finder", Msg.Reveal) }
+        }
+        let branch = or_text(row.git_branch, "")
+        let facts: Vec<str> = [or_text(row.project, ""), branch, "${short_time(or_text(row.started_at, ""))} to ${short_time(or_text(row.ended_at, ""))}", "${row.message_count} messages"]
+        v.row("facts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            words(mut v, "source", row.source, 11.0, ui.FACE_MEDIUM, ACCENT)
+            words(mut v, "facts", ui.tokens.fit(joined(facts), if cells > 30 { cells - 14 } else { 16 }, .Right), 11.0, 0, FG_MUTED)
+        }
+    }
+    v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(surface(HAIRLINE)) })
+    if s.trail.len() < 2 { return }
+    let t = s.trail[s.trail.len() - 1]
+    v.row("crumb", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(20.0, 7.0), style: v.style(surface(ACCENT_SOFT)) }) { mut v =>
+        link(mut v, "back", "← Back", Msg.Back)
+        let name = ui.tokens.fit("Subagent: ${t.name}", 40, .Right)
+        let used = name.str_width() + 14
+        words(mut v, "name", name, 12.0, ui.FACE_SEMIBOLD, FG_PRIMARY)
+        words(mut v, "note", ui.tokens.fit(t.note, if cells > used + 10 { cells - used } else { 10 }, .Right), 11.0, 0, FG_MUTED)
+    }
+}
+
+pub fn draw_sheet(mut v: ui.View<Msg>, t: Sheet, mark: Option<u64>) {
+    let pane = pane_width(mut v)
+    let span = t.shown(v.height())
+    let at = ui.ListAt { first: span.first, end: span.end, anchor: t.anchor, top: -t.within, sticky: .None, count: t.rows.len() }
+    let cells = ((pane - 2.0 * (MARGIN + INDENT)) / 6.4).to_u64()
+    v.list("timeline", ui.Box { h: .Fill }, at) { mut v =>
+        for ix in span.first..span.end { draw_sheet_row(mut v, t, mark, ix, cells) }
+    }
+    v.on_input() { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => .Send(Msg.Wheel(dy))
+            _ => .Pass
+        }
+    }
+}
+
+fn pane_width(mut v: ui.View<Msg>) -> f32 { std.num.max(v.width() - SIDEBAR_W, 200.0) }
+
+fn draw_center(mut v: ui.View<Msg>, text: str) {
+    v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => words(mut v, "text", text, 13.0, 0, FG_SUBTLE) }
+}
+
+pub fn draw_detail(mut v: ui.View<Msg>, s: State) {
+    let top = s.trail.len()
+    if s.selected is .None || top == 0 {
+        draw_center(mut v, "Select a session")
+        return
+    }
+    if s.selected is .Some(row) { draw_header(mut v, s, row, (pane_width(mut v) / 7.6).to_u64()) }
+    let t = s.trail[top - 1]
+    if t.sheet.rows.is_empty() { draw_center(mut v, "This session has no visible messages.") } else { draw_sheet(mut v, t.sheet, t.mark) }
+}

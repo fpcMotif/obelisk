@@ -1,0 +1,14 @@
+namespace obelisk.store
+
+pub fn write_fixture(path: str, sql: str) needs { Sqlite } fails { DbError } {
+    let handle: u64 = 0
+    provide { std.mem.Arena } {
+        let p = std.ffi.CStr.from_str(path) catch { _ => { fail .BadText { op: "create the fixture" } } }
+        let s = std.ffi.CStr.from_str(sql) catch { _ => { fail .BadText { op: "create the fixture" } } }
+        let rc = Sqlite.open_v2(p, mut handle, 6, 0)
+        if rc == 0 { rc = Sqlite.exec(handle, s, 0, 0, 0) }
+        let e = failure(handle, "create the fixture", rc)
+        let _ = Sqlite.close_v2(handle)
+        if rc != 0 { fail e }
+    }
+}

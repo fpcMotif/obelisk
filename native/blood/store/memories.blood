@@ -1,0 +1,118 @@
+namespace obelisk.store
+
+@derive(Copy, Eq, Show)
+pub enum BodySource { Column, File, Summary }
+
+@derive(Eq, Show)
+pub struct Memory {
+    pub id: str,
+    pub body: str,
+    pub body_source: BodySource,
+    pub updated_at: str,
+    pub deleted_at: Option<str>,
+    pub deleted_reason: Option<str>,
+    pub content_hash: str,
+    pub session_id: Option<str>,
+    pub session_title: Option<str>,
+    pub project: Option<str>,
+    pub message_start: Option<str>,
+    pub message_end: Option<str>,
+    pub path: Option<str>,
+    pub anchors: Option<str>,
+    pub summary: Option<str>,
+    pub created_at: Option<str>,
+}
+
+pub fn Memory.is_archived(m: Memory) -> bool { m.deleted_at.is_some() }
+
+priv fn fnv1a_hex(text: str) -> str {
+    let h: u64 = 0xcbf29ce484222325
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()).wrapping_mul(0x100000001b3) }
+    let out: Vec<u8> = []
+    out.push_hex(h, 16, .Lower)
+    std.text.from_utf8(out) ?? ""
+}
+
+priv fn first_filled(a: Option<str>, b: Option<str>, c: Option<str>) -> str {
+    if a is .Some(x) && !x.is_empty() { return x.clone() }
+    if b is .Some(x) && !x.is_empty() { return x.clone() }
+    if c is .Some(x) { x.clone() } else { "" }
+}
+
+priv fn Memory.fill_body(mut m: Memory) needs { std.sys.Fs } {
+    if m.body.is_empty() {
+        m.body = text_of(m.summary)
+        m.body_source = .Summary
+        let path = m.path ?? ""
+        if !path.is_empty() {
+            let read: Option<str> = try std.sys.Fs.read_text(path)
+            if move read is .Some(text) {
+                m.body = text
+                m.body_source = .File
+            }
+        }
+    }
+    m.content_hash = fnv1a_hex(m.body)
+}
+
+pub fn Db.memories(db: Db, include_archived: bool) -> Vec<Memory> needs { Sqlite, std.sys.Fs } fails { DbError } {
+    let columns = db.query("read the memories table", "SELECT lower(name) FROM pragma_table_info('memories')", []) { r => r.text(0) }?
+    let body = if columns.contains("body") { "m.body" } else { "NULL" }
+    let updated = if columns.contains("updated_at") { "m.updated_at" } else { "NULL" }
+    let filter = if include_archived { "" } else { "WHERE m.deleted_at IS NULL" }
+    let rows = db.query(
+        "list memories",
+        "SELECT m.id, m.session_id, s.title, m.project, m.message_start, m.message_end, m.path, m.anchors, m.summary, m.created_at, m.deleted_at, m.deleted_reason, $body, $updated FROM memories m LEFT JOIN sessions s ON s.id = m.session_id $filter ORDER BY COALESCE(m.created_at, '') DESC, m.id DESC",
+        [],
+    ) { r =>
+        Memory {
+            id: r.text(0),
+            body: r.text(12),
+            body_source: .Column,
+            updated_at: first_filled(r.text_opt(13), r.text_opt(10), r.text_opt(9)),
+            deleted_at: r.text_opt(10),
+            deleted_reason: r.text_opt(11),
+            content_hash: "",
+            session_id: r.text_opt(1),
+            session_title: r.text_opt(2),
+            project: r.text_opt(3),
+            message_start: r.text_opt(4),
+            message_end: r.text_opt(5),
+            path: r.text_opt(6),
+            anchors: r.text_opt(7),
+            summary: r.text_opt(8),
+            created_at: r.text_opt(9),
+        }
+    }?
+    for m in mut rows { m.fill_body() }
+    rows
+}
+
+priv fn Db.memory_ids(db: Db, fts: str) -> Set<str> needs { Sqlite } fails { DbError } {
+    let ids = db.query("search memories", "SELECT m.id FROM memories_fts mf JOIN memories m ON m.rowid = mf.rowid WHERE memories_fts MATCH ?", [.Text(fts.clone())]) { r => r.text(0) }?
+    let out: Set<str> = Set.new()
+    for id in ids { let _ = out.insert(id.clone()) }
+    out
+}
+
+pub fn Db.search_memories(db: Db, text: str, include_archived: bool) -> Vec<Memory> needs { Sqlite, std.sys.Fs } fails { DbError } {
+    let all = db.memories(include_archived)?
+    let q = text.trim()
+    if q.is_empty() || all.is_empty() { return all }
+    let none: Set<str> = Set.new()
+    let safe = safe_fts_query(q, " ")
+    let first = try db.memory_ids(q)
+    let ids = match move first {
+        .Ok(found) => found
+        .Err(_) => if safe.is_empty() { none } else { db.memory_ids(safe) ?? Set.new() }
+    }
+    if ids.is_empty() && !safe.is_empty() { ids = db.memory_ids(safe_fts_query(q, " OR ")) ?? Set.new() }
+    let needle = std.text.lower(q)
+    all.retain { m =>
+        ids.contains(m.id)
+            || std.text.lower(m.path ?? "").contains(needle)
+            || std.text.lower(m.summary ?? "").contains(needle)
+            || std.text.lower(m.body).contains(needle)
+    }
+    all
+}

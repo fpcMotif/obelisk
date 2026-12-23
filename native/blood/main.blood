@@ -1,0 +1,53 @@
+namespace obelisk
+
+priv fn show(mut state: obelisk.app.State, mut watch: obelisk.store.IndexWatch) -> u8 needs { obelisk.store.Sqlite, std.os.KqueueSys, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+    let job: Option<obelisk.store.BuildJob> = .None
+    let app = ui.app.Runner.open<ui.app.Main, obelisk.app.Msg>()
+    defer app.close()
+    let fd = watch.fd()
+    while app.next(
+        mut state,
+        { s, mut sh => {
+            sh.window(ui.app.MAIN, "Obelisk", 1120.0, 760.0)
+            if fd >= 0 && !s.due { sh.fd(fd, obelisk.app.Msg.Changed) }
+        } },
+        { _id, s, mut v => obelisk.app.draw(s, mut v) },
+        { mut s, move msg, mut cmds => {
+            if msg is .Changed { let _ = watch.sync() }
+            obelisk.app.update(mut s, move msg, mut cmds)
+        } },
+    ) {
+        if app.open_error_count() > 0 { break }
+        job = obelisk.app.tend_build(mut state, move job)
+        let redraw = false
+        if app.find_slot(ui.app.MAIN) is .Some(slot) {
+            let taken = app.take_slot(slot)
+            if move taken is .Some(w) {
+                redraw = state.settle(w.session.scene)
+                app.restore_slot(slot, move w)
+            }
+        }
+        if redraw {
+            app.invalidate(ui.app.MAIN)
+            app.wake_now()
+        }
+    }
+    if move job is .Some(running) { running.leave() }
+    if app.open_error_count() > 0 { 2 } else { 0 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, obelisk.store.Sqlite, std.os.KqueueSys, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+        let paths = obelisk.store.default_paths() catch { e => {
+            std.sys.Stdio.eprintln(e.message())
+            return 1
+        } }
+        let state = obelisk.app.State { db_path: paths.db_path.clone(), warning: paths.legacy_warning() ?? "", paths: paths.clone() }
+        let watch = obelisk.store.IndexWatch.open(paths.db_path)
+        let start: ui.Cmds<obelisk.app.Msg> = ui.Cmds.new()
+        obelisk.app.update(mut state, .Start, mut start)
+        let status = show(mut state, mut watch)
+        watch.close()
+        status
+    }
+}

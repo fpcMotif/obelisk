@@ -1,0 +1,11 @@
+Package {
+    name: "obelisk"
+    version: "0.1.0"
+    entry: "obelisk.main"
+    deps: [Dep { name: "ui.app", source: .Blood, allow_ffi: true }, Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }]
+    grants: [Grant { via: ["ui.app", "ui"], allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+    ffi: Ffi {
+        symbols: ["sqlite3_*", "memcpy", "strlen", "obelisk_catalogue_contains"]
+        macos: Link { libs: ["sqlite3"] }
+    }
+}

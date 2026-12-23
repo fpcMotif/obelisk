@@ -1,0 +1,150 @@
+namespace obelisk.app
+
+const NEWER: str = """
+    INSERT INTO sessions(id, title, project, started_at, message_count, source) VALUES
+      ('new1', 'Brand new', 'obelisk', '2026-02-01T00:00:00Z', 1, 'codex'),
+      ('new2', 'Newer still', 'obelisk', '2026-02-02T00:00:00Z', 1, 'codex');
+"""
+
+test "a burst of changes schedules one refresh, and an unchanged index is not read again" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_many(path)?
+        let s = State { db_path: path.clone() }
+        send(mut s, .Start)
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        for _ in 0..5 { update(mut s, .Changed, mut cmds) }
+        assert s.due && s.page.total == 1000
+        s.page.total = 7
+        s.notice = "keep me"
+        send(mut s, .Refresh)
+        assert !s.due && s.page.total == 7 && s.notice == "keep me"
+        obelisk.store.write_fixture(path, NEWER)?
+        send(mut s, .Refresh)
+        assert s.page.total == 1002 && s.rest_ms >= REST_MS && s.rest_ms <= LONGEST_REST_MS
+    }
+}
+
+test "a refresh shows new sessions at the top, and holds the row you scrolled to" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_many(path)?
+        let top = State { db_path: path.clone() }
+        send(mut top, .Start)
+        send(mut top, .Pick(0))
+        let far = State { db_path: path.clone() }
+        send(mut far, .Start)
+        send(mut far, .Source(.Only("codex")))
+        send(mut far, .Scroll { dy: ROW_H * 300.0 + 10.0, view: 620.0 })
+        send(mut far, .Pick(303))
+        let .Some(before) = far.row(300) else { assert false; return }
+        let id = before.id.clone()
+        let .Some(picked) = far.selected else { assert false; return }
+        let chosen = picked.id.clone()
+        obelisk.store.write_fixture(path, NEWER)?
+        send(mut top, .Refresh)
+        assert top.top == 0.0 && top.row(0) is .Some(first) && first.id == "new2"
+        assert top.selected is .Some(same) && same.id == "s0" && top.cursor == .Some(2)
+        send(mut far, .Refresh)
+        assert far.top == ROW_H * 302.0 + 10.0 && far.row(302) is .Some(held) && held.id == id
+        assert far.source == .Only("codex") && far.cursor == .Some(305)
+        assert far.selected is .Some(still) && still.id == chosen
+    }
+}
+
+test "a refresh after sessions were removed still has rows to show" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_many(path)?
+        let s = State { db_path: path.clone() }
+        send(mut s, .Start)
+        send(mut s, .Scroll { dy: 1000000.0, view: 620.0 })
+        send(mut s, .Pick(995))
+        obelisk.store.write_fixture(path, "DELETE FROM sessions WHERE CAST(substr(id, 2) AS INTEGER) >= 450;")?
+        send(mut s, .Refresh)
+        let at = list_at(s.top, s.page.total, 620.0)
+        assert s.page.total == 450 && at.end == 450
+        for ix in at.first..at.end { assert s.row(ix) is .Some(_) }
+        assert s.selected is .Some(gone) && gone.id == "s995" && s.trail.len() == 1
+        obelisk.store.write_fixture(path, "DELETE FROM sessions;")?
+        send(mut s, .Refresh)
+        assert s.page.total == 0 && s.top == 0.0 && s.cursor is .None
+    }
+}
+
+test "an open session gains new messages without losing its place or open tools" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_rich(path)?
+        let s = State { db_path: path.clone() }
+        send(mut s, .Start)
+        send(mut s, .Pick(0))
+        assert s.trail.len() == 1 && s.trail[0].session == "r1"
+        let rows = s.trail[0].sheet.rows.len()
+        let last = s.trail[0].items.len() - 1
+        let key = s.trail[0].items[last].key.clone()
+        let row = s.trail[0].sheet.rows.find_index { r => r.item == last } ?? 0
+        s.trail[0].sheet.anchor = row + 1
+        s.trail[0].sheet.within = 3.0
+        s.trail[0].mark = .Some(last)
+        let seen = s.trail[0].seen.clone()
+        obelisk.store.write_fixture(path, "UPDATE sessions SET title = 'Long one' WHERE id = 'r2';")?
+        send(mut s, .Refresh)
+        assert s.trail[0].seen == seen && s.trail[0].sheet.rows.len() == rows
+        obelisk.store.write_fixture(path, """
+            INSERT INTO messages(uuid, session_id, type, role, timestamp, text, content_type) VALUES
+              ('early', 'r1', 'user', 'user', '2026-01-02T00:00:00Z', 'an earlier prompt', 'text'),
+              ('late', 'r1', 'assistant', 'assistant', '2026-01-02T00:59:00Z', 'all done', 'text');
+        """)?
+        send(mut s, .Refresh)
+        assert s.trail[0].seen != seen && s.trail[0].items.len() == last + 3
+        let sheet = s.trail[0].sheet
+        assert s.trail[0].items[sheet.rows[sheet.anchor].item].key == key && sheet.within == 3.0
+        assert sheet.rows[sheet.anchor - 1].item == sheet.rows[sheet.anchor].item
+        assert s.trail[0].mark is .Some(at) && s.trail[0].items[at].key == key
+    }
+}
+
+test "a refresh adds new memories and keeps the open one" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_memories(dir)?
+        let s = State { db_path: path.clone() }
+        send(mut s, .Start)
+        send(mut s, .Tab(.Memories))
+        send(mut s, .Memory(.Pick(1)))
+        obelisk.store.write_fixture(path, "INSERT INTO memories(id, project, summary, created_at) VALUES ('m-new', 'loom', 'Just learned', '2026-03-01T00:00:00Z');")?
+        send(mut s, .Refresh)
+        assert shown_ids(s.memories) == ["m-new", "m-file", "m-gone", "m-lost"]
+        assert s.tab == .Memories && s.memories.picked == "m-gone" && s.memories.at() == .Some(2)
+    }
+}
+
+test "the app follows an index that appears, disappears and comes back" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        let s = State { db_path: path.clone() }
+        send(mut s, .Start)
+        assert !s.ready
+        for _ in 0..2 {
+            write_many(path)?
+            send(mut s, .Refresh)
+            assert s.ready && s.error.is_empty() && s.page.total == 1000
+            std.sys.Fs.remove_tree(path)?
+            for end in ["-wal", "-shm"] { let _ = try std.sys.Fs.remove_tree("$path$end") }
+            send(mut s, .Refresh)
+            assert !s.ready && s.error.contains("obelisk --build")
+        }
+    }
+}

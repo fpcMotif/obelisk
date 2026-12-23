@@ -1,0 +1,45 @@
+namespace obelisk.app
+
+test "timestamps read as RFC 3339, SQLite text, dates and epoch numbers" {
+    assert epoch_seconds("2026-12-17T12:00:00Z") == .Some(1797508800)
+    assert epoch_seconds("2026-12-17T12:00:00.250Z") == .Some(1797508800)
+    assert epoch_seconds("2026-12-17T14:00:00+02:00") == .Some(1797508800)
+    assert epoch_seconds("2026-12-17 12:00:00") == .Some(1797508800)
+    assert epoch_seconds("2026-12-17") == .Some(1797465600)
+    assert epoch_seconds("1797508800000") == .Some(1797508800)
+    assert epoch_seconds("").is_none() && epoch_seconds("not a time").is_none()
+}
+
+test "ages and age colors follow the session list" {
+    let now: i64 = 1797508800
+    assert age_label("2026-12-17T11:59:30Z", now) == "just now"
+    assert age_label("2026-12-17T11:00:00Z", now) == "1h ago"
+    assert age_label("2026-12-15T12:00:00Z", now) == "2d ago"
+    assert age_label("bad", now) == "—"
+    assert age_color("2026-12-15T12:00:00Z", now) == 0xa855f7
+    assert age_color("2026-12-01T12:00:00Z", now) == 0x6366f1
+    assert age_color("2026-10-15T12:00:00Z", now) == 0x64748b
+    assert age_color("2026-06-01T12:00:00Z", now) == 0x475569
+}
+
+test "short times survive text that is not a timestamp" {
+    assert short_time("2026-12-17T12:34:56Z") == "2026-12-17 12:34"
+    assert short_time("2026-12-修复修复修复") == "2026-12-修复修复修复"
+    assert short_time(" ") == "—"
+}
+
+test "a long snippet keeps its first match visible" {
+    let line = snippet_line("one two three four five six seven eight nine ten «needle» eleven twelve thirteen", 30)
+    assert line.len() == 3 && line[1].hit && line[1].text == "needle"
+    assert line[0].text.starts_with("…") && line[0].text.ends_with("ten ") && line[0].text.str_width() <= 10
+    assert line[2].text.ends_with("…")
+    let cjk = snippet_line("修复索引会话修复索引会话修复索引会话 «索引» 修复", 30)
+    assert cjk[1].hit && cjk[1].text == "索引"
+}
+
+test "snippet marks become highlighted segments on one line" {
+    let s = snippet_segments("a\n«b» c")
+    assert s.len() == 3 && s[0].text == "a " && s[1].text == "b" && s[1].hit && s[2].text == " c" && !s[2].hit
+    assert snippet_segments("«open")[0].hit
+    assert snippet_segments("plain").len() == 1
+}

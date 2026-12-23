@@ -1,0 +1,412 @@
+namespace obelisk.app
+
+const LINE_LIMIT: u64 = 24
+const DIFF_LIMIT: u64 = 60
+const VALUE_LIMIT: u64 = 120
+const OUTPUT_CAP: u64 = 10000
+
+pub fn head_of(s: str, n: u64) -> str {
+    let seen: u64 = 0
+    for i in 0..s.len() {
+        if s.is_char_boundary(i) {
+            if seen == n { return s[0..i].clone() }
+            seen += 1
+        }
+    }
+    s.clone()
+}
+
+priv fn char_count(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.is_char_boundary(i) { n += 1 } }
+    n
+}
+
+priv fn json_doc(raw: [u8]) -> std.json.Cursor fails { std.json.Bad } {
+    let doc = std.json.Cursor.new(raw)
+    let end = doc
+    end.skip_value()?
+    if !end.at_end() { let _ = end.kind()? }
+    doc
+}
+
+priv fn json_text(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    match c.kind()? {
+        .Str => c.as_str()?
+        .Array => {
+            let words: Vec<str> = []
+            let items = c
+            while items.next_elem()? is .Some(e) { if e.kind()? is .Str { words.push(e.as_str()?) } }
+            std.text.join(words, " ")
+        }
+        _ => ""
+    }
+}
+
+priv fn json_field(raw: [u8], keys: Vec<str>) -> str {
+    let found = try {
+        let doc = json_doc(raw)?
+        let text = ""
+        if doc.kind()? is .Object {
+            for key in keys {
+                if text.is_empty() && doc.get_field(key)? is .Some(c) { text = json_text(c)? }
+            }
+        }
+        text
+    }
+    found.ok() ?? ""
+}
+
+priv fn preview_of(raw: str) -> str fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(raw)
+    let doc = json_doc(bytes)?
+    let kind = doc.kind()?
+    if kind is .Str { return head_of(doc.as_str()?, 90) }
+    if kind is .Object {
+        for key in ["file_path", "command", "path", "query", "description", "pattern", "url", "name", "title"] {
+            if doc.get_field(key)? is .Some(c) {
+                let text = json_text(c)?
+                if !text.is_empty() { return text }
+            }
+        }
+        let fields = doc
+        while fields.next_field()? is .Some(f) {
+            if f.value.kind()? is .Str {
+                let text = f.value.as_str()?
+                if !text.is_empty() && char_count(text) < 90 { return text }
+            }
+        }
+    }
+    head_of(raw, 90)
+}
+
+pub fn arg_preview(input: str) -> str {
+    let raw = input.trim()
+    if raw.is_empty() || raw == "{}" { return "" }
+    let text = try preview_of(raw)
+    text.ok() ?? head_of(raw, 90)
+}
+
+priv fn pad_left(s: str, width: u64) -> str {
+    let out = ""
+    for _ in s.len()..std.num.max(width, s.len()) { out.push(" ") }
+    out.push(s)
+    out
+}
+
+pub fn diff_rows(old: str, new: str, base: Row) -> Vec<Row> {
+    let a = old.split("\n")
+    let b = new.split("\n")
+    let head: u64 = 0
+    while head < a.len() && head < b.len() && a[head] == b[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < a.len() - head && tail < b.len() - head && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
+    let out: Vec<Row> = []
+    for i in 0..head { push_line(mut out, base, "${pad_left("${i + 1}", 4)} ${pad_left("${i + 1}", 4)}", a[i], .Muted) }
+    for i in head..a.len() - tail { push_line(mut out, base, "${pad_left("${i + 1}", 4)}     ", a[i], .Del) }
+    for i in head..b.len() - tail { push_line(mut out, base, "     ${pad_left("${i + 1}", 4)}", b[i], .Add) }
+    for i in 0..tail {
+        let x = a.len() - tail + i
+        let y = b.len() - tail + i
+        push_line(mut out, base, "${pad_left("${x + 1}", 4)} ${pad_left("${y + 1}", 4)}", a[x], .Muted)
+    }
+    out
+}
+
+priv fn number_len(line: str) -> u64 {
+    let at: u64 = 0
+    while at < line.len() && line.byte(at) == ' ' { at += 1 }
+    let digits = at
+    while at < line.len() && line.byte(at) >= '0' && line.byte(at) <= '9' { at += 1 }
+    if at > digits && at < line.len() && line.byte(at) == '\t' { at } else { 0 }
+}
+
+pub fn file_rows(text: str, strip: bool, base: Row) -> Vec<Row> {
+    let lines = text.split("\n")
+    let numbered = strip && lines.len() > 1
+    for i in 0..std.num.min(lines.len(), 5) {
+        if !lines[i].is_empty() && number_len(lines[i]) == 0 { numbered = false }
+    }
+    let out: Vec<Row> = []
+    for i in 0..lines.len() {
+        let n = if numbered { number_len(lines[i]) } else { 0 }
+        if n > 0 {
+            push_line(mut out, base, pad_left(lines[i][0..n].trim(), 4), lines[i][n + 1..], .Plain)
+        } else {
+            push_line(mut out, base, if numbered { "" } else { pad_left("${i + 1}", 4) }, lines[i], .Plain)
+        }
+    }
+    out
+}
+
+priv fn hex4(s: str, at: u64) -> Option<u32> {
+    if at + 4 > s.len() { return .None }
+    let n: u32 = 0
+    for i in at..at + 4 {
+        let b = s.byte(i)
+        let d: u32 = if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { return .None }
+        n = n * 16 + d
+    }
+    .Some(n)
+}
+
+@derive(Eq, Show)
+pub struct Prefix { pub text: str, pub next: u64, pub complete: bool }
+
+pub fn json_string_prefix(s: str, start: u64) -> Prefix {
+    let out = ""
+    let at = start
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == '"' { return Prefix { text: out, next: at + 1, complete: true } }
+        if b != '\\' {
+            let end = at + 1
+            while end < s.len() && !s.is_char_boundary(end) { end += 1 }
+            out.push(s[at..end])
+            at = end
+            continue
+        }
+        if at + 1 >= s.len() { return Prefix { text: out, next: s.len(), complete: false } }
+        let e = s.byte(at + 1)
+        at += 2
+        if e == 'n' { out.push("\n") } else if e == 'r' { out.push("\r") } else if e == 't' { out.push("\t") } else if e == 'b' || e == 'f' { out.push(" ") } else if e == 'u' {
+            if hex4(s, at) is .Some(hi) {
+                at += 4
+                let code = hi
+                if hi >= 0xd800 && hi < 0xdc00 && at + 6 <= s.len() && s[at..].starts_with("\\u") && hex4(s, at + 2) is .Some(lo) && lo >= 0xdc00 && lo < 0xe000 {
+                    code = 0x10000 + (hi - 0xd800) * 1024 + (lo - 0xdc00)
+                    at += 6
+                }
+                if code < 0xd800 || code >= 0xe000 { out.push_scalar(code) }
+            }
+        } else {
+            let from = at - 1
+            while at < s.len() && !s.is_char_boundary(at) { at += 1 }
+            out.push(s[from..at])
+        }
+    }
+    Prefix { text: out, next: at, complete: false }
+}
+
+@derive(Eq, Show)
+pub struct CodeResult { pub status: str, pub cell: str, pub blocks: Vec<str>, pub truncated: bool, pub others: bool }
+
+priv fn input_texts(raw: str, mut texts: Vec<str>) -> u64 fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(raw)
+    let doc = json_doc(bytes)?
+    let count: u64 = 0
+    if !(doc.kind()? is .Array) { return 0 }
+    while doc.next_elem()? is .Some(e) {
+        count += 1
+        if e.kind()? is .Object && e.get_field("type")? is .Some(k) && k.kind()? is .Str && k.as_str()? == "input_text" && e.get_field("text")? is .Some(x) && x.kind()? is .Str {
+            texts.push(x.as_str()?)
+        }
+    }
+    count
+}
+
+priv fn line_after(s: str, prefix: str) -> Option<u64> {
+    if !s.starts_with(prefix) { return .None }
+    let end = s.find("\n") ?? 0
+    if end > prefix.len() { .Some(end + 1) } else { .None }
+}
+
+pub fn code_result(raw: str, is_error: bool) -> CodeResult {
+    let texts: Vec<str> = []
+    let count = (try input_texts(raw, mut texts)).ok() ?? 0
+    let others = !texts.is_empty() && texts.len() < count
+    let truncated = false
+    if texts.is_empty() {
+        let at: u64 = 0
+        while at < raw.len() && raw[at..].contains("\"type\":\"input_text\"") {
+            let start = (raw[at..].find("\"text\":\"") ?? raw.len()) + at + 8
+            if start > raw.len() { break }
+            let part = json_string_prefix(raw, start)
+            texts.push(part.text.clone())
+            truncated = true
+            at = part.next
+            if !part.complete { break }
+        }
+    }
+    if texts.is_empty() { texts.push(raw.clone()) }
+    let status = if is_error { "failed" } else { "complete" }
+    let cell = ""
+    for name in ["completed", "failed", "running"] {
+        let first = texts[0].clone()
+        if !first.starts_with("Script $name") { continue }
+        let rest = first[7 + name.len()..].clone()
+        let id = ""
+        if line_after(rest, " with cell ID ") is .Some(n) {
+            id = rest[14..n - 1].clone()
+            rest = rest[n..].clone()
+        } else if rest.starts_with("\n") {
+            rest = rest[1..].clone()
+        } else {
+            continue
+        }
+        let .Some(n) = line_after(rest, "Wall time ") else { continue }
+        rest = rest[n..].clone()
+        if !rest.starts_with("Output:") { continue }
+        rest = rest[7..].clone()
+        if rest.starts_with("\n") { rest = rest[1..].clone() }
+        status = if name == "completed" { "complete" } else { name.clone() }
+        cell = move id
+        texts[0] = move rest
+        break
+    }
+    let blocks: Vec<str> = []
+    for text in texts {
+        if !text.is_empty() {
+            let pretty = try std.json.format_pretty(text.trim())
+            blocks.push(pretty.ok() ?? text.clone())
+        }
+    }
+    CodeResult { status, cell, blocks, truncated: truncated || char_count(raw) >= OUTPUT_CAP, others }
+}
+
+priv fn push_limited(mut out: Vec<Row>, move rows: Vec<Row>, limit: u64, all: bool) -> u64 {
+    let extra = if rows.len() > limit { rows.len() - limit } else { 0 }
+    if !all { rows.truncate(limit) }
+    out.append_move(move rows)
+    extra
+}
+
+priv fn label(base: Row, text: str, note: str) -> Row {
+    let row = Row.make(base, .Label, text)
+    row.note = note.clone()
+    row
+}
+
+priv fn plain_rows(text: str, base: Row, tone: Tone) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for line in text.split("\n") { push_line(mut out, base, "", line, tone) }
+    out
+}
+
+priv fn push_output(mut out: Vec<Row>, base: Row, output: str, failed: bool, all: bool) -> u64 {
+    if output.is_empty() { return 0 }
+    out.push(label(base, "Output", if failed { "error" } else { "" }))
+    let pretty = try std.json.format_pretty(output.trim())
+    push_limited(mut out, plain_rows(pretty.ok() ?? output.clone(), base, if failed { .Error } else { .Plain }), LINE_LIMIT, all)
+}
+
+priv fn push_fields(mut out: Vec<Row>, raw: str, base: Row, all: bool) -> u64 fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(raw)
+    let doc = json_doc(bytes)?
+    let extra: u64 = 0
+    if !(doc.kind()? is .Object) {
+        let text = if doc.kind()? is .Str { doc.as_str()? } else { std.json.format_pretty(raw)? }
+        return push_limited(mut out, plain_rows(text, base, .Plain), LINE_LIMIT, all)
+    }
+    while doc.next_field()? is .Some(f) {
+        let full = if f.value.kind()? is .Str { f.value.as_str()? } else { std.json.format_pretty(std.bytes.to_str(f.value.raw()?) ?? "")? }
+        let short = head_of(full, VALUE_LIMIT)
+        if short.len() < full.len() {
+            extra += 1
+            short.push("…")
+        }
+        let row = Row.make(base, .Field, if all { head_of(full, CHUNK_BYTES * 4) } else { short })
+        row.lead = f.key_str()?
+        out.push(move row)
+    }
+    extra
+}
+
+pub fn tool_rows(call: obelisk.store.ToolCall, base: Row, all: bool, mut out: Vec<Row>) -> u64 {
+    let input = std.bytes.of_str(call.input_json)
+    let output = if call.result is .Some(r) { r.content.clone() } else { "" }
+    let failed = if call.result is .Some(r) { r.is_error } else { false }
+    let path = json_field(input, ["file_path", "path", "TargetFile", "AbsolutePath"])
+    if path.is_empty() && call.result is .Some(r) && r.file_path is .Some(p) { path = p.clone() }
+
+    for pair in [["old_string", "new_string"], ["TargetContent", "ReplacementContent"], ["old_text", "new_text"]] {
+        let old = json_field(input, [pair[0].clone()])
+        let new = json_field(input, [pair[1].clone()])
+        if old.is_empty() && new.is_empty() { continue }
+        let rows = diff_rows(old, new, base)
+        let adds: u64 = 0
+        let dels: u64 = 0
+        for r in rows {
+            if r.tone == .Add { adds += 1 }
+            if r.tone == .Del { dels += 1 }
+        }
+        out.push(label(base, if path.is_empty() { "Diff" } else { path }, "+$adds −$dels"))
+        let extra = push_limited(mut out, move rows, DIFF_LIMIT, all)
+        return extra + push_output(mut out, base, output, failed, all)
+    }
+
+    match call.name {
+        "exec" => {
+            let source = json_field(input, ["code", "script", "input", "command"])
+            if source.is_empty() { source = (try json_whole(input)).ok() ?? call.input_json.clone() }
+            out.push(label(base, "Source", ""))
+            let extra = push_limited(mut out, file_rows(source, false, base), LINE_LIMIT, all)
+            let result = code_result(output, failed)
+            let note = if result.status == "failed" { "failed" } else if result.status == "running" { "running" } else { "" }
+            if !result.cell.is_empty() { note = if note.is_empty() { "cell ${result.cell}" } else { "$note · cell ${result.cell}" } }
+            out.push(label(base, "Result", note))
+            for block in result.blocks {
+                extra += push_limited(mut out, plain_rows(block, base, if result.status == "failed" { .Error } else { .Plain }), LINE_LIMIT, all)
+            }
+            if result.blocks.is_empty() {
+                out.push(Row.make(base, .Note, if result.status == "running" { "Execution was still running when this event was captured." } else if result.status == "failed" { "No failure details were captured." } else { "No result returned." }))
+            }
+            if result.truncated { out.push(Row.make(base, .Note, "Indexed output truncated.")) }
+            if result.others { out.push(Row.make(base, .Note, "Additional structured blocks are not shown.")) }
+            extra
+        }
+        "Bash" | "shell" => {
+            let about = json_field(input, ["description"])
+            if !about.is_empty() { out.push(Row.make(base, .Note, about)) }
+            let command = json_field(input, ["command", "cmd"])
+            if command.is_empty() { command = (try json_whole(input)).ok() ?? call.input_json.clone() }
+            let lines = plain_rows(command, base, .Plain)
+            if !lines.is_empty() { lines[0].lead = "$" }
+            let extra = push_limited(mut out, move lines, LINE_LIMIT, all)
+            if output.is_empty() { return extra }
+            out.push(label(base, "Output", if failed { "error" } else { "" }))
+            extra + push_limited(mut out, plain_rows(output, base, if failed { .Error } else { .Plain }), LINE_LIMIT, all)
+        }
+        "Read" if !failed => {
+            if output.is_empty() {
+                out.push(Row.make(base, .Note, "No content returned."))
+                return 0
+            }
+            let rows = file_rows(output, true, base)
+            out.push(label(base, if path.is_empty() { "File contents" } else { path }, "${rows.len()} lines"))
+            push_limited(mut out, move rows, LINE_LIMIT, all)
+        }
+        "Write" => {
+            let rows = file_rows(json_field(input, ["content", "CodeContent"]), false, base)
+            out.push(label(base, if path.is_empty() { "New file" } else { path }, "${rows.len()} lines"))
+            let extra = push_limited(mut out, move rows, LINE_LIMIT, all)
+            extra + push_output(mut out, base, output, failed, all)
+        }
+        _ => {
+            let extra: u64 = 0
+            if !call.input_json.trim().is_empty() && call.input_json.trim() != "{}" {
+                out.push(label(base, "Input", ""))
+                let mark = out.len()
+                let done = try push_fields(mut out, call.input_json, base, all)
+                match done {
+                    .Ok(n) => { extra = n }
+                    .Err(_) => {
+                        out.truncate(mark)
+                        extra = push_limited(mut out, plain_rows(call.input_json, base, .Plain), LINE_LIMIT, all)
+                    }
+                }
+            }
+            if (call.name == "Agent" || call.name == "Task") && !failed && !output.is_empty() {
+                out.push(label(base, "Output", ""))
+                markdown_rows(output, base, mut out)
+                return extra
+            }
+            extra + push_output(mut out, base, output, failed, all)
+        }
+    }
+}
+
+priv fn json_whole(input: [u8]) -> str fails { std.json.Bad } {
+    let doc = json_doc(input)?
+    json_text(doc)?
+}

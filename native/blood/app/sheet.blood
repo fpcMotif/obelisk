@@ -1,0 +1,97 @@
+namespace obelisk.app
+
+const OVERSCAN: f32 = 300.0
+
+pub struct Sheet {
+    pub rows: Vec<Row> = [],
+    pub anchor: u64 = 0,
+    pub within: f32 = 0.0,
+    pub view: f32 = 0.0,
+    pub stale: bool = true,
+}
+
+@derive(Copy)
+pub struct Span { pub first: u64, pub end: u64 }
+
+pub fn Sheet.replace(mut t: Sheet, move rows: Vec<Row>) {
+    for i in 0..std.num.min(t.rows.len(), rows.len()) {
+        if t.rows[i].kind != rows[i].kind || t.rows[i].text != rows[i].text { break }
+        rows[i].h = t.rows[i].h
+    }
+    t.rows = move rows
+    if t.anchor >= t.rows.len() {
+        t.anchor = 0
+        t.within = 0.0
+    }
+    t.stale = true
+}
+
+pub fn Sheet.shown(t: Sheet, view: f32) -> Span {
+    let first = t.anchor
+    let above: f32 = 0.0
+    while first > 0 && above < OVERSCAN {
+        first -= 1
+        above += t.rows[first].h
+    }
+    let end = t.anchor
+    let below = -t.within
+    while end < t.rows.len() && below < view + OVERSCAN {
+        below += t.rows[end].h
+        end += 1
+    }
+    Span { first, end }
+}
+
+pub fn Sheet.settle(mut t: Sheet, w: ui.Scene<Msg>, dy: f32) -> bool {
+    let list = ui.key("app").child("detail").child("timeline")
+    let .Some(box) = w.rect_of(list) else { return std.mem.replace(mut t.stale, false) }
+    let changed = t.view != box.h
+    t.view = box.h
+    if t.stale {
+        t.stale = false
+        changed = true
+    } else {
+        let span = t.shown(box.h)
+        for ix in span.first..span.end {
+            if w.rect_of(list.index(ix)) is .Some(r) && r.h != t.rows[ix].h {
+                t.rows[ix].h = r.h
+                changed = true
+            }
+        }
+    }
+    let at = t.anchor
+    let within = t.within
+    t.scroll(dy)
+    changed || at != t.anchor || within != t.within
+}
+
+pub fn Sheet.scroll(mut t: Sheet, dy: f32) {
+    t.within += dy
+    while t.within < 0.0 && t.anchor > 0 {
+        t.anchor -= 1
+        t.within += t.rows[t.anchor].h
+    }
+    while t.anchor + 1 < t.rows.len() && t.within >= t.rows[t.anchor].h {
+        t.within -= t.rows[t.anchor].h
+        t.anchor += 1
+    }
+    t.within = std.num.max(t.within, 0.0)
+    let below = -t.within
+    let at = t.anchor
+    while at < t.rows.len() && below < t.view {
+        below += t.rows[at].h
+        at += 1
+    }
+    let short = t.view - below
+    while short > 0.0 {
+        if t.within >= short {
+            t.within -= short
+            return
+        }
+        short -= t.within
+        t.within = 0.0
+        if t.anchor == 0 { return }
+        t.anchor -= 1
+        t.within = t.rows[t.anchor].h
+    }
+}

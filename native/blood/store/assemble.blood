@@ -1,0 +1,155 @@
+namespace obelisk.store
+
+priv fn is_blank(text: Option<str>) -> bool {
+    if text is .Some(t) { t.is_empty() } else { true }
+}
+
+priv fn text_of(text: Option<str>) -> str {
+    if text is .Some(t) { t.clone() } else { "" }
+}
+
+priv fn Message.is_assistant(m: Message, content_type: str) -> bool { m.kind == "assistant" && m.content_type == content_type }
+
+priv fn Message.is_omitted(m: Message, attached: Set<str>) -> bool {
+    m.content_type == "tool_result" && (attached.contains(m.uuid) || is_blank(m.text))
+}
+
+priv fn attach_calls(mut messages: Vec<Message>, move rows: TimelineRows) -> Set<str> {
+    let at: Map<str, u64> = Map.new()
+    for i in 0..messages.len() { at.insert(messages[i].uuid.clone(), i) }
+    let calls: Set<str> = Set.new()
+    for call in rows.calls {
+        if at.contains(call.message_uuid) { let _ = calls.insert(call.id.clone()) }
+    }
+    let attached: Set<str> = Set.new()
+    let results: Map<str, u64> = Map.new()
+    for i in 0..rows.results.len() {
+        let r = rows.results[i]
+        if at.contains(r.message_uuid) {
+            results.insert(r.tool_use_id.clone(), i)
+            if calls.contains(r.tool_use_id) { let _ = attached.insert(r.message_uuid.clone()) }
+        }
+    }
+    let subagents: Map<str, u64> = Map.new()
+    for i in 0..rows.subagents.len() {
+        let id = rows.subagents[i].parent_call_id
+        if !id.is_empty() { subagents.insert(id.clone(), i) }
+    }
+    let workflows: Map<str, u64> = Map.new()
+    for i in 0..rows.workflows.len() {
+        let id = text_of(rows.workflows[i].parent_call_id)
+        if !id.is_empty() { workflows.insert(id, i) }
+    }
+    for call in rows.calls {
+        if at.lookup(call.message_uuid) is .Some(i) {
+            let full = call.clone()
+            if results.lookup(call.id) is .Some(k) { full.result = .Some(rows.results[k].clone()) }
+            if subagents.lookup(call.id) is .Some(k) { full.subagent = .Some(rows.subagents[k].clone()) }
+            if workflows.lookup(call.id) is .Some(k) { full.workflow = .Some(rows.workflows[k].clone()) }
+            messages[i].tool_calls.push(full)
+        }
+    }
+    attached
+}
+
+priv fn attach_thinking(mut raw: Vec<Message>) -> Set<str> {
+    let at: Map<str, u64> = Map.new()
+    for i in 0..raw.len() { at.insert(raw[i].uuid.clone(), i) }
+    let attached: Set<str> = Set.new()
+    for i in 0..raw.len() {
+        if raw[i].is_assistant("thinking") && at.lookup(text_of(raw[i].parent_uuid)) is .Some(p) {
+            let uuid = raw[i].uuid.clone()
+            if raw[p].kind == "assistant" && raw[p].content_type != "thinking" && uuid.starts_with("${raw[p].uuid}:think") {
+                let part = text_of(raw[i].text)
+                let before = text_of(raw[p].thinking)
+                raw[p].thinking = .Some(if before.is_empty() { part } else { "$before\n\n$part" })
+                let _ = attached.insert(uuid)
+            }
+        }
+    }
+    attached
+}
+
+priv fn append_calls(mut into: Message, mut from: Message) {
+    let calls = std.mem.take(mut from.tool_calls)
+    for call in calls { into.tool_calls.push(call.clone()) }
+    if from.turn_duration_ms.is_some() { into.turn_duration_ms = from.turn_duration_ms }
+}
+
+priv fn Message.has_instructions(m: Message) -> bool { m.content_type == "skill_instructions" && !is_blank(m.text) }
+
+priv fn Message.ran_skill(m: Message) -> bool { m.tool_calls.find_index { c => c.is_skill }.is_some() }
+
+priv fn Message.joins_calls(m: Message) -> bool { m.is_assistant("tool_use") && is_blank(m.thinking) }
+
+pub fn assemble_timeline(move rows: TimelineRows) -> Vec<Message> {
+    let raw = std.mem.take(mut rows.messages)
+    raw.sort_by { a, b =>
+        let first = text_of(a.timestamp).cmp(text_of(b.timestamp))
+        if first == .Equal { a.uuid.cmp(b.uuid) } else { first }
+    }
+    let answered = attach_calls(mut raw, move rows)
+    let thought = attach_thinking(mut raw)
+    let out: Vec<Message> = Vec.with_capacity(raw.len())
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n {
+        if thought.contains(raw[i].uuid) || raw[i].is_omitted(answered) {
+            i += 1
+            continue
+        }
+        let next = i + 1
+        if raw[i].is_assistant("thinking") {
+            let parts: Vec<str> = [text_of(raw[i].text)]
+            while next < n && raw[next].is_assistant("thinking") {
+                parts.push(text_of(raw[next].text))
+                next += 1
+            }
+            let joined = std.text.join(parts, "\n\n")
+            if next < n && raw[next].kind == "assistant" {
+                raw[next].thinking = .Some(joined)
+            } else {
+                let alone = std.mem.take(mut raw[i])
+                alone.text = .Some(joined)
+                out.push(alone)
+            }
+            i = next
+            continue
+        }
+        let m = std.mem.take(mut raw[i])
+        if m.is_assistant("tool_use") {
+            let skill_only = m.tool_calls.len() == 1 && m.tool_calls[0].is_skill
+            while next < n {
+                if thought.contains(raw[next].uuid) || raw[next].is_omitted(answered) {
+                    next += 1
+                } else if raw[next].has_instructions() {
+                    m.skill_md = std.mem.take(mut raw[next].text)
+                    next += 1
+                } else if !skill_only && raw[next].joins_calls() {
+                    append_calls(mut m, mut raw[next])
+                    if is_blank(m.text) && !is_blank(raw[next].text) { m.text = std.mem.take(mut raw[next].text) }
+                    next += 1
+                } else {
+                    break
+                }
+            }
+        } else if m.kind == "assistant" {
+            while next < n {
+                if thought.contains(raw[next].uuid) || raw[next].is_omitted(answered) {
+                    next += 1
+                } else if raw[next].has_instructions() && m.ran_skill() {
+                    m.skill_md = std.mem.take(mut raw[next].text)
+                    next += 1
+                } else if raw[next].joins_calls() {
+                    append_calls(mut m, mut raw[next])
+                    next += 1
+                } else {
+                    break
+                }
+            }
+        }
+        out.push(m)
+        i = next
+    }
+    out
+}

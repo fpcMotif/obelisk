@@ -1,0 +1,163 @@
+namespace obelisk.app
+
+@derive(Eq)
+pub enum MemoryMsg {
+    Typed(str),
+    Search(u64),
+    Archived(bool),
+    Project(str),
+    Scroll { dy: f32, view: f32 },
+    Move { by: i64, view: f32 },
+    Pick(u64),
+    Source,
+    Reveal,
+}
+
+@derive(Eq, Show)
+pub struct Facet { pub name: str, pub count: u64 }
+
+pub struct MemoryList {
+    pub all: Vec<obelisk.store.Memory> = [],
+    pub shown: Vec<u64> = [],
+    pub text: str = "",
+    pub typed: u64 = 0,
+    pub archived: bool = false,
+    pub project: str = "",
+    pub top: f32 = 0.0,
+    pub picked: str = "",
+    pub sheet: Sheet = Sheet {},
+}
+
+pub fn memory_title(m: obelisk.store.Memory) -> str {
+    let line = first_line(or_text(m.summary, ""))
+    if line.is_empty() { line = first_line(m.body) }
+    let from = line.skip_bytes(0) { b => b == '#' || b == ' ' }
+    if from < line.len() { line[from..].clone() } else { m.id.clone() }
+}
+
+pub fn body_source_label(source: obelisk.store.BodySource) -> str {
+    match source {
+        .Column => "Saved in the index"
+        .File => "Markdown file"
+        .Summary => "Summary only"
+    }
+}
+
+priv fn push_field(mut out: Vec<Row>, base: Row, label: str, value: str) {
+    if value.is_empty() { return }
+    let row = Row.make(base, .Field, value)
+    row.lead = label.clone()
+    out.push(move row)
+}
+
+pub fn memory_rows(m: obelisk.store.Memory) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let quiet = Row { kind: .Field, card: .Quiet }
+    out.push(Row.make(quiet, .Gap, ""))
+    out.push(Row.make(quiet, .Foot, ""))
+    push_field(mut out, quiet, "Updated", short_time(m.updated_at))
+    push_field(mut out, quiet, "Created", if m.created_at is .Some(t) { short_time(t) } else { "" })
+    if m.deleted_at is .Some(t) { push_field(mut out, quiet, "Archived", joined([short_time(t), or_text(m.deleted_reason, "")])) }
+    push_field(mut out, quiet, "Project", or_text(m.project, ""))
+    push_field(mut out, quiet, "Session", or_text(m.session_title, or_text(m.session_id, "")))
+    push_field(mut out, quiet, "Text from", body_source_label(m.body_source))
+    push_field(mut out, quiet, "File", or_text(m.path, ""))
+    push_field(mut out, quiet, "Id", m.id)
+    push_field(mut out, quiet, "Content hash", m.content_hash)
+    out.push(Row.make(quiet, .Foot, ""))
+    out.push(Row.make(quiet, .Gap, ""))
+    let body = Row { kind: .Para, item: 1, card: .Reply }
+    out.push(Row.make(body, .Foot, ""))
+    if m.body.trim().is_empty() { out.push(Row.make(body, .Note, "This memory has no text.")) } else { markdown_rows(m.body.trim(), body, mut out) }
+    out.push(Row.make(body, .Foot, ""))
+    out.push(Row.make(quiet, .Gap, ""))
+    out
+}
+
+pub fn MemoryList.at(l: MemoryList) -> Option<u64> { l.shown.find_index { i => l.all[i].id == l.picked } }
+
+pub fn MemoryList.current(l: MemoryList) -> Option<obelisk.store.Memory> {
+    let .Some(at) = l.at() else { return .None }
+    .Some(l.all[l.shown[at]].clone())
+}
+
+pub fn MemoryList.projects(l: MemoryList) -> Vec<Facet> {
+    let out: Vec<Facet> = []
+    for m in l.all {
+        let name = or_text(m.project, "")
+        if name.is_empty() || m.is_archived() != l.archived { continue }
+        let known = out.find_index { f => f.name == name }
+        if known is .Some(at) { out[at].count += 1 } else { out.push(Facet { name, count: 1 }) }
+    }
+    out.sort_by { a, b => if a.count != b.count { b.count.cmp(a.count) } else { std.text.cmp(a.name, b.name) } }
+    out
+}
+
+priv fn MemoryList.pick(mut l: MemoryList, at: u64) {
+    if at >= l.shown.len() { return }
+    let m = l.all[l.shown[at]]
+    let rows = memory_rows(m)
+    if l.picked == m.id {
+        l.sheet.replace(move rows)
+        return
+    }
+    l.picked = m.id.clone()
+    l.sheet = Sheet { rows }
+}
+
+priv fn MemoryList.refilter(mut l: MemoryList) {
+    let shown: Vec<u64> = []
+    for i in 0..l.all.len() {
+        let m = l.all[i]
+        if m.is_archived() == l.archived && (l.project.is_empty() || or_text(m.project, "") == l.project) { shown.push(i) }
+    }
+    l.shown = move shown
+    if l.shown.is_empty() {
+        l.picked = ""
+        l.sheet = Sheet {}
+        return
+    }
+    l.pick(l.at() ?? 0)
+}
+
+pub fn MemoryList.load(mut l: MemoryList, db: obelisk.store.Db) needs { obelisk.store.Sqlite, std.sys.Fs } fails { obelisk.store.DbError } {
+    l.all = db.search_memories(l.text, true)?
+    l.refilter()
+}
+
+pub fn MemoryList.update(mut l: MemoryList, msg: MemoryMsg, mut cmds: ui.Cmds<Msg>) -> bool {
+    match msg {
+        .Typed(text) => {
+            l.text = text.clone()
+            l.typed += 1
+            cmds.after(std.time.millis(TYPING_PAUSE_MS), Msg.Memory(.Search(l.typed)))
+        }
+        .Search(n) => {
+            if n != l.typed { return false }
+            l.top = 0.0
+            return true
+        }
+        .Archived(on) => {
+            l.archived = on
+            l.project = ""
+            l.top = 0.0
+            l.refilter()
+        }
+        .Project(name) => {
+            l.project = name.clone()
+            l.top = 0.0
+            l.refilter()
+        }
+        .Scroll { dy, view } => { l.top = std.num.clamp(l.top + dy, 0.0, max_top(l.shown.len(), view)) }
+        .Move { by, view } => {
+            if l.shown.is_empty() { return false }
+            let next = std.num.clamp((l.at() ?? 0).to_i64() + by, 0, l.shown.len().to_i64() - 1).to_u64()
+            l.top = follow(l.top, next, view)
+            l.pick(next)
+        }
+        .Pick(at) => { l.pick(at) }
+        .Source => { return true }
+        .Reveal => {}
+    }
+    false
+}

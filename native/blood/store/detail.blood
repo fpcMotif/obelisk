@@ -1,0 +1,272 @@
+namespace obelisk.store
+
+@derive(Eq, Show, Default)
+pub struct ToolResult {
+    pub tool_use_id: str,
+    pub message_uuid: str,
+    pub session_id: str,
+    pub content: str,
+    pub file_path: Option<str>,
+    pub is_error: bool,
+}
+
+@derive(Eq, Show, Default)
+pub struct Subagent {
+    pub agent_id: str,
+    pub parent_call_id: str,
+    pub agent_type: Option<str>,
+    pub description: Option<str>,
+    pub duration_ms: Option<i64>,
+    pub total_tokens: Option<i64>,
+}
+
+@derive(Eq, Show, Default)
+pub struct WorkflowAgent {
+    pub agent_id: str,
+    pub phase: Option<str>,
+    pub label: Option<str>,
+    pub state: Option<str>,
+    pub tokens: Option<i64>,
+    pub duration_ms: Option<i64>,
+}
+
+@derive(Eq, Show, Default)
+pub struct Workflow {
+    pub run_id: str,
+    pub parent_call_id: Option<str>,
+    pub name: Option<str>,
+    pub status: Option<str>,
+    pub duration_ms: Option<i64>,
+    pub total_tokens: Option<i64>,
+    pub agent_count: i64,
+    pub agents: Vec<WorkflowAgent>,
+}
+
+@derive(Eq, Show, Default)
+pub struct ToolCall {
+    pub id: str,
+    pub message_uuid: str,
+    pub name: str,
+    pub is_skill: bool,
+    pub input_json: str,
+    pub result: Option<ToolResult>,
+    pub subagent: Option<Subagent>,
+    pub workflow: Option<Workflow>,
+}
+
+@derive(Eq, Show, Default)
+pub struct Message {
+    pub uuid: str,
+    pub kind: str,
+    pub timestamp: Option<str>,
+    pub text: Option<str>,
+    pub content_type: str,
+    pub parent_uuid: Option<str>,
+    pub is_meta: bool,
+    pub session_id: str,
+    pub cwd: Option<str>,
+    pub model: Option<str>,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub turn_duration_ms: Option<i64>,
+    pub tool_calls: Vec<ToolCall>,
+    pub thinking: Option<str>,
+    pub skill_md: Option<str>,
+}
+
+@derive(Eq, Show, Default)
+pub struct Summary {
+    pub id: str,
+    pub session_id: str,
+    pub timestamp: Option<str>,
+    pub source: str,
+    pub content: str,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+}
+
+@derive(Eq, Show, Default)
+pub struct SessionDetail {
+    pub session: Option<Session>,
+    pub messages: Vec<Message>,
+    pub workflows: Vec<Workflow>,
+    pub summaries: Vec<Summary>,
+}
+
+pub struct TimelineRows {
+    pub messages: Vec<Message>,
+    pub calls: Vec<ToolCall>,
+    pub results: Vec<ToolResult>,
+    pub subagents: Vec<Subagent>,
+    pub workflows: Vec<Workflow>,
+}
+
+const MESSAGE_COLUMNS: str = "m.uuid, COALESCE(NULLIF(m.type, ''), m.role, ''), m.timestamp, m.text, COALESCE(m.content_type, ''), CASE WHEN m.content_type = 'thinking' THEN m.parent_uuid END, COALESCE(m.is_meta, 0), COALESCE(m.session_id, ''), m.cwd, m.model, m.input_tokens, m.output_tokens, m.turn_duration_ms"
+const CALL_COLUMNS: str = "tc.id, COALESCE(tc.message_uuid, ''), COALESCE(tc.name, ''), COALESCE(tc.presentation, '') = 'skill', COALESCE(tc.input_json, '')"
+const RESULT_COLUMNS: str = "tr.tool_use_id, COALESCE(tr.message_uuid, ''), COALESCE(tr.session_id, ''), COALESCE(tr.content, ''), tr.file_path, COALESCE(tr.is_error, 0)"
+const MAIN_MESSAGES: str = "m.session_id = ?1 AND (m.agent_id IS NULL OR m.agent_id = m.session_id) AND COALESCE(m.visibility, 'visible') = 'visible'"
+const AGENT_MESSAGES: str = "m.agent_id = ?1 AND COALESCE(m.visibility, 'visible') = 'visible'"
+
+priv fn message_of(r: Row) -> Message needs { Sqlite } {
+    Message {
+        uuid: r.text(0),
+        kind: r.text(1),
+        timestamp: r.text_opt(2),
+        text: r.text_opt(3),
+        content_type: r.text(4),
+        parent_uuid: r.text_opt(5),
+        is_meta: r.int(6) != 0,
+        session_id: r.text(7),
+        cwd: r.text_opt(8),
+        model: r.text_opt(9),
+        input_tokens: r.int_opt(10),
+        output_tokens: r.int_opt(11),
+        turn_duration_ms: r.int_opt(12),
+        tool_calls: [],
+        thinking: .None,
+        skill_md: .None,
+    }
+}
+
+priv fn call_of(r: Row) -> ToolCall needs { Sqlite } {
+    ToolCall {
+        id: r.text(0),
+        message_uuid: r.text(1),
+        name: r.text(2),
+        is_skill: r.int(3) != 0,
+        input_json: r.text(4),
+        result: .None,
+        subagent: .None,
+        workflow: .None,
+    }
+}
+
+priv fn result_of(r: Row) -> ToolResult needs { Sqlite } {
+    ToolResult {
+        tool_use_id: r.text(0),
+        message_uuid: r.text(1),
+        session_id: r.text(2),
+        content: r.text(3),
+        file_path: r.text_opt(4),
+        is_error: r.int(5) != 0,
+    }
+}
+
+priv fn Db.subagents_where(db: Db, filter: str, id: str) -> Vec<Subagent> needs { Sqlite } fails { DbError } {
+    let rows = db.query(
+        "read subagents",
+        "SELECT agent_id, COALESCE(parent_tool_use_id, ''), agent_type, description, duration_ms, total_tokens FROM subagents WHERE $filter ORDER BY rowid",
+        [.Text(id.clone())],
+    ) { r =>
+        Subagent {
+            agent_id: r.text(0),
+            parent_call_id: r.text(1),
+            agent_type: r.text_opt(2),
+            description: r.text_opt(3),
+            duration_ms: r.int_opt(4),
+            total_tokens: r.int_opt(5),
+        }
+    }?
+    for i in 0..rows.len() {
+        if rows[i].total_tokens.is_none() {
+            let sums = db.query(
+                "sum subagent tokens",
+                "SELECT SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) FROM messages WHERE agent_id = ?1 AND (input_tokens IS NOT NULL OR output_tokens IS NOT NULL)",
+                [.Text(rows[i].agent_id.clone())],
+            ) { r => r.int_opt(0) }?
+            rows[i].total_tokens = sums[0]
+        }
+    }
+    rows
+}
+
+priv fn Db.workflows_where(db: Db, filter: str, id: str) -> Vec<Workflow> needs { Sqlite } fails { DbError } {
+    let rows = db.query(
+        "read workflows",
+        "SELECT run_id, parent_tool_use_id, workflow_name, status, duration_ms, total_tokens, COALESCE(agent_count, 0) FROM workflows WHERE $filter ORDER BY rowid",
+        [.Text(id.clone())],
+    ) { r =>
+        Workflow {
+            run_id: r.text(0),
+            parent_call_id: r.text_opt(1),
+            name: r.text_opt(2),
+            status: r.text_opt(3),
+            duration_ms: r.int_opt(4),
+            total_tokens: r.int_opt(5),
+            agent_count: r.int(6),
+            agents: [],
+        }
+    }?
+    for i in 0..rows.len() {
+        rows[i].agents = db.query(
+            "read workflow agents",
+            "SELECT agent_id, phase, label, state, tokens, duration_ms FROM workflow_agents WHERE run_id = ?1 ORDER BY rowid",
+            [.Text(rows[i].run_id.clone())],
+        ) { r =>
+            WorkflowAgent {
+                agent_id: r.text(0),
+                phase: r.text_opt(1),
+                label: r.text_opt(2),
+                state: r.text_opt(3),
+                tokens: r.int_opt(4),
+                duration_ms: r.int_opt(5),
+            }
+        }?
+    }
+    rows
+}
+
+pub fn Db.session_detail(db: Db, session_id: str) -> SessionDetail needs { Sqlite } fails { DbError } {
+    let id: Vec<Bind> = [.Text(session_id.clone())]
+    let session = db.session(session_id)?
+    let workflows = db.workflows_where("session_id = ?1", session_id)?
+    let rows = TimelineRows {
+        messages: db.query("read messages", "SELECT $MESSAGE_COLUMNS FROM messages m WHERE $MAIN_MESSAGES ORDER BY m.timestamp, m.uuid", id) { r => message_of(r) }?,
+        calls: db.query("read tool calls", "SELECT $CALL_COLUMNS FROM messages m CROSS JOIN tool_calls tc ON tc.message_uuid = m.uuid WHERE $MAIN_MESSAGES AND tc.session_id = ?1 ORDER BY tc.rowid", id) { r => call_of(r) }?,
+        results: db.query("read tool results", "SELECT $RESULT_COLUMNS FROM messages m CROSS JOIN tool_results tr ON tr.message_uuid = m.uuid WHERE $MAIN_MESSAGES AND tr.session_id = ?1 ORDER BY tr.rowid", id) { r => result_of(r) }?,
+        subagents: db.subagents_where("session_id = ?1", session_id)?,
+        workflows: workflows.clone(),
+    }
+    let summaries = db.query(
+        "read summaries",
+        "SELECT CAST(id AS TEXT), COALESCE(session_id, ''), timestamp, COALESCE(source, ''), COALESCE(content, ''), input_tokens, output_tokens FROM summaries WHERE session_id = ?1 AND COALESCE(visibility, 'visible') = 'visible' ORDER BY rowid",
+        id,
+    ) { r =>
+        Summary {
+            id: r.text(0),
+            session_id: r.text(1),
+            timestamp: r.text_opt(2),
+            source: r.text(3),
+            content: r.text(4),
+            input_tokens: r.int_opt(5),
+            output_tokens: r.int_opt(6),
+        }
+    }?
+    SessionDetail { session, messages: assemble_timeline(move rows), workflows, summaries }
+}
+
+pub fn Db.subagent(db: Db, agent_id: str) -> Option<Subagent> needs { Sqlite } fails { DbError } {
+    db.subagents_where("agent_id = ?1", agent_id)?.get_cloned(0)
+}
+
+pub fn Db.agent_of_message(db: Db, uuid: str) -> str needs { Sqlite } fails { DbError } {
+    let found = db.query("find the message", "SELECT agent_id FROM messages WHERE uuid = ?1 AND agent_id IS NOT NULL AND agent_id != session_id", [.Text(uuid.clone())]) { r => r.text(0) }?
+    found.get_cloned(0) ?? ""
+}
+
+pub fn Db.message_time(db: Db, uuid: str) -> Option<str> needs { Sqlite } fails { DbError } {
+    db.query("find the message", "SELECT COALESCE(timestamp, '') FROM messages WHERE uuid = ?1", [.Text(uuid.clone())]) { r => r.text(0) }?.get_cloned(0)
+}
+
+pub fn Db.subagent_detail(db: Db, agent_id: str) -> Vec<Message> needs { Sqlite } fails { DbError } {
+    let id: Vec<Bind> = [.Text(agent_id.clone())]
+    let owner = "session_id IN (SELECT DISTINCT session_id FROM messages WHERE agent_id = ?1)"
+    let rows = TimelineRows {
+        messages: db.query("read messages", "SELECT $MESSAGE_COLUMNS FROM messages m WHERE $AGENT_MESSAGES ORDER BY m.timestamp, m.uuid", id) { r => message_of(r) }?,
+        calls: db.query("read tool calls", "SELECT $CALL_COLUMNS FROM messages m CROSS JOIN tool_calls tc ON tc.message_uuid = m.uuid WHERE $AGENT_MESSAGES ORDER BY tc.rowid", id) { r => call_of(r) }?,
+        results: db.query("read tool results", "SELECT $RESULT_COLUMNS FROM messages m CROSS JOIN tool_results tr ON tr.message_uuid = m.uuid WHERE $AGENT_MESSAGES ORDER BY tr.rowid", id) { r => result_of(r) }?,
+        subagents: db.subagents_where(owner, agent_id)?,
+        workflows: db.workflows_where(owner, agent_id)?,
+    }
+    assemble_timeline(move rows)
+}
