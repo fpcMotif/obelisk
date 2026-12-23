@@ -1,14 +1,15 @@
 namespace obelisk.cli
 
-const CLI_TEST_SEED: str = """
+priv fn make_test_seed(now_ts: str) -> str {
+    """
     INSERT INTO sessions(id, title, project, project_path, started_at, ended_at, git_branch, message_count, source) VALUES
       ('s1', 'Fix the Watcher', 'obelisk', '/p/obelisk', '2026-01-01T00:00:00.000Z', '2026-01-01T02:00:00.000Z', 'main', 3, 'claude'),
       ('s2', 'Codex Search', 'other', '/p/other', '2026-01-02T00:00:00.000Z', NULL, 'dev', 2, 'codex'),
       ('s3', NULL, 'obelisk', '/p/obelisk', '2026-01-03T00:00:00.000Z', NULL, NULL, 0, 'claude');
     INSERT INTO messages(uuid, session_id, type, role, timestamp, text, content_type, is_meta, visibility, cwd, model, source) VALUES
-      ('m1', 's1', 'user', 'user', '2026-01-01T00:00:00.000Z', 'needle --limit --help nonce-tok-99', 'text', 0, 'visible', '/p/obelisk', NULL, 'claude'),
-      ('m2', 's1', 'assistant', 'assistant', '2026-01-01T00:00:01.000Z', '', 'tool_use', 0, 'visible', '/p/obelisk', 'claude-sonnet-4-5', 'claude'),
-      ('m3', 's1', 'assistant', 'assistant', '2026-01-01T00:00:02.000Z', 'finished watcher fix', 'text', 0, 'visible', '/p/obelisk', 'claude-sonnet-4-5', 'claude'),
+      ('m1', 's1', 'user', 'user', '$now_ts', 'needle --limit --help nonce-tok-99', 'text', 0, 'visible', '/p/obelisk', NULL, 'claude'),
+      ('m2', 's1', 'assistant', 'assistant', '$now_ts', '', 'tool_use', 0, 'visible', '/p/obelisk', 'claude-sonnet-4-5', 'claude'),
+      ('m3', 's1', 'assistant', 'assistant', '$now_ts', 'finished watcher fix', 'text', 0, 'visible', '/p/obelisk', 'claude-sonnet-4-5', 'claude'),
       ('m4', 's2', 'user', 'user', '2026-01-02T00:00:00.000Z', 'codex needle token', 'text', 0, 'visible', '/p/other', NULL, 'codex');
     INSERT INTO tool_calls(id, message_uuid, session_id, name, presentation, input_json) VALUES
       ('tc1', 'm2', 's1', 'Read', 'default', '{"file_path":"a.blood"}');
@@ -22,6 +23,7 @@ const CLI_TEST_SEED: str = """
       ('mem1', 's1', 'obelisk', 'Always pin WAL pragmas', '2026-01-01T01:00:00.000Z', NULL),
       ('mem2', 's1', 'obelisk', 'Old retired note', '2026-01-01T00:30:00.000Z', '2026-01-02T00:00:00.000Z');
 """
+}
 
 priv fn read_schema_sql() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     if std.sys.Fs.exists("../../packages/core/src/schema.sql") ?? false {
@@ -31,10 +33,12 @@ priv fn read_schema_sql() -> str needs { std.sys.Fs } fails { std.sys.IoError, s
     }
 }
 
-priv fn create_test_db(dir: std.r#test.TempDir) -> str needs { obelisk.store.Sqlite, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+priv fn create_test_db(dir: std.r#test.TempDir) -> str needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
     let path = dir.join("obelisk.sqlite")?
     let schema = read_schema_sql()?
-    let full = "PRAGMA journal_mode = WAL; $schema $CLI_TEST_SEED"
+    let now_ts = std.time.format_rfc3339(std.sys.Clock.wall())
+    let seed = make_test_seed(now_ts)
+    let full = "PRAGMA journal_mode = WAL; $schema $seed"
     let handle: u64 = 0
     let rc: i32 = 0
     provide { std.mem.Arena } {

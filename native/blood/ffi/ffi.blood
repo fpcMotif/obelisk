@@ -475,6 +475,57 @@ pub fn ffi_version() -> u32 {
     200u32
 }
 
+@export("obelisk_blood_open")
+pub fn ffi_open(db_path: [u8]) -> u64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let .Some(paths) = resolve_ffi_paths(db_path) else { return 0 }
+        let opened = try obelisk.store.Db.open(paths.db_path)
+        match move opened {
+            .Ok(db) => db.into_ffi_slot()
+            .Err(_) => 0
+        }
+    }
+}
+
+@export("obelisk_blood_close")
+pub fn ffi_close(slot: u64) {
+    provide { obelisk.store.Sqlite } {
+        obelisk.store.close_ffi_slot(slot)
+    }
+}
+
+@export("obelisk_blood_search_handle_json")
+pub fn ffi_search_handle_json(
+    slot: u64,
+    query: [u8],
+    limit: u64,
+    snippet_tokens: i64,
+    context_limit: u64,
+    mut out: [u8],
+) -> i64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        if context_limit > 6 || snippet_tokens > 64 { return -1 }
+        let .Ok(q_str) = try std.text.from_utf8_slice(query) else { return -1 }
+        let .Some(db) = obelisk.store.take_ffi_db(slot) else { return -1 }
+        let buf = std.bytes.Bytes.with_capacity(1024)
+        let q = obelisk.store.CliSearchQuery {
+            text: q_str,
+            limit,
+            context_limit,
+            snippet_tokens: if snippet_tokens <= 0 { .None } else { .Some(snippet_tokens) },
+        }
+        let res = try db.cli_search(q)
+        obelisk.store.restore_ffi_db(slot, move db)
+        match move res {
+            .Ok(hits) => {
+                put_search_hits(mut buf, hits.view_of())
+                copy_to_out(buf, mut out)
+            }
+            .Err(_) => -1
+        }
+    }
+}
+
 @export("obelisk_blood_search_json")
 pub fn ffi_search_json(
     db_path: [u8],

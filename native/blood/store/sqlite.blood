@@ -280,6 +280,13 @@ pub fn DbError.message(e: DbError) -> str {
 pub fn Db.open(path: str) -> Db needs { Sqlite, std.sys.Fs } fails { DbError } {
     let there = std.sys.Fs.exists(path) ?? false
     if !there { fail .NotFound { path: path.clone() } }
+    if file_bytes("$path-wal") == 0 {
+        let direct = try open_with(path, OPEN_READWRITE)
+        match move direct {
+            .Ok(db) => { return db }
+            .Err(_) => { return open_with(path, OPEN_READONLY)? }
+        }
+    }
     let first = try open_with(path, OPEN_READONLY)
     match move first {
         .Ok(db) => db
@@ -333,12 +340,25 @@ priv fn open_with(path: str, access: i32) -> Db needs { Sqlite } fails { DbError
             fail e
         }
     }
-    let db = Db { handle, cache: alloc_cache() }
-    errdefer db.close()
-    db.run("PRAGMA query_only = ON; PRAGMA busy_timeout = 250; PRAGMA cache_size = -16000; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 67108864;")?
-    let rc = Sqlite.create_function_v2(handle, c"catalogue_contains", 4, UTF8_DETERMINISTIC, 0, Sqlite.contains_fn(), 0, 0, 0)
-    if rc != SQLITE_OK { fail failure(handle, "register catalogue search", rc) }
-    db
+    let rc_pragma = Sqlite.exec(
+        handle,
+        c"PRAGMA query_only = ON; PRAGMA busy_timeout = 250; PRAGMA cache_size = -16000; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 67108864;",
+        0,
+        0,
+        0,
+    )
+    if rc_pragma != SQLITE_OK {
+        let e = failure(handle, "configure the connection", rc_pragma)
+        let _ = Sqlite.close_v2(handle)
+        fail e
+    }
+    let rc_udf = Sqlite.create_function_v2(handle, c"catalogue_contains", 4, UTF8_DETERMINISTIC, 0, Sqlite.contains_fn(), 0, 0, 0)
+    if rc_udf != SQLITE_OK {
+        let e = failure(handle, "register catalogue search", rc_udf)
+        let _ = Sqlite.close_v2(handle)
+        fail e
+    }
+    Db { handle, cache: alloc_cache() }
 }
 
 pub fn Db.close(move db: Db) needs { Sqlite } {
@@ -351,14 +371,6 @@ pub fn Db.close(move db: Db) needs { Sqlite } {
         Sqlite.free(cache)
     }
     let _ = Sqlite.close_v2(handle)
-}
-
-priv fn Db.run(db: Db, sql: str) needs { Sqlite } fails { DbError } {
-    provide { std.mem.Arena } {
-        let c = std.ffi.CStr.from_str(sql) catch { _ => { fail .BadText { op: "configure the connection" } } }
-        let rc = Sqlite.exec(db.handle, c, 0, 0, 0)
-        if rc != SQLITE_OK { fail failure(db.handle, "configure the connection", rc) }
-    }
 }
 
 priv fn db_memories_flags(db: Db) -> u64 needs { Sqlite } {
@@ -500,4 +512,49 @@ pub fn Db.query<T>(db: Db, op: str, sql: str, binds: Vec<Bind>, read: (Row) -> T
     }
     if rc != SQLITE_DONE { fail failure(db.handle, op, rc) }
     out
+}
+
+const FFI_SLOT_MAGIC: u64 = 0x4f424c4b_5f444231u64
+
+pub fn Db.into_ffi_slot(move db: Db) -> u64 needs { Sqlite } {
+    let Db { handle, cache } = move db
+    let slot = Sqlite.malloc64(24)
+    if slot == 0 {
+        let fallback = Db { handle, cache }
+        fallback.close()
+        return 0
+    }
+    let words: [u64; 3] = [FFI_SLOT_MAGIC, handle, cache]
+    let _ = Sqlite.memcpy_to_raw(slot, words, 24)
+    slot
+}
+
+pub fn take_ffi_db(slot: u64) -> Option<Db> needs { Sqlite } {
+    if slot == 0 { return .None }
+    let words: [u64; 3] = [0, 0, 0]
+    let _ = Sqlite.memcpy_words(mut words, slot, 24)
+    if words[0] != FFI_SLOT_MAGIC || words[1] == 0 { return .None }
+    let empty: [u64; 3] = [FFI_SLOT_MAGIC, 0, 0]
+    let _ = Sqlite.memcpy_to_raw(slot, empty, 24)
+    .Some(Db { handle: words[1], cache: words[2] })
+}
+
+pub fn restore_ffi_db(slot: u64, move db: Db) needs { Sqlite } {
+    if slot == 0 {
+        db.close()
+        return
+    }
+    let Db { handle, cache } = move db
+    let words: [u64; 3] = [FFI_SLOT_MAGIC, handle, cache]
+    let _ = Sqlite.memcpy_to_raw(slot, words, 24)
+}
+
+pub fn close_ffi_slot(slot: u64) needs { Sqlite } {
+    if slot == 0 { return }
+    if take_ffi_db(slot) is .Some(db) {
+        db.close()
+    }
+    let zero: [u64; 3] = [0, 0, 0]
+    let _ = Sqlite.memcpy_to_raw(slot, zero, 24)
+    Sqlite.free(slot)
 }

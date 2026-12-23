@@ -208,16 +208,11 @@ static int resolve_db_path(const char *explicit_db, char *out, size_t out_cap) {
     return 0;
 }
 
-static sqlite3 *open_ro_db(const char *db_path) {
-    struct stat st;
-    if (stat(db_path, &st) != 0) {
-        fprintf(stderr, "Obelisk database not found at %s\n", db_path);
-        return NULL;
-    }
+static sqlite3 *open_ro_with_flags(const char *db_path, int access_flag, int *out_rc) {
     sqlite3 *db = NULL;
-    int rc = sqlite3_open_v2(db_path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, NULL);
+    int rc = sqlite3_open_v2(db_path, &db, access_flag | SQLITE_OPEN_NOMUTEX, NULL);
     if (rc != SQLITE_OK) {
-        fprintf(stderr, "sqlite3_open_v2 failed (%d): %s\n", rc, db ? sqlite3_errmsg(db) : "oom");
+        if (out_rc) *out_rc = rc;
         if (db) sqlite3_close_v2(db);
         return NULL;
     }
@@ -229,8 +224,27 @@ static sqlite3 *open_ro_db(const char *db_path) {
         NULL
     );
     if (rc != SQLITE_OK) {
-        fprintf(stderr, "pragma configuration failed (%d): %s\n", rc, sqlite3_errmsg(db));
+        if (out_rc) *out_rc = rc;
         sqlite3_close_v2(db);
+        return NULL;
+    }
+    if (out_rc) *out_rc = SQLITE_OK;
+    return db;
+}
+
+static sqlite3 *open_ro_db(const char *db_path) {
+    struct stat st;
+    if (stat(db_path, &st) != 0) {
+        fprintf(stderr, "Obelisk database not found at %s\n", db_path);
+        return NULL;
+    }
+    int rc = SQLITE_OK;
+    sqlite3 *db = open_ro_with_flags(db_path, SQLITE_OPEN_READONLY, &rc);
+    if (!db && rc == SQLITE_CANTOPEN) {
+        db = open_ro_with_flags(db_path, SQLITE_OPEN_READWRITE, &rc);
+    }
+    if (!db) {
+        fprintf(stderr, "open_ro_db failed (%d) for %s\n", rc, db_path);
         return NULL;
     }
     return db;

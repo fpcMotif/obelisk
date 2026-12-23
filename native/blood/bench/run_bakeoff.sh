@@ -214,8 +214,7 @@ BLOOD_FFI_STATUS="failed"
 if (cd "$BLOOD_DIR" && BLOOD_CPU=apple-m4 blood build obelisk.ffi --release --opt 3 --lto full --emit cdylib --emit-header "$OUT_DIR/obelisk_blood.h" -o "$BIN_DIR/libobelisk_blood.dylib" >"$RES_DIR/build_blood_ffi.log" 2>&1); then
   BLOOD_FFI_STATUS="ok"
 fi
-FFI_CFLAGS="$(detect_ffi_cflags "$OUT_DIR/obelisk_blood.h")"
-clang -std=c11 -O3 -mcpu=apple-m4 -flto $FFI_CFLAGS "$SCRIPT_DIR/c_ffi_hook.c" -o "$BIN_DIR/c_ffi_hook"
+clang -std=c11 -O3 -mcpu=apple-m4 -flto "$SCRIPT_DIR/c_ffi_hook.c" -o "$BIN_DIR/c_ffi_hook"
 
 echo "=== BUILDING CROSS-BRANCH NATIVE TARGETS (Zig, Rust, Swift, Node) ==="
 ZIG_STATUS="skipped_no_zig"
@@ -225,7 +224,104 @@ if command -v zig >/dev/null 2>&1; then
     rm -rf "$OUT_DIR/zigsrc"
     mkdir -p "$OUT_DIR/zigsrc"
     git -C "$REPO_ROOT" archive origin/zig-nanoui native/zig-nanoui | tar -x -C "$OUT_DIR/zigsrc"
-    if (cd "$OUT_DIR/zigsrc/native/zig-nanoui" && env -u NIX_CFLAGS_COMPILE -u NIX_LDFLAGS zig build -Doptimize=ReleaseFast >"$RES_DIR/build_zig.log" 2>&1); then
+    cat > "$OUT_DIR/zigsrc/native/zig-nanoui/src/zig_bench.zig" <<'ZIGEOF'
+const std = @import("std");
+const store = @import("store.zig");
+
+pub fn main(init: std.process.Init) !void {
+    const gpa = init.gpa;
+    const io = init.io;
+    var arg_list: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (arg_list.items) |a| gpa.free(a);
+        arg_list.deinit(gpa);
+    }
+    {
+        var it = try std.process.Args.Iterator.initAllocator(init.minimal.args, gpa);
+        defer it.deinit();
+        _ = it.skip();
+        while (it.next()) |arg| {
+            try arg_list.append(gpa, try gpa.dupe(u8, arg));
+        }
+    }
+    const args = arg_list.items;
+    if (args.len == 0 or std.mem.eql(u8, args[0], "--version") or std.mem.eql(u8, args[0], "-v") or std.mem.eql(u8, args[0], "--help")) {
+        try std.Io.File.stdout().writeStreamingAll(io, "0.2.0\n");
+        return;
+    }
+    if (std.mem.eql(u8, args[0], "--scan") and args.len >= 2) {
+        const file = try std.Io.Dir.cwd().openFile(io, args[1], .{});
+        defer file.close(io);
+        const st = try file.stat(io);
+        const sz: usize = @intCast(st.size);
+        const buf = try gpa.alloc(u8, sz);
+        defer gpa.free(buf);
+        _ = try file.readPositionalAll(io, buf, 0);
+        var nl: usize = 0;
+        for (buf) |b| {
+            if (b == '\n') nl += 1;
+        }
+        const lines = nl + @as(usize, if (sz > 0 and buf[sz - 1] != '\n') 1 else 0);
+        const msg = try std.fmt.allocPrint(gpa, "{{\"bytes\":{d},\"newlines\":{d},\"lines\":{d}}}\n", .{ sz, nl, lines });
+        defer gpa.free(msg);
+        try std.Io.File.stdout().writeStreamingAll(io, msg);
+        return;
+    }
+    var db_path: ?[]const u8 = null;
+    var limit: u32 = 20;
+    var i: usize = 1;
+    while (i < args.len) {
+        if (std.mem.eql(u8, args[i], "--db") and i + 1 < args.len) {
+            db_path = args[i + 1];
+            i += 2;
+        } else if (std.mem.eql(u8, args[i], "--limit") and i + 1 < args.len) {
+            limit = std.fmt.parseInt(u32, args[i + 1], 10) catch 20;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    const paths = try store.paths.resolvePathsFromEnvMap(gpa, init.environ_map);
+    defer paths.deinit(gpa);
+    const chosen_db = db_path orelse paths.db_path;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var st = try store.Store.openReadOnly(gpa, chosen_db, .{});
+    defer st.close();
+    if (std.mem.eql(u8, args[0], "--diagnostics")) {
+        const diag = try st.diagnostics(arena, paths.data_dir);
+        const msg = try std.fmt.allocPrint(
+            gpa,
+            "{{\"session_count\":{d},\"active_memory_count\":{d},\"archived_memory_count\":{d},\"read_only\":{}}}\n",
+            .{ diag.session_count, diag.active_memory_count, diag.archived_memory_count, diag.read_only },
+        );
+        defer gpa.free(msg);
+        try std.Io.File.stdout().writeStreamingAll(io, msg);
+    } else if (std.mem.eql(u8, args[0], "--search") and args.len >= 2) {
+        const hits = try st.searchMessages(arena, .{ .query = args[1], .limit = limit, .snippet_tokens = 24 });
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(gpa);
+        try out.append(gpa, '[');
+        for (hits, 0..) |h, idx| {
+            if (idx > 0) try out.append(gpa, ',');
+            const part = try std.fmt.allocPrint(arena, "{{\"uuid\":\"{s}\",\"session_id\":\"{s}\",\"text_len\":{d}}}", .{ h.uuid, h.session_id, h.snippet.len });
+            try out.appendSlice(gpa, part);
+        }
+        try out.appendSlice(gpa, "]\n");
+        try std.Io.File.stdout().writeStreamingAll(io, out.items);
+    } else if (std.mem.eql(u8, args[0], "--session") and args.len >= 2) {
+        const detail = try st.loadSessionDetail(arena, args[1]);
+        const msg = try std.fmt.allocPrint(gpa, "{{\"messages\":{d},\"summaries\":{d}}}\n", .{ detail.messages.len, detail.summaries.len });
+        defer gpa.free(msg);
+        try std.Io.File.stdout().writeStreamingAll(io, msg);
+    }
+}
+ZIGEOF
+    if (cd "$OUT_DIR/zigsrc/native/zig-nanoui" && env -u NIX_CFLAGS_COMPILE -u NIX_LDFLAGS zig build-exe src/zig_bench.zig -O ReleaseFast -lc -lsqlite3 -femit-bin="$BIN_DIR/obelisk-zig" >"$RES_DIR/build_zig.log" 2>&1); then
+      ZIG_BIN="$BIN_DIR/obelisk-zig"
+      ZIG_STATUS="ok"
+    elif (cd "$OUT_DIR/zigsrc/native/zig-nanoui" && env -u NIX_CFLAGS_COMPILE -u NIX_LDFLAGS zig build -Doptimize=ReleaseFast >>"$RES_DIR/build_zig.log" 2>&1); then
       cp "$OUT_DIR/zigsrc/native/zig-nanoui/zig-out/bin/obelisk-native" "$BIN_DIR/obelisk-zig"
       ZIG_BIN="$BIN_DIR/obelisk-zig"
       ZIG_STATUS="ok"
@@ -308,7 +404,8 @@ fn main() {
     }
 }
 EOF
-  if CARGO_TARGET_DIR="$OUT_DIR/rust-target" cargo build --manifest-path "$OUT_DIR/rustbench/Cargo.toml" --release --offline >"$RES_DIR/build_rust.log" 2>&1; then
+  if CARGO_TARGET_DIR="$OUT_DIR/rust-target" cargo build --manifest-path "$OUT_DIR/rustbench/Cargo.toml" --release --offline >"$RES_DIR/build_rust.log" 2>&1 ||
+     CARGO_TARGET_DIR="$OUT_DIR/rust-target" cargo build --manifest-path "$OUT_DIR/rustbench/Cargo.toml" --release >>"$RES_DIR/build_rust.log" 2>&1; then
     cp "$OUT_DIR/rust-target/release/obelisk-rust" "$BIN_DIR/obelisk-rust"
     RUST_BIN="$BIN_DIR/obelisk-rust"
     RUST_STATUS="ok"
@@ -416,10 +513,9 @@ run_hf_version() {
   local args=(-N --warmup 3 --runs 9 --export-json "$RES_DIR/hf_version.json"
     -n "blood_default" "$BIN_DIR/obelisk-cli-default --version"
     -n "blood_m4_lto" "$BIN_DIR/obelisk-cli --version"
-    -n "blood_nocache" "env BLOOD_RT_NOCACHE=1 $BIN_DIR/obelisk-cli --version"
     -n "c_clang_O3_m4_lto" "$BIN_DIR/c_ref --version")
   if [ -n "$BLOOD_PGO_BIN" ]; then args+=(-n "blood_m4_lto_pgo" "$BLOOD_PGO_BIN --version"); fi
-  if [ -n "$ZIG_BIN" ]; then args+=(-n "zig_ReleaseFast" "$ZIG_BIN --help"); fi
+  if [ -n "$ZIG_BIN" ]; then args+=(-n "zig_ReleaseFast" "$ZIG_BIN --version"); fi
   if [ -n "$RUST_BIN" ] && [ "$RUST_STATUS" = "ok" ]; then args+=(-n "rust_release" "$RUST_BIN --version"); fi
   if [ "$NODE_STATUS" = "ok" ]; then args+=(-n "node_cli_lazy" "node $NODE_CLI --version"); fi
   hyperfine "${args[@]}"
@@ -427,42 +523,44 @@ run_hf_version() {
 
 run_hf_diagnostics() {
   local args=(-N --warmup 3 --runs 9 --export-json "$RES_DIR/hf_diagnostics.json"
-    -n "blood_default" "env OBELISK_HOME=$DB_HOME_DIR $BIN_DIR/obelisk-cli-default --diagnostics --db $DB_PATH"
-    -n "blood_m4_lto" "env OBELISK_HOME=$DB_HOME_DIR $BIN_DIR/obelisk-cli --diagnostics --db $DB_PATH"
+    -n "blood_default" "$BIN_DIR/obelisk-cli-default --diagnostics --db $DB_PATH"
+    -n "blood_m4_lto" "$BIN_DIR/obelisk-cli --diagnostics --db $DB_PATH"
     -n "c_clang_O3_m4_lto" "$BIN_DIR/c_ref --diagnostics --db $DB_PATH")
-  if [ -n "$BLOOD_PGO_BIN" ]; then args+=(-n "blood_m4_lto_pgo" "env OBELISK_HOME=$DB_HOME_DIR $BLOOD_PGO_BIN --diagnostics --db $DB_PATH"); fi
-  if [ -n "$ZIG_BIN" ]; then args+=(-n "zig_ReleaseFast" "env OBELISK_HOME=$DB_HOME_DIR $ZIG_BIN --diagnostics"); fi
+  if [ -n "$BLOOD_PGO_BIN" ]; then args+=(-n "blood_m4_lto_pgo" "$BLOOD_PGO_BIN --diagnostics --db $DB_PATH"); fi
+  if [ -n "$ZIG_BIN" ]; then args+=(-n "zig_ReleaseFast" "$ZIG_BIN --diagnostics --db $DB_PATH"); fi
   if [ -n "$RUST_BIN" ] && [ "$RUST_STATUS" = "ok" ]; then args+=(-n "rust_release" "$RUST_BIN --diagnostics --db $DB_PATH"); fi
   hyperfine "${args[@]}"
 }
 
 run_hf_search_compact() {
   local args=(-N --warmup 3 --runs 9 --export-json "$RES_DIR/hf_search_compact.json"
-    -n "blood_default" "env OBELISK_HOME=$DB_HOME_DIR $BIN_DIR/obelisk-cli-default --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0 --compact --db $DB_PATH"
-    -n "blood_m4_lto" "env OBELISK_HOME=$DB_HOME_DIR $BIN_DIR/obelisk-cli --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0 --compact --db $DB_PATH"
+    -n "blood_default" "$BIN_DIR/obelisk-cli-default --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0 --compact --db $DB_PATH"
+    -n "blood_m4_lto" "$BIN_DIR/obelisk-cli --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0 --compact --db $DB_PATH"
     -n "c_clang_O3_m4_lto" "$BIN_DIR/c_ref --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0 --compact --db $DB_PATH")
-  if [ -n "$BLOOD_PGO_BIN" ]; then args+=(-n "blood_m4_lto_pgo" "env OBELISK_HOME=$DB_HOME_DIR $BLOOD_PGO_BIN --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0 --compact --db $DB_PATH"); fi
+  if [ -n "$BLOOD_PGO_BIN" ]; then args+=(-n "blood_m4_lto_pgo" "$BLOOD_PGO_BIN --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0 --compact --db $DB_PATH"); fi
+  if [ -n "$ZIG_BIN" ]; then args+=(-n "zig_ReleaseFast" "$ZIG_BIN --search sqlite --limit 20 --db $DB_PATH"); fi
   if [ -n "$RUST_BIN" ] && [ "$RUST_STATUS" = "ok" ]; then args+=(-n "rust_release" "$RUST_BIN --search sqlite --limit 20 --db $DB_PATH"); fi
-  if [ "$NODE_STATUS" = "ok" ]; then args+=(-n "node_optin_blood_fast" "env OBELISK_HOME=$DB_HOME_DIR OBELISK_BLOOD_CLI=$BIN_DIR/obelisk-cli OBELISK_FAST_SEARCH=1 node $NODE_CLI --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0"); fi
+  if [ "$NODE_STATUS" = "ok" ]; then args+=(-n "node_optin_blood_fast" "env OBELISK_BLOOD_CLI=$BIN_DIR/obelisk-cli OBELISK_FAST_SEARCH=1 node $NODE_CLI --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0"); fi
   hyperfine "${args[@]}"
 }
 
 run_hf_search_ctx6() {
   local args=(-N --warmup 3 --runs 9 --export-json "$RES_DIR/hf_search_ctx6.json"
-    -n "blood_default" "env OBELISK_HOME=$DB_HOME_DIR $BIN_DIR/obelisk-cli-default --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --db $DB_PATH"
-    -n "blood_m4_lto" "env OBELISK_HOME=$DB_HOME_DIR $BIN_DIR/obelisk-cli --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --db $DB_PATH"
-    -n "c_clang_O3_m4_lto" "$BIN_DIR/c_ref --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --db $DB_PATH")
-  if [ -n "$BLOOD_PGO_BIN" ]; then args+=(-n "blood_m4_lto_pgo" "env OBELISK_HOME=$DB_HOME_DIR $BLOOD_PGO_BIN --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --db $DB_PATH"); fi
+    -n "blood_default" "$BIN_DIR/obelisk-cli-default --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --compact --db $DB_PATH"
+    -n "blood_m4_lto" "$BIN_DIR/obelisk-cli --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --compact --db $DB_PATH"
+    -n "c_clang_O3_m4_lto" "$BIN_DIR/c_ref --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --compact --db $DB_PATH")
+  if [ -n "$BLOOD_PGO_BIN" ]; then args+=(-n "blood_m4_lto_pgo" "$BLOOD_PGO_BIN --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --compact --db $DB_PATH"); fi
   hyperfine "${args[@]}"
 }
 
 run_hf_session_detail() {
   if [ -z "$SAMPLE_SESSION_ID" ]; then return 0; fi
   local args=(-N --warmup 3 --runs 9 --export-json "$RES_DIR/hf_session_detail.json"
-    -n "blood_default" "env OBELISK_HOME=$DB_HOME_DIR $BIN_DIR/obelisk-cli-default --session $SAMPLE_SESSION_ID --db $DB_PATH"
-    -n "blood_m4_lto" "env OBELISK_HOME=$DB_HOME_DIR $BIN_DIR/obelisk-cli --session $SAMPLE_SESSION_ID --db $DB_PATH"
+    -n "blood_default" "$BIN_DIR/obelisk-cli-default --session $SAMPLE_SESSION_ID --compact --db $DB_PATH"
+    -n "blood_m4_lto" "$BIN_DIR/obelisk-cli --session $SAMPLE_SESSION_ID --compact --db $DB_PATH"
     -n "c_clang_O3_m4_lto" "$BIN_DIR/c_ref --session $SAMPLE_SESSION_ID --db $DB_PATH")
-  if [ -n "$BLOOD_PGO_BIN" ]; then args+=(-n "blood_m4_lto_pgo" "env OBELISK_HOME=$DB_HOME_DIR $BLOOD_PGO_BIN --session $SAMPLE_SESSION_ID --db $DB_PATH"); fi
+  if [ -n "$BLOOD_PGO_BIN" ]; then args+=(-n "blood_m4_lto_pgo" "$BLOOD_PGO_BIN --session $SAMPLE_SESSION_ID --compact --db $DB_PATH"); fi
+  if [ -n "$ZIG_BIN" ]; then args+=(-n "zig_ReleaseFast" "$ZIG_BIN --session $SAMPLE_SESSION_ID --db $DB_PATH"); fi
   if [ -n "$RUST_BIN" ] && [ "$RUST_STATUS" = "ok" ]; then args+=(-n "rust_release" "$RUST_BIN --session $SAMPLE_SESSION_ID --db $DB_PATH"); fi
   hyperfine "${args[@]}"
 }
@@ -473,6 +571,7 @@ run_hf_scan_jsonl() {
     -n "blood_m4_lto" "$BIN_DIR/obelisk-cli --scan $CORPUS_PATH"
     -n "c_neon_O3_m4_lto" "$BIN_DIR/c_ref --scan $CORPUS_PATH")
   if [ -n "$BLOOD_PGO_BIN" ]; then args+=(-n "blood_m4_lto_pgo" "$BLOOD_PGO_BIN --scan $CORPUS_PATH"); fi
+  if [ -n "$ZIG_BIN" ]; then args+=(-n "zig_ReleaseFast" "$ZIG_BIN --scan $CORPUS_PATH"); fi
   if [ -n "$RUST_BIN" ] && [ "$RUST_STATUS" = "ok" ]; then args+=(-n "rust_release" "$RUST_BIN --scan $CORPUS_PATH"); fi
   hyperfine "${args[@]}"
 }
@@ -480,23 +579,12 @@ run_hf_scan_jsonl() {
 run_hf_viewer_measure() {
   local args=(-N --warmup 3 --runs 9 --export-json "$RES_DIR/hf_viewer_measure.json")
   local count=0
-  if [ -n "$BLOOD_VIEWER_BIN" ] && OBELISK_HOME="$DB_HOME_DIR" "$BLOOD_VIEWER_BIN" --measure --db "$DB_PATH" >/dev/null 2>&1; then
-    args+=(-n "blood_viewer_m4_lto" "env OBELISK_HOME=$DB_HOME_DIR $BLOOD_VIEWER_BIN --measure --db $DB_PATH")
-    count=$((count + 1))
-  elif [ -n "$BLOOD_VIEWER_BIN" ] && OBELISK_HOME="$DB_HOME_DIR" "$BLOOD_VIEWER_BIN" --measure >/dev/null 2>&1; then
-    args+=(-n "blood_viewer_m4_lto" "env OBELISK_HOME=$DB_HOME_DIR $BLOOD_VIEWER_BIN --measure")
+  if [ -n "$BLOOD_VIEWER_BIN" ] && "$BLOOD_VIEWER_BIN" --measure --db "$DB_PATH" >/dev/null 2>&1; then
+    args+=(-n "blood_viewer_m4_lto" "$BLOOD_VIEWER_BIN --measure --db $DB_PATH")
     count=$((count + 1))
   fi
   if [ -n "$SWIFT_BIN" ] && "$SWIFT_BIN" --measure --db "$DB_PATH" >/dev/null 2>&1; then
     args+=(-n "swift_loom_release" "$SWIFT_BIN --measure --db $DB_PATH")
-    count=$((count + 1))
-  fi
-  if [ -n "$ZIG_BIN" ] && OBELISK_HOME="$DB_HOME_DIR" "$ZIG_BIN" --diagnostics >/dev/null 2>&1; then
-    args+=(-n "zig_viewer_diagnostics" "env OBELISK_HOME=$DB_HOME_DIR $ZIG_BIN --diagnostics")
-    count=$((count + 1))
-  fi
-  if [ -n "$RUST_BIN" ] && [ "$RUST_STATUS" = "ok_gpui" ] && "$RUST_BIN" --smoke-check --db "$DB_PATH" >/dev/null 2>&1; then
-    args+=(-n "rust_gpui_smoke" "$RUST_BIN --smoke-check --db $DB_PATH")
     count=$((count + 1))
   fi
   if [ "$count" -gt 0 ]; then
@@ -507,9 +595,9 @@ run_hf_viewer_measure() {
 run_hf_node_search() {
   if [ "$NODE_STATUS" != "ok" ] || [ "${OBELISK_SKIP_NODE_SEARCH:-0}" = "1" ]; then return 0; fi
   hyperfine -N --warmup 1 --runs 3 --export-json "$RES_DIR/hf_node_search.json" \
-    -n "blood_m4_lto" "env OBELISK_HOME=$DB_HOME_DIR $BIN_DIR/obelisk-cli --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --db $DB_PATH" \
-    -n "c_clang_O3_m4_lto" "$BIN_DIR/c_ref --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --db $DB_PATH" \
-    -n "node_optin_blood_fast" "env OBELISK_HOME=$DB_HOME_DIR OBELISK_BLOOD_CLI=$BIN_DIR/obelisk-cli OBELISK_FAST_SEARCH=1 node $NODE_CLI --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6" \
+    -n "blood_m4_lto" "$BIN_DIR/obelisk-cli --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --compact --db $DB_PATH" \
+    -n "c_clang_O3_m4_lto" "$BIN_DIR/c_ref --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --compact --db $DB_PATH" \
+    -n "node_optin_blood_fast" "env OBELISK_BLOOD_CLI=$BIN_DIR/obelisk-cli OBELISK_FAST_SEARCH=1 node $NODE_CLI --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6" \
     -n "node_core_sqlite" "env -u OBELISK_BLOOD_CLI -u OBELISK_FAST_SEARCH OBELISK_HOME=$DB_HOME_DIR node $NODE_CLI --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6"
 }
 
@@ -544,43 +632,44 @@ fi
 
 echo "=== HARDWARE PMU & PEAK MEMORY FOOTPRINT (/usr/bin/time -l) ==="
 measure_hw version_blood_m4 "$BIN_DIR/obelisk-cli" --version
-measure_hw version_blood_nocache env BLOOD_RT_NOCACHE=1 "$BIN_DIR/obelisk-cli" --version
 measure_hw version_c_ref "$BIN_DIR/c_ref" --version
-if [ "$NODE_STATUS" = "ok" ]; then
-  measure_hw version_node_lazy node "$NODE_CLI" --version
-fi
+if [ -n "$ZIG_BIN" ]; then measure_hw version_zig "$ZIG_BIN" --version; fi
+if [ -n "$RUST_BIN" ]; then measure_hw version_rust "$RUST_BIN" --version; fi
+if [ "$NODE_STATUS" = "ok" ]; then measure_hw version_node_lazy node "$NODE_CLI" --version; fi
 
-measure_hw diag_blood_m4 env OBELISK_HOME="$DB_HOME_DIR" "$BIN_DIR/obelisk-cli" --diagnostics --db "$DB_PATH"
+measure_hw diag_blood_m4 "$BIN_DIR/obelisk-cli" --diagnostics --db "$DB_PATH"
 measure_hw diag_c_ref "$BIN_DIR/c_ref" --diagnostics --db "$DB_PATH"
-if [ -n "$ZIG_BIN" ]; then
-  measure_hw diag_zig env OBELISK_HOME="$DB_HOME_DIR" "$ZIG_BIN" --diagnostics
-fi
+if [ -n "$ZIG_BIN" ]; then measure_hw diag_zig "$ZIG_BIN" --diagnostics --db "$DB_PATH"; fi
+if [ -n "$RUST_BIN" ]; then measure_hw diag_rust "$RUST_BIN" --diagnostics --db "$DB_PATH"; fi
 
-measure_hw search_compact_blood_m4 env OBELISK_HOME="$DB_HOME_DIR" "$BIN_DIR/obelisk-cli" --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0 --compact --db "$DB_PATH"
+measure_hw search_compact_blood_m4 "$BIN_DIR/obelisk-cli" --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0 --compact --db "$DB_PATH"
 measure_hw search_compact_c_ref "$BIN_DIR/c_ref" --search sqlite --limit 20 --snippet-tokens 24 --context-limit 0 --compact --db "$DB_PATH"
+if [ -n "$ZIG_BIN" ]; then measure_hw search_compact_zig "$ZIG_BIN" --search sqlite --limit 20 --db "$DB_PATH"; fi
+if [ -n "$RUST_BIN" ]; then measure_hw search_compact_rust "$RUST_BIN" --search sqlite --limit 20 --db "$DB_PATH"; fi
 
-measure_hw search_ctx6_blood_m4 env OBELISK_HOME="$DB_HOME_DIR" "$BIN_DIR/obelisk-cli" --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --db "$DB_PATH"
-measure_hw search_ctx6_c_ref "$BIN_DIR/c_ref" --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --db "$DB_PATH"
+measure_hw search_ctx6_blood_m4 "$BIN_DIR/obelisk-cli" --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --compact --db "$DB_PATH"
+measure_hw search_ctx6_c_ref "$BIN_DIR/c_ref" --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6 --compact --db "$DB_PATH"
 
 if [ -n "$SAMPLE_SESSION_ID" ]; then
-  measure_hw session_blood_m4 env OBELISK_HOME="$DB_HOME_DIR" "$BIN_DIR/obelisk-cli" --session "$SAMPLE_SESSION_ID" --db "$DB_PATH"
+  measure_hw session_blood_m4 "$BIN_DIR/obelisk-cli" --session "$SAMPLE_SESSION_ID" --compact --db "$DB_PATH"
   measure_hw session_c_ref "$BIN_DIR/c_ref" --session "$SAMPLE_SESSION_ID" --db "$DB_PATH"
+  if [ -n "$ZIG_BIN" ]; then measure_hw session_zig "$ZIG_BIN" --session "$SAMPLE_SESSION_ID" --db "$DB_PATH"; fi
+  if [ -n "$RUST_BIN" ]; then measure_hw session_rust "$RUST_BIN" --session "$SAMPLE_SESSION_ID" --db "$DB_PATH"; fi
 fi
 
 measure_hw scan_blood_m4 "$BIN_DIR/obelisk-cli" --scan "$CORPUS_PATH"
 measure_hw scan_c_neon "$BIN_DIR/c_ref" --scan "$CORPUS_PATH"
+if [ -n "$ZIG_BIN" ]; then measure_hw scan_zig "$ZIG_BIN" --scan "$CORPUS_PATH"; fi
+if [ -n "$RUST_BIN" ]; then measure_hw scan_rust "$RUST_BIN" --scan "$CORPUS_PATH"; fi
 
-if [ -n "$BLOOD_VIEWER_BIN" ] && OBELISK_HOME="$DB_HOME_DIR" "$BLOOD_VIEWER_BIN" --measure --db "$DB_PATH" >/dev/null 2>&1; then
-  measure_hw viewer_blood_m4 env OBELISK_HOME="$DB_HOME_DIR" "$BLOOD_VIEWER_BIN" --measure --db "$DB_PATH"
-fi
-if [ -n "$SWIFT_BIN" ] && "$SWIFT_BIN" --measure --db "$DB_PATH" >/dev/null 2>&1; then
-  measure_hw viewer_swift_loom "$SWIFT_BIN" --measure --db "$DB_PATH"
+if [ -n "$BLOOD_VIEWER_BIN" ] && "$BLOOD_VIEWER_BIN" --measure --db "$DB_PATH" >/dev/null 2>&1; then
+  measure_hw viewer_blood_m4 "$BLOOD_VIEWER_BIN" --measure --db "$DB_PATH"
 fi
 if [ -f "$BIN_DIR/libobelisk_blood.dylib" ]; then
   measure_hw ffi_hook_500 "$BIN_DIR/c_ffi_hook" "$BIN_DIR/libobelisk_blood.dylib" "$DB_PATH" "$CORPUS_PATH" 500 sqlite
 fi
 if [ "$NODE_STATUS" = "ok" ] && [ "${OBELISK_SKIP_NODE_SEARCH:-0}" != "1" ]; then
-  measure_hw search_node_optin_fast env OBELISK_HOME="$DB_HOME_DIR" OBELISK_BLOOD_CLI="$BIN_DIR/obelisk-cli" OBELISK_FAST_SEARCH=1 node "$NODE_CLI" --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6
+  measure_hw search_node_optin_fast env OBELISK_BLOOD_CLI="$BIN_DIR/obelisk-cli" OBELISK_FAST_SEARCH=1 node "$NODE_CLI" --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6
   measure_hw search_node_core env -u OBELISK_BLOOD_CLI -u OBELISK_FAST_SEARCH OBELISK_HOME="$DB_HOME_DIR" node "$NODE_CLI" --search sqlite --limit 20 --snippet-tokens 24 --context-limit 6
 fi
 

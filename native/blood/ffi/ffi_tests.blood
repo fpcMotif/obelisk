@@ -125,3 +125,24 @@ test "ffi_scan_jsonl populates 5-word stats buffer and rejects short buffers or 
         assert ffi_scan_jsonl(missing, mut stats) == -1
     }
 }
+
+test "ffi persistent handle open, warm search reuse, and close" {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-ffi-handle")?
+        defer dir.close_quiet()
+        let db = seed_ffi_db(dir)?
+        let db_bytes: [u8] = db
+
+        let slot = ffi_open(db_bytes)
+        assert slot != 0
+        let buf: Vec<u8> = Vec.filled(4096, 0u8)
+        let n1 = ffi_search_handle_json(slot, "alpha", 10, 4, 0, mut buf)
+        assert n1 > 0
+        let n2 = ffi_search_handle_json(slot, "alpha", 10, 4, 0, mut buf)
+        assert n2 == n1
+        let text = std.text.from_utf8_slice(buf.view_of()[0..n2.to_u64()])?
+        assert text.contains("\"m1\"") && text.contains("\"isSnippet\":true")
+        ffi_close(slot)
+        assert ffi_open(dir.join("missing.sqlite")?) == 0
+    }
+}
