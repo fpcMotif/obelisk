@@ -1,0 +1,11 @@
+Package {
+    name: "obelisk.app"
+    version: "0.2.0"
+    entry: "obelisk.app.main"
+    deps: [
+        Dep { name: "obelisk.store", allow_ffi: true }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {}
+}

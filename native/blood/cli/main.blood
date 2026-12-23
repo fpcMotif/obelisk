@@ -1,0 +1,8 @@
+namespace obelisk.cli
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let _ = std.sys.Stdio.write_out("0.2.0\n") catch { _ => { return 1 } }
+        0
+    }
+}

@@ -1,0 +1,6 @@
+Workspace {
+    members: ["store", "app", "cli", "ffi"]
+    grants: [
+        Grant { via: ["ui.app", "ui"], allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

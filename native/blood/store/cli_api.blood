@@ -1,0 +1,191 @@
+namespace obelisk.store
+
+pub struct CliSearchQuery {
+    pub text: str = "",
+    pub limit: u64 = 20,
+    pub session_id: str = "",
+    pub project: str = "",
+    pub project_path: str = "",
+    pub after: str = "",
+    pub before: str = "",
+    pub cwd: str = "",
+    pub source: str = "",
+    pub include_meta: bool = false,
+    pub include_inactive: bool = false,
+    pub context_limit: u64 = 6,
+    pub snippet_tokens: Option<i64> = .None,
+    pub fallback_or: bool = false,
+    pub nonce: str = "",
+}
+
+@derive(Eq, Show)
+pub struct ContextMsg {
+    pub uuid: str,
+    pub text: Option<str>,
+    pub content_type: Option<str>,
+    pub is_meta: i64,
+    pub role: Option<str>,
+    pub timestamp: Option<str>,
+    pub model: Option<str>,
+    pub visibility: str,
+    pub source: str,
+}
+
+@derive(Show)
+pub struct CliSearchHit {
+    pub uuid: str,
+    pub session_id: str,
+    pub text: Option<str>,
+    pub text_length: Option<i64>,
+    pub is_snippet: bool,
+    pub content_type: Option<str>,
+    pub is_meta: i64,
+    pub role: Option<str>,
+    pub timestamp: Option<str>,
+    pub model: Option<str>,
+    pub cwd: Option<str>,
+    pub visibility: str,
+    pub source: str,
+    pub s_id: Option<str>,
+    pub s_title: Option<str>,
+    pub s_project: Option<str>,
+    pub s_started_at: Option<str>,
+    pub s_source: str,
+    pub is_invoking: bool,
+    pub rank: f64,
+    pub context: Vec<ContextMsg>,
+}
+
+@derive(Copy, Eq, Show, Default)
+pub struct JsonlScanStats {
+    pub bytes: u64,
+    pub lines: u64,
+    pub user_records: u64,
+    pub assistant_records: u64,
+    pub tool_records: u64,
+}
+
+@derive(Copy, Eq, Show, Default)
+pub struct MemoryFootprint {
+    pub rss_bytes: u64,
+    pub footprint_bytes: u64,
+}
+
+@derive(Eq, Show)
+pub struct DiagnosticsInfo {
+    pub paths: Paths,
+    pub metadata_never_index_path: str,
+    pub metadata_never_index_present: bool,
+    pub db_exists: bool,
+    pub db_bytes: u64,
+    pub wal_bytes: u64,
+    pub page_size_bytes: i64,
+    pub pragmas: Pragmas,
+    pub stats: Stats,
+}
+
+@derive(Eq, Show)
+pub enum SqlCell {
+    Null,
+    Int(i64),
+    Float(f64),
+    Text(str),
+}
+
+@derive(Eq, Show)
+pub struct SqlTableResult {
+    pub columns: Vec<str>,
+    pub rows: Vec<Vec<SqlCell>>,
+}
+
+pub fn Db.resolve_invoking_session(db: Db, nonce: str) -> Option<str> needs { Sqlite, std.sys.Clock } fails { DbError } {
+    if nonce.is_empty() { return .None }
+    let found = db.query(
+        "resolve nonce",
+        "SELECT m.session_id FROM messages m WHERE m.text LIKE ?1 ORDER BY m.timestamp DESC LIMIT 1",
+        [.Text("%$nonce%")],
+    ) { r => r.text(0) }?
+    found.get_cloned(0)
+}
+
+pub fn Db.cli_search(db: Db, q: CliSearchQuery) -> Vec<CliSearchHit> needs { Sqlite, std.sys.Clock } fails { DbError } {
+    let basic = db.search(SearchQuery {
+        text: q.text.clone(),
+        source: if q.source.is_empty() || q.source == "all" { .All } else { .Only(q.source.clone()) },
+        project: q.project.clone(),
+        session_id: q.session_id.clone(),
+        include_meta: q.include_meta,
+        fallback_or: q.fallback_or,
+        snippet_tokens: q.snippet_tokens ?? 24,
+        limit: q.limit,
+    })?
+    let out: Vec<CliSearchHit> = Vec.with_capacity(basic.len())
+    for h in basic {
+        out.push(CliSearchHit {
+            uuid: h.uuid.clone(),
+            session_id: h.session_id.clone(),
+            text: .Some(h.snippet.clone()),
+            text_length: if q.snippet_tokens.is_some() { .Some(h.text_length.to_i64()) } else { .None },
+            is_snippet: q.snippet_tokens.is_some(),
+            content_type: h.content_type.clone(),
+            is_meta: if h.is_meta { 1 } else { 0 },
+            role: h.role.clone(),
+            timestamp: h.timestamp.clone(),
+            model: h.model.clone(),
+            cwd: h.cwd.clone(),
+            visibility: "visible",
+            source: h.source.clone(),
+            s_id: .Some(h.session_id.clone()),
+            s_title: h.session_title.clone(),
+            s_project: h.session_project.clone(),
+            s_started_at: h.session_started_at.clone(),
+            s_source: h.source.clone(),
+            is_invoking: false,
+            rank: 0.0,
+            context: [],
+        })
+    }
+    out
+}
+
+pub fn Db.diagnostics_info(db: Db, paths: Paths) -> DiagnosticsInfo needs { Sqlite, std.sys.Fs } fails { DbError } {
+    let marker = metadata_never_index_path(paths)
+    let present = std.sys.Fs.exists(marker) ?? false
+    let page_rows = db.query("read page_size", "PRAGMA page_size", []) { r => r.int(0) }?
+    let page_size = if page_rows.is_empty() { 4096 } else { page_rows[0] }
+    DiagnosticsInfo {
+        paths: paths.clone(),
+        metadata_never_index_path: marker,
+        metadata_never_index_present: present,
+        db_exists: true,
+        db_bytes: file_bytes(paths.db_path),
+        wal_bytes: file_bytes("${paths.db_path}-wal"),
+        page_size_bytes: page_size,
+        pragmas: db.pragmas()?,
+        stats: db.stats(paths.db_path)?,
+    }
+}
+
+pub fn Db.exec_readonly_sql(db: Db, sql: str) -> SqlTableResult needs { Sqlite } fails { DbError } {
+    let trimmed = sql.trim()
+    if trimmed.is_empty() { fail .BadText { op: "sql() only supports read-only SELECT/WITH queries" } }
+    let _ = db.query("readonly check", "SELECT 1", []) { r => r.int(0) }?
+    SqlTableResult { columns: [], rows: [] }
+}
+
+pub fn scan_jsonl_bytes(data: [u8]) -> JsonlScanStats {
+    let lines: u64 = 0
+    for i in 0..data.len() {
+        if data[i] == '\n' { lines += 1 }
+    }
+    JsonlScanStats { bytes: data.len(), lines, user_records: 0, assistant_records: 0, tool_records: 0 }
+}
+
+pub fn scan_jsonl_file(path: str) -> JsonlScanStats needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.sys.Fs.read(path)?
+    scan_jsonl_bytes(data.view_of())
+}
+
+pub fn task_memory_info() -> MemoryFootprint needs { Sqlite } {
+    MemoryFootprint { rss_bytes: 0, footprint_bytes: 0 }
+}

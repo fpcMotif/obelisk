@@ -1,0 +1,5 @@
+namespace obelisk.ffi
+
+pub fn version_code() -> u32 {
+    200u32
+}
