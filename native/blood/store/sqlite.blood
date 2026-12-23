@@ -8,6 +8,7 @@ pub enum DbError {
 
 pub enum Bind {
     Int(i64),
+    Float(f64),
     Text(str),
 }
 
@@ -17,14 +18,26 @@ pub extern service Sqlite {
     fn errmsg(db: u64) -> u64 = "sqlite3_errmsg";
     fn exec(db: u64, sql: std.ffi.CStr, cb: u64, ctx: u64, err: u64) -> i32 = "sqlite3_exec";
     fn prepare_v2(db: u64, sql: std.ffi.CStr, n: i32, mut st: u64, tail: u64) -> i32 = "sqlite3_prepare_v2";
+    fn prepare_tail(db: u64, sql: std.ffi.CStr, n: i32, mut st: u64, mut tail: u64) -> i32 = "sqlite3_prepare_v2";
     fn bind_text(st: u64, i: i32, @ptr text: [u8], n: i32, destructor: i64) -> i32 = "sqlite3_bind_text";
     fn bind_int64(st: u64, i: i32, v: i64) -> i32 = "sqlite3_bind_int64";
+    fn bind_double(st: u64, i: i32, v: f64) -> i32 = "sqlite3_bind_double";
     fn step(st: u64) -> i32 = "sqlite3_step";
+    fn reset(st: u64) -> i32 = "sqlite3_reset";
+    fn clear_bindings(st: u64) -> i32 = "sqlite3_clear_bindings";
+    fn stmt_busy(st: u64) -> i32 = "sqlite3_stmt_busy";
+    fn stmt_readonly(st: u64) -> i32 = "sqlite3_stmt_readonly";
     fn finalize(st: u64) -> i32 = "sqlite3_finalize";
+    fn column_count(st: u64) -> i32 = "sqlite3_column_count";
+    fn column_name(st: u64, i: i32) -> u64 = "sqlite3_column_name";
     fn column_type(st: u64, i: i32) -> i32 = "sqlite3_column_type";
     fn column_text(st: u64, i: i32) -> u64 = "sqlite3_column_text";
     fn column_bytes(st: u64, i: i32) -> i32 = "sqlite3_column_bytes";
     fn column_int64(st: u64, i: i32) -> i64 = "sqlite3_column_int64";
+    fn column_double(st: u64, i: i32) -> f64 = "sqlite3_column_double";
+    fn malloc64(n: u64) -> u64 = "sqlite3_malloc64";
+    fn free(p: u64) = "sqlite3_free";
+    fn stmt_sql(st: u64) -> u64 = "sqlite3_sql";
     fn value_type(v: u64) -> i32 = "sqlite3_value_type";
     fn value_text(v: u64) -> u64 = "sqlite3_value_text";
     fn value_bytes(v: u64) -> i32 = "sqlite3_value_bytes";
@@ -43,55 +56,213 @@ pub extern service Sqlite {
     @c_symbol("obelisk_catalogue_contains")
     fn contains_fn() -> std.ffi.CFn<fn(u64, i32, u64) -> ()>;
     fn strlen(at: u64) -> u64 = "strlen";
+    fn memset_raw(dst: u64, c: i32, n: u64) -> u64 = "memset";
+    fn memcmp_raw(s1: u64, @ptr s2: [u8], n: u64) -> i32 = "memcmp";
     fn memcpy_words(@ptr mut dst: [u64], src: u64, n: u64) -> u64 = "memcpy";
+    fn memcpy_to_raw(dst: u64, @ptr src: [u64], n: u64) -> u64 = "memcpy";
     fn memcpy(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "memcpy";
+    @target(os: "macos")
+    fn mach_task_self() -> u32 = "mach_task_self";
+    @target(os: "macos")
+    fn task_info(task: u32, flavor: u32, @ptr mut info: [u64], mut count: u32) -> i32 = "task_info";
 }
 
 const SQLITE_OK: i32 = 0
 const SQLITE_ROW: i32 = 100
 const SQLITE_DONE: i32 = 101
+const SQLITE_INTEGER: i32 = 1
+const SQLITE_FLOAT: i32 = 2
 const SQLITE_NULL: i32 = 5
 const OPEN_READONLY: i32 = 1
 const OPEN_READWRITE: i32 = 2
 const SQLITE_CANTOPEN: i32 = 14
 const OPEN_NOMUTEX: i32 = 32768
 const UTF8_DETERMINISTIC: i32 = 2049
-const TRANSIENT: i64 = -1
+const SQLITE_STATIC: i64 = 0
 
-pub linear struct Db { priv handle: u64 }
+const CACHE_SLOTS: u64 = 64
+const CACHE_MEMORIES_WORD: u64 = 192
+const CACHE_HITS_WORD: u64 = 193
+const CACHE_MISSES_WORD: u64 = 194
+const CACHE_BYTES: u64 = 1560
+
+pub linear struct Db {
+    priv handle: u64,
+    priv cache: u64,
+}
 
 @derive(Copy)
 pub struct Row { priv stmt: u64 }
 
 priv fn copy_text(at: u64, n: i32) -> str needs { Sqlite } {
     if at == 0 || n <= 0 { return "" }
-    let buf: Vec<u8> = Vec.filled(n.to_u64(), 0u8)
-    let _ = Sqlite.memcpy(mut buf, at, n.to_u64())
-    std.text.from_utf8(buf) ?? std.text.from_utf8_lossy(buf)
+    let un = n.to_u64()
+    if un <= 23 {
+        let small: [u8; 24] = [0u8; 24]
+        let _ = Sqlite.memcpy(mut small, at, un)
+        return std.text.from_utf8_slice(small[0..un]) ?? std.text.from_utf8_lossy(small[0..un])
+    }
+    let chunk: [u8; 512] = [0u8; 512]
+    if un <= 512 {
+        let _ = Sqlite.memcpy(mut chunk, at, un)
+        return std.text.from_utf8_slice(chunk[0..un]) ?? std.text.from_utf8_lossy(chunk[0..un])
+    }
+    let b = std.bytes.Bytes.with_capacity(un)
+    let off: u64 = 0
+    while off < un {
+        let take = std.num.min(512u64, un - off)
+        let _ = Sqlite.memcpy(mut chunk, at + off, take)
+        b.push_bytes(chunk[0..take])
+        off += take
+    }
+    b.into_str_lossy()
 }
 
 priv fn c_text(at: u64) -> str needs { Sqlite } {
     if at == 0 { "" } else { copy_text(at, Sqlite.strlen(at).to_i32()) }
 }
 
+@inline
+priv fn ascii_lower_u8(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}
+
+priv fn slice_contains_ascii_lower(hay: [u8], needle_lower: [u8]) -> bool {
+    let nlen = needle_lower.len()
+    if nlen == 0 { return true }
+    let hlen = hay.len()
+    if hlen < nlen { return false }
+    let first = needle_lower[0]
+    let limit = hlen - nlen
+    let pos: u64 = 0
+    while pos <= limit {
+        if ascii_lower_u8(hay[pos]) == first {
+            let ok = true
+            let k: u64 = 1
+            while k < nlen {
+                if ascii_lower_u8(hay[pos + k]) != needle_lower[k] {
+                    ok = false
+                    break
+                }
+                k += 1
+            }
+            if ok { return true }
+        }
+        pos += 1
+    }
+    false
+}
+
+priv fn raw_contains_ascii_lower(hay_ptr: u64, hay_len: u64, needle_lower: [u8]) -> bool needs { Sqlite } {
+    let nlen = needle_lower.len()
+    if nlen == 0 { return true }
+    if hay_ptr == 0 || hay_len < nlen { return false }
+    let buf: [u8; 512] = [0u8; 512]
+    if hay_len <= 512 {
+        let _ = Sqlite.memcpy(mut buf, hay_ptr, hay_len)
+        return slice_contains_ascii_lower(buf[0..hay_len], needle_lower)
+    }
+    let overlap = nlen - 1
+    let step = 512 - overlap
+    let off: u64 = 0
+    while off < hay_len {
+        let win = std.num.min(512u64, hay_len - off)
+        if win < nlen { break }
+        let _ = Sqlite.memcpy(mut buf, hay_ptr + off, win)
+        if slice_contains_ascii_lower(buf[0..win], needle_lower) {
+            return true
+        }
+        if off + win == hay_len { break }
+        off += step
+    }
+    false
+}
+
+priv fn raw_has_non_ascii(ptr: u64, len: u64) -> bool needs { Sqlite } {
+    if ptr == 0 || len == 0 { return false }
+    let buf: [u8; 512] = [0u8; 512]
+    let off: u64 = 0
+    while off < len {
+        let win = std.num.min(512u64, len - off)
+        let _ = Sqlite.memcpy(mut buf, ptr + off, win)
+        if std.bytes.find_non_ascii(buf[0..win], 0, win) < win {
+            return true
+        }
+        off += win
+    }
+    false
+}
+
 @c_fn("obelisk_catalogue_contains")
 pub fn catalogue_contains_body(ctx: u64, argc: i32, argv: u64) needs { Sqlite } {
-    if argc != 4 {
+    if argc != 4 || argv == 0 {
         Sqlite.result_int(ctx, 0)
         return
     }
     let words: [u64; 4] = [0, 0, 0, 0]
     let _ = Sqlite.memcpy_words(mut words, argv, 32)
-    let query = copy_text(Sqlite.value_text(words[3]), Sqlite.value_bytes(words[3]))
-    let hit: i32 = 0
-    for i in 0..3 {
-        let v = words[i]
-        if hit == 0 && Sqlite.value_type(v) != SQLITE_NULL {
-            let text = copy_text(Sqlite.value_text(v), Sqlite.value_bytes(v))
-            if std.text.lower(text).contains(query) { hit = 1 }
+    let q_val = words[3]
+    if Sqlite.value_type(q_val) == SQLITE_NULL {
+        Sqlite.result_int(ctx, 0)
+        return
+    }
+    let q_ptr = Sqlite.value_text(q_val)
+    let q_len_i = Sqlite.value_bytes(q_val)
+    if q_len_i <= 0 {
+        for i in 0..3 {
+            if Sqlite.value_type(words[i]) != SQLITE_NULL {
+                Sqlite.result_int(ctx, 1)
+                return
+            }
+        }
+        Sqlite.result_int(ctx, 0)
+        return
+    }
+    let q_len = q_len_i.to_u64()
+    if q_ptr != 0 && q_len <= 256 {
+        let qbuf: [u8; 256] = [0u8; 256]
+        let _ = Sqlite.memcpy(mut qbuf, q_ptr, q_len)
+        let pure_ascii = for k in 0..q_len {
+            let b = qbuf[k]
+            if b >= 0x80 { break false }
+            qbuf[k] = ascii_lower_u8(b)
+        } else {
+            true
+        }
+        if pure_ascii {
+            let needle_slice: [u8] = qbuf[0..q_len]
+            for i in 0..3 {
+                let v = words[i]
+                if Sqlite.value_type(v) != SQLITE_NULL {
+                    let t_ptr = Sqlite.value_text(v)
+                    let t_len = Sqlite.value_bytes(v)
+                    if t_len >= q_len_i && raw_contains_ascii_lower(t_ptr, t_len.to_u64(), needle_slice) {
+                        Sqlite.result_int(ctx, 1)
+                        return
+                    }
+                }
+            }
+            Sqlite.result_int(ctx, 0)
+            return
         }
     }
-    Sqlite.result_int(ctx, hit)
+    let query = std.text.lower(copy_text(q_ptr, q_len_i))
+    let ascii_query = std.text.is_ascii(query)
+    for i in 0..3 {
+        let v = words[i]
+        if Sqlite.value_type(v) != SQLITE_NULL {
+            let t_ptr = Sqlite.value_text(v)
+            let t_len = Sqlite.value_bytes(v)
+            if t_ptr != 0 && t_len > 0 && (ascii_query || raw_has_non_ascii(t_ptr, t_len.to_u64())) {
+                let text = copy_text(t_ptr, t_len)
+                if std.text.lower(text).contains(query) {
+                    Sqlite.result_int(ctx, 1)
+                    return
+                }
+            }
+        }
+    }
+    Sqlite.result_int(ctx, 0)
 }
 
 priv fn failure(handle: u64, op: str, code: i32) -> DbError needs { Sqlite } {
@@ -119,6 +290,38 @@ pub fn Db.open(path: str) -> Db needs { Sqlite, std.sys.Fs } fails { DbError } {
     }
 }
 
+priv fn alloc_cache() -> u64 needs { Sqlite } {
+    let raw = Sqlite.malloc64(CACHE_BYTES)
+    if raw != 0 {
+        let _ = Sqlite.memset_raw(raw, 0, CACHE_BYTES)
+    }
+    raw
+}
+
+priv fn cache_read_word(cache: u64, word_idx: u64) -> u64 needs { Sqlite } {
+    if cache == 0 { return 0 }
+    let buf: [u64; 1] = [0]
+    let _ = Sqlite.memcpy_words(mut buf, cache + word_idx * 8, 8)
+    buf[0]
+}
+
+priv fn cache_write_word(cache: u64, word_idx: u64, val: u64) needs { Sqlite } {
+    if cache == 0 { return }
+    let buf: [u64; 1] = [val]
+    let _ = Sqlite.memcpy_to_raw(cache + word_idx * 8, buf, 8)
+}
+
+priv fn cache_read_slot(cache: u64, slot: u64) -> [u64; 3] needs { Sqlite } {
+    let entry: [u64; 3] = [0, 0, 0]
+    let _ = Sqlite.memcpy_words(mut entry, cache + slot * 24, 24)
+    entry
+}
+
+priv fn cache_write_slot(cache: u64, slot: u64, hash: u64, len: u64, stmt: u64) needs { Sqlite } {
+    let entry: [u64; 3] = [hash, len, stmt]
+    let _ = Sqlite.memcpy_to_raw(cache + slot * 24, entry, 24)
+}
+
 priv fn open_with(path: str, access: i32) -> Db needs { Sqlite } fails { DbError } {
     let handle: u64 = 0
     provide { std.mem.Arena } {
@@ -130,7 +333,7 @@ priv fn open_with(path: str, access: i32) -> Db needs { Sqlite } fails { DbError
             fail e
         }
     }
-    let db = Db { handle }
+    let db = Db { handle, cache: alloc_cache() }
     errdefer db.close()
     db.run("PRAGMA query_only = ON; PRAGMA busy_timeout = 250; PRAGMA cache_size = -16000; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 67108864;")?
     let rc = Sqlite.create_function_v2(handle, c"catalogue_contains", 4, UTF8_DETERMINISTIC, 0, Sqlite.contains_fn(), 0, 0, 0)
@@ -139,7 +342,14 @@ priv fn open_with(path: str, access: i32) -> Db needs { Sqlite } fails { DbError
 }
 
 pub fn Db.close(move db: Db) needs { Sqlite } {
-    let Db { handle } = move db
+    let Db { handle, cache } = move db
+    if cache != 0 {
+        for slot in 0..CACHE_SLOTS {
+            let entry = cache_read_slot(cache, slot)
+            if entry[2] != 0 { let _ = Sqlite.finalize(entry[2]) }
+        }
+        Sqlite.free(cache)
+    }
     let _ = Sqlite.close_v2(handle)
 }
 
@@ -151,6 +361,84 @@ priv fn Db.run(db: Db, sql: str) needs { Sqlite } fails { DbError } {
     }
 }
 
+priv fn db_memories_flags(db: Db) -> u64 needs { Sqlite } {
+    cache_read_word(db.cache, CACHE_MEMORIES_WORD)
+}
+
+priv fn db_set_memories_flags(db: Db, flags: u64) needs { Sqlite } {
+    cache_write_word(db.cache, CACHE_MEMORIES_WORD, flags)
+}
+
+priv fn db_cache_hits(db: Db) -> u64 needs { Sqlite } {
+    cache_read_word(db.cache, CACHE_HITS_WORD)
+}
+
+priv fn db_cache_misses(db: Db) -> u64 needs { Sqlite } {
+    cache_read_word(db.cache, CACHE_MISSES_WORD)
+}
+
+@overflow(wrap)
+priv fn fnv1a_sql(bytes: [u8]) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for i in 0..bytes.len() {
+        h = (h ^ bytes[i].to_u64()) * 0x100000001b3
+    }
+    if h == 0 { 1 } else { h }
+}
+
+priv fn stmt_sql_matches(stmt: u64, bytes: [u8]) -> bool needs { Sqlite } {
+    let ptr = Sqlite.stmt_sql(stmt)
+    if ptr == 0 { return false }
+    let n = bytes.len()
+    if n > 0 && Sqlite.memcmp_raw(ptr, bytes, n) != 0 { return false }
+    let tail: [u8; 1] = [1u8]
+    let _ = Sqlite.memcpy(mut tail, ptr + n, 1)
+    tail[0] == 0u8
+}
+
+priv fn cache_lookup(cache: u64, hash: u64, bytes: [u8]) -> u64 needs { Sqlite } {
+    if cache == 0 { return 0 }
+    let base = hash & 62u64
+    for way in 0..2u64 {
+        let entry = cache_read_slot(cache, base + way)
+        let st = entry[2]
+        if st != 0 && entry[0] == hash && entry[1] == bytes.len() && Sqlite.stmt_busy(st) == 0 {
+            if stmt_sql_matches(st, bytes) {
+                cache_write_word(cache, CACHE_HITS_WORD, cache_read_word(cache, CACHE_HITS_WORD) + 1)
+                return st
+            }
+        }
+    }
+    0
+}
+
+priv fn cache_store(cache: u64, hash: u64, len: u64, stmt: u64) -> bool needs { Sqlite } {
+    if cache == 0 || stmt == 0 { return false }
+    let base = hash & 62u64
+    let misses = cache_read_word(cache, CACHE_MISSES_WORD) + 1
+    cache_write_word(cache, CACHE_MISSES_WORD, misses)
+    for way in 0..2u64 {
+        let slot = base + way
+        let entry = cache_read_slot(cache, slot)
+        if entry[2] == 0 {
+            cache_write_slot(cache, slot, hash, len, stmt)
+            return true
+        }
+    }
+    let first_way = misses & 1u64
+    for step in 0..2u64 {
+        let slot = base + ((first_way + step) & 1u64)
+        let entry = cache_read_slot(cache, slot)
+        let old = entry[2]
+        if Sqlite.stmt_busy(old) == 0 {
+            let _ = Sqlite.finalize(old)
+            cache_write_slot(cache, slot, hash, len, stmt)
+            return true
+        }
+    }
+    false
+}
+
 pub fn Row.is_null(r: Row, i: i32) -> bool needs { Sqlite } { Sqlite.column_type(r.stmt, i) == SQLITE_NULL }
 
 pub fn Row.text(r: Row, i: i32) -> str needs { Sqlite } {
@@ -159,6 +447,8 @@ pub fn Row.text(r: Row, i: i32) -> str needs { Sqlite } {
 }
 
 pub fn Row.int(r: Row, i: i32) -> i64 needs { Sqlite } { Sqlite.column_int64(r.stmt, i) }
+
+pub fn Row.float(r: Row, i: i32) -> f64 needs { Sqlite } { Sqlite.column_double(r.stmt, i) }
 
 pub fn Row.text_opt(r: Row, i: i32) -> Option<str> needs { Sqlite } {
     if r.is_null(i) { .None } else { .Some(r.text(i)) }
@@ -169,18 +459,36 @@ pub fn Row.int_opt(r: Row, i: i32) -> Option<i64> needs { Sqlite } {
 }
 
 pub fn Db.query<T>(db: Db, op: str, sql: str, binds: Vec<Bind>, read: (Row) -> T) -> Vec<T> needs { Sqlite } fails { DbError } {
-    let stmt: u64 = 0
-    provide { std.mem.Arena } {
-        let c = std.ffi.CStr.from_str(sql) catch { _ => { fail .BadText { op: op.clone() } } }
-        let rc = Sqlite.prepare_v2(db.handle, c, -1, mut stmt, 0)
-        if rc != SQLITE_OK { fail failure(db.handle, op, rc) }
+    let bytes: [u8] = sql
+    let hash = fnv1a_sql(bytes)
+    let stmt = cache_lookup(db.cache, hash, bytes)
+    let cached = stmt != 0
+    if !cached {
+        provide { std.mem.Arena } {
+            let c = std.ffi.CStr.from_str(sql) catch { _ => { fail .BadText { op: op.clone() } } }
+            let rc = Sqlite.prepare_v2(db.handle, c, bytes.len().to_i32(), mut stmt, 0)
+            if rc != SQLITE_OK { fail failure(db.handle, op, rc) }
+        }
+        if stmt == 0 { return [] }
+        cached = cache_store(db.cache, hash, bytes.len(), stmt)
     }
-    defer { let _ = Sqlite.finalize(stmt) }
+    defer {
+        if cached {
+            let _ = Sqlite.clear_bindings(stmt)
+            let _ = Sqlite.reset(stmt)
+        } else {
+            let _ = Sqlite.finalize(stmt)
+        }
+    }
     for i in 0..binds.len() {
         let at = i.to_i32() + 1
         let rc = match binds[i] {
             .Int(v) => Sqlite.bind_int64(stmt, at, v)
-            .Text(s) => Sqlite.bind_text(stmt, at, std.bytes.of_str(s), s.len().to_i32(), TRANSIENT)
+            .Float(v) => Sqlite.bind_double(stmt, at, v)
+            .Text(s) => {
+                let raw: [u8] = s
+                Sqlite.bind_text(stmt, at, raw, raw.len().to_i32(), SQLITE_STATIC)
+            }
         }
         if rc != SQLITE_OK { fail failure(db.handle, op, rc) }
     }

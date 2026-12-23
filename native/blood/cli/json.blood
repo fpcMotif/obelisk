@@ -1,0 +1,801 @@
+namespace obelisk.cli
+
+const INDENT_SPACES: str = "                                "
+
+priv fn write_indent(mut out: std.bytes.Bytes, depth: u64) {
+    let rem = depth * 2
+    while rem >= 32 {
+        out.push_str(INDENT_SPACES)
+        rem -= 32
+    }
+    if rem > 0 {
+        out.push_str_range(INDENT_SPACES, 0, rem)
+    }
+}
+
+priv fn write_json_str(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    let n = raw.len()
+    out.reserve(n + 2)
+    out.push_byte('"')
+    let run_start: u64 = 0
+    let i: u64 = 0
+    let hex: [u8] = "0123456789abcdef"
+    while i < n {
+        let b = raw[i]
+        if b < 0x20u8 || b == '"' || b == '\\' {
+            if i > run_start {
+                out.push_bytes(raw[run_start..i])
+            }
+            if b == '"' {
+                out.push_str("\\\"")
+            } else if b == '\\' {
+                out.push_str("\\\\")
+            } else if b == 0x08u8 {
+                out.push_str("\\b")
+            } else if b == 0x0cu8 {
+                out.push_str("\\f")
+            } else if b == '\n' {
+                out.push_str("\\n")
+            } else if b == '\r' {
+                out.push_str("\\r")
+            } else if b == '\t' {
+                out.push_str("\\t")
+            } else {
+                out.push_str("\\u00")
+                out.push_byte(hex[(b >> 4u8).to_u64()])
+                out.push_byte(hex[(b & 0x0fu8).to_u64()])
+            }
+            run_start = i + 1
+        }
+        i += 1
+    }
+    if n > run_start {
+        out.push_bytes(raw[run_start..n])
+    }
+    out.push_byte('"')
+}
+
+priv fn write_json_opt_str(mut out: std.bytes.Bytes, v: Option<str>) {
+    if v is .Some(s) {
+        write_json_str(mut out, s)
+    } else {
+        out.push_str("null")
+    }
+}
+
+priv fn write_json_i64(mut out: std.bytes.Bytes, v: i64) {
+    out.push_i64(v)
+}
+
+priv fn write_json_opt_i64(mut out: std.bytes.Bytes, v: Option<i64>) {
+    if v is .Some(n) {
+        out.push_i64(n)
+    } else {
+        out.push_str("null")
+    }
+}
+
+priv fn write_json_u64(mut out: std.bytes.Bytes, v: u64) {
+    out.push_u64(v)
+}
+
+priv fn write_json_bool(mut out: std.bytes.Bytes, v: bool) {
+    out.push_str(if v { "true" } else { "false" })
+}
+
+priv fn write_json_f64(mut out: std.bytes.Bytes, v: f64) {
+    if !std.f64.is_finite(v) {
+        out.push_str("null")
+        return
+    }
+    let clean = if v == 0.0 { 0.0 } else { v }
+    let text = std.text.show(clean)
+    out.push_str(text)
+}
+
+priv fn write_raw_key(mut out: std.bytes.Bytes, key: str, first: bool, pretty: bool, depth: u64) {
+    if !first {
+        out.push_byte(',')
+    }
+    if pretty {
+        out.push_byte('\n')
+        write_indent(mut out, depth)
+    }
+    out.push_byte('"')
+    out.push_str(key)
+    if pretty {
+        out.push_str("\": ")
+    } else {
+        out.push_str("\":")
+    }
+}
+
+priv fn write_escaped_key(mut out: std.bytes.Bytes, key: str, first: bool, pretty: bool, depth: u64) {
+    if !first {
+        out.push_byte(',')
+    }
+    if pretty {
+        out.push_byte('\n')
+        write_indent(mut out, depth)
+    }
+    write_json_str(mut out, key)
+    if pretty {
+        out.push_str(": ")
+    } else {
+        out.push_byte(':')
+    }
+}
+
+priv fn write_obj_close(mut out: std.bytes.Bytes, non_empty: bool, pretty: bool, depth: u64) {
+    if non_empty && pretty {
+        out.push_byte('\n')
+        write_indent(mut out, depth)
+    }
+    out.push_byte('}')
+}
+
+priv fn write_arr_sep(mut out: std.bytes.Bytes, idx: u64, pretty: bool, depth: u64) {
+    if idx > 0 {
+        out.push_byte(',')
+    }
+    if pretty {
+        out.push_byte('\n')
+        write_indent(mut out, depth)
+    }
+}
+
+priv fn write_arr_close(mut out: std.bytes.Bytes, len: u64, pretty: bool, depth: u64) {
+    if len > 0 && pretty {
+        out.push_byte('\n')
+        write_indent(mut out, depth)
+    }
+    out.push_byte(']')
+}
+
+priv fn write_cli_error(mut out: std.bytes.Bytes, msg: str) {
+    out.push_str("{\"error\":")
+    write_json_str(mut out, msg)
+    out.push_str(",\"stack\":")
+    write_json_str(mut out, "Error: $msg\n    at obelisk-cli")
+    out.push_str("}\n")
+}
+
+priv fn write_context_msg(mut out: std.bytes.Bytes, c: obelisk.store.ContextMsg, pretty: bool, depth: u64) {
+    let inner = depth + 1
+    out.push_byte('{')
+    write_raw_key(mut out, "uuid", true, pretty, inner)
+    write_json_str(mut out, c.uuid)
+    write_raw_key(mut out, "text", false, pretty, inner)
+    write_json_opt_str(mut out, c.text)
+    write_raw_key(mut out, "content_type", false, pretty, inner)
+    write_json_opt_str(mut out, c.content_type)
+    write_raw_key(mut out, "is_meta", false, pretty, inner)
+    write_json_i64(mut out, c.is_meta)
+    write_raw_key(mut out, "role", false, pretty, inner)
+    write_json_opt_str(mut out, c.role)
+    write_raw_key(mut out, "timestamp", false, pretty, inner)
+    write_json_opt_str(mut out, c.timestamp)
+    write_raw_key(mut out, "model", false, pretty, inner)
+    write_json_opt_str(mut out, c.model)
+    write_raw_key(mut out, "visibility", false, pretty, inner)
+    write_json_str(mut out, c.visibility)
+    write_raw_key(mut out, "source", false, pretty, inner)
+    write_json_str(mut out, c.source)
+    write_obj_close(mut out, true, pretty, depth)
+}
+
+priv fn write_search_hit(mut out: std.bytes.Bytes, h: obelisk.store.CliSearchHit, pretty: bool, depth: u64) {
+    let inner = depth + 1
+    let deep = depth + 2
+    out.push_byte('{')
+
+    write_raw_key(mut out, "message", true, pretty, inner)
+    out.push_byte('{')
+    write_raw_key(mut out, "uuid", true, pretty, deep)
+    write_json_str(mut out, h.uuid)
+    write_raw_key(mut out, "text", false, pretty, deep)
+    write_json_opt_str(mut out, h.text)
+    if h.is_snippet {
+        if h.text_length is .Some(n) {
+            write_raw_key(mut out, "textLength", false, pretty, deep)
+            write_json_i64(mut out, n)
+        }
+        write_raw_key(mut out, "isSnippet", false, pretty, deep)
+        write_json_bool(mut out, true)
+    }
+    write_raw_key(mut out, "content_type", false, pretty, deep)
+    write_json_opt_str(mut out, h.content_type)
+    write_raw_key(mut out, "is_meta", false, pretty, deep)
+    write_json_i64(mut out, h.is_meta)
+    write_raw_key(mut out, "role", false, pretty, deep)
+    write_json_opt_str(mut out, h.role)
+    write_raw_key(mut out, "timestamp", false, pretty, deep)
+    write_json_opt_str(mut out, h.timestamp)
+    write_raw_key(mut out, "model", false, pretty, deep)
+    write_json_opt_str(mut out, h.model)
+    write_raw_key(mut out, "cwd", false, pretty, deep)
+    write_json_opt_str(mut out, h.cwd)
+    write_raw_key(mut out, "visibility", false, pretty, deep)
+    write_json_str(mut out, h.visibility)
+    write_raw_key(mut out, "source", false, pretty, deep)
+    write_json_str(mut out, h.source)
+    write_obj_close(mut out, true, pretty, inner)
+
+    write_raw_key(mut out, "session", false, pretty, inner)
+    out.push_byte('{')
+    write_raw_key(mut out, "id", true, pretty, deep)
+    write_json_opt_str(mut out, h.s_id)
+    write_raw_key(mut out, "title", false, pretty, deep)
+    write_json_opt_str(mut out, h.s_title)
+    write_raw_key(mut out, "project", false, pretty, deep)
+    write_json_opt_str(mut out, h.s_project)
+    write_raw_key(mut out, "started_at", false, pretty, deep)
+    write_json_opt_str(mut out, h.s_started_at)
+    write_raw_key(mut out, "source", false, pretty, deep)
+    write_json_str(mut out, h.s_source)
+    if h.is_invoking {
+        write_raw_key(mut out, "is_invoking", false, pretty, deep)
+        write_json_bool(mut out, true)
+    }
+    write_obj_close(mut out, true, pretty, inner)
+
+    write_raw_key(mut out, "rank", false, pretty, inner)
+    write_json_f64(mut out, h.rank)
+
+    write_raw_key(mut out, "context", false, pretty, inner)
+    out.push_byte('[')
+    for i in 0..h.context.len() {
+        write_arr_sep(mut out, i, pretty, deep)
+        write_context_msg(mut out, h.context[i], pretty, deep)
+    }
+    write_arr_close(mut out, h.context.len(), pretty, inner)
+
+    write_obj_close(mut out, true, pretty, depth)
+}
+
+priv fn write_search_hits(mut out: std.bytes.Bytes, hits: [obelisk.store.CliSearchHit], pretty: bool) {
+    out.push_byte('[')
+    for i in 0..hits.len() {
+        write_arr_sep(mut out, i, pretty, 1)
+        write_search_hit(mut out, hits[i], pretty, 1)
+    }
+    write_arr_close(mut out, hits.len(), pretty, 0)
+}
+
+priv fn write_session_obj(mut out: std.bytes.Bytes, s: obelisk.store.Session, pretty: bool, depth: u64) {
+    let inner = depth + 1
+    out.push_byte('{')
+    write_raw_key(mut out, "id", true, pretty, inner)
+    write_json_str(mut out, s.id)
+    write_raw_key(mut out, "title", false, pretty, inner)
+    write_json_opt_str(mut out, s.title)
+    write_raw_key(mut out, "project", false, pretty, inner)
+    write_json_opt_str(mut out, s.project)
+    write_raw_key(mut out, "project_path", false, pretty, inner)
+    write_json_opt_str(mut out, s.project_path)
+    write_raw_key(mut out, "started_at", false, pretty, inner)
+    write_json_opt_str(mut out, s.started_at)
+    write_raw_key(mut out, "ended_at", false, pretty, inner)
+    write_json_opt_str(mut out, s.ended_at)
+    write_raw_key(mut out, "git_branch", false, pretty, inner)
+    write_json_opt_str(mut out, s.git_branch)
+    write_raw_key(mut out, "version", false, pretty, inner)
+    write_json_opt_str(mut out, s.version)
+    write_raw_key(mut out, "message_count", false, pretty, inner)
+    write_json_i64(mut out, s.message_count)
+    write_raw_key(mut out, "jsonl_path", false, pretty, inner)
+    write_json_opt_str(mut out, s.jsonl_path)
+    write_raw_key(mut out, "source", false, pretty, inner)
+    write_json_str(mut out, s.source)
+    write_obj_close(mut out, true, pretty, depth)
+}
+
+priv fn write_catalogue_page(mut out: std.bytes.Bytes, page: obelisk.store.CataloguePage, pretty: bool) {
+    out.push_byte('{')
+    write_raw_key(mut out, "total", true, pretty, 1)
+    write_json_u64(mut out, page.total)
+    write_raw_key(mut out, "rows", false, pretty, 1)
+    out.push_byte('[')
+    for i in 0..page.rows.len() {
+        write_arr_sep(mut out, i, pretty, 2)
+        write_session_obj(mut out, page.rows[i], pretty, 2)
+    }
+    write_arr_close(mut out, page.rows.len(), pretty, 1)
+    write_obj_close(mut out, true, pretty, 0)
+}
+
+priv fn write_workflow_agent(mut out: std.bytes.Bytes, a: obelisk.store.WorkflowAgent, pretty: bool, depth: u64) {
+    let inner = depth + 1
+    out.push_byte('{')
+    write_raw_key(mut out, "agent_id", true, pretty, inner)
+    write_json_str(mut out, a.agent_id)
+    write_raw_key(mut out, "phase", false, pretty, inner)
+    write_json_opt_str(mut out, a.phase)
+    write_raw_key(mut out, "label", false, pretty, inner)
+    write_json_opt_str(mut out, a.label)
+    write_raw_key(mut out, "state", false, pretty, inner)
+    write_json_opt_str(mut out, a.state)
+    write_raw_key(mut out, "tokens", false, pretty, inner)
+    write_json_opt_i64(mut out, a.tokens)
+    write_raw_key(mut out, "duration_ms", false, pretty, inner)
+    write_json_opt_i64(mut out, a.duration_ms)
+    write_obj_close(mut out, true, pretty, depth)
+}
+
+priv fn write_workflow_obj(mut out: std.bytes.Bytes, wf: obelisk.store.Workflow, pretty: bool, depth: u64) {
+    let inner = depth + 1
+    let deep = depth + 2
+    out.push_byte('{')
+    write_raw_key(mut out, "run_id", true, pretty, inner)
+    write_json_str(mut out, wf.run_id)
+    write_raw_key(mut out, "parent_tool_use_id", false, pretty, inner)
+    write_json_opt_str(mut out, wf.parent_call_id)
+    write_raw_key(mut out, "workflow_name", false, pretty, inner)
+    write_json_opt_str(mut out, wf.name)
+    write_raw_key(mut out, "status", false, pretty, inner)
+    write_json_opt_str(mut out, wf.status)
+    write_raw_key(mut out, "duration_ms", false, pretty, inner)
+    write_json_opt_i64(mut out, wf.duration_ms)
+    write_raw_key(mut out, "total_tokens", false, pretty, inner)
+    write_json_opt_i64(mut out, wf.total_tokens)
+    write_raw_key(mut out, "agent_count", false, pretty, inner)
+    write_json_i64(mut out, wf.agent_count)
+    write_raw_key(mut out, "agents", false, pretty, inner)
+    out.push_byte('[')
+    for i in 0..wf.agents.len() {
+        write_arr_sep(mut out, i, pretty, deep)
+        write_workflow_agent(mut out, wf.agents[i], pretty, deep)
+    }
+    write_arr_close(mut out, wf.agents.len(), pretty, inner)
+    write_obj_close(mut out, true, pretty, depth)
+}
+
+priv fn write_tool_result(mut out: std.bytes.Bytes, tr: obelisk.store.ToolResult, pretty: bool, depth: u64) {
+    let inner = depth + 1
+    out.push_byte('{')
+    write_raw_key(mut out, "tool_use_id", true, pretty, inner)
+    write_json_str(mut out, tr.tool_use_id)
+    write_raw_key(mut out, "message_uuid", false, pretty, inner)
+    write_json_str(mut out, tr.message_uuid)
+    write_raw_key(mut out, "session_id", false, pretty, inner)
+    write_json_str(mut out, tr.session_id)
+    write_raw_key(mut out, "content", false, pretty, inner)
+    write_json_str(mut out, tr.content)
+    write_raw_key(mut out, "file_path", false, pretty, inner)
+    write_json_opt_str(mut out, tr.file_path)
+    write_raw_key(mut out, "is_error", false, pretty, inner)
+    write_json_bool(mut out, tr.is_error)
+    write_obj_close(mut out, true, pretty, depth)
+}
+
+priv fn write_subagent_obj(mut out: std.bytes.Bytes, sa: obelisk.store.Subagent, pretty: bool, depth: u64) {
+    let inner = depth + 1
+    out.push_byte('{')
+    write_raw_key(mut out, "agent_id", true, pretty, inner)
+    write_json_str(mut out, sa.agent_id)
+    write_raw_key(mut out, "parent_tool_use_id", false, pretty, inner)
+    write_json_str(mut out, sa.parent_call_id)
+    write_raw_key(mut out, "agent_type", false, pretty, inner)
+    write_json_opt_str(mut out, sa.agent_type)
+    write_raw_key(mut out, "description", false, pretty, inner)
+    write_json_opt_str(mut out, sa.description)
+    write_raw_key(mut out, "duration_ms", false, pretty, inner)
+    write_json_opt_i64(mut out, sa.duration_ms)
+    write_raw_key(mut out, "total_tokens", false, pretty, inner)
+    write_json_opt_i64(mut out, sa.total_tokens)
+    write_obj_close(mut out, true, pretty, depth)
+}
+
+priv fn write_tool_call(mut out: std.bytes.Bytes, tc: obelisk.store.ToolCall, pretty: bool, depth: u64) {
+    let inner = depth + 1
+    out.push_byte('{')
+    write_raw_key(mut out, "id", true, pretty, inner)
+    write_json_str(mut out, tc.id)
+    write_raw_key(mut out, "message_uuid", false, pretty, inner)
+    write_json_str(mut out, tc.message_uuid)
+    write_raw_key(mut out, "name", false, pretty, inner)
+    write_json_str(mut out, tc.name)
+    write_raw_key(mut out, "presentation", false, pretty, inner)
+    write_json_str(mut out, if tc.is_skill { "skill" } else { "default" })
+    write_raw_key(mut out, "is_skill", false, pretty, inner)
+    write_json_bool(mut out, tc.is_skill)
+    write_raw_key(mut out, "input_json", false, pretty, inner)
+    write_json_str(mut out, tc.input_json)
+    write_raw_key(mut out, "result", false, pretty, inner)
+    if tc.result is .Some(tr) {
+        write_tool_result(mut out, tr, pretty, inner)
+    } else {
+        out.push_str("null")
+    }
+    write_raw_key(mut out, "subagent", false, pretty, inner)
+    if tc.subagent is .Some(sa) {
+        write_subagent_obj(mut out, sa, pretty, inner)
+    } else {
+        out.push_str("null")
+    }
+    write_raw_key(mut out, "workflow", false, pretty, inner)
+    if tc.workflow is .Some(wf) {
+        write_workflow_obj(mut out, wf, pretty, inner)
+    } else {
+        out.push_str("null")
+    }
+    write_obj_close(mut out, true, pretty, depth)
+}
+
+priv fn write_detail_message(mut out: std.bytes.Bytes, m: obelisk.store.Message, pretty: bool, depth: u64) {
+    let inner = depth + 1
+    let deep = depth + 2
+    out.push_byte('{')
+    write_raw_key(mut out, "uuid", true, pretty, inner)
+    write_json_str(mut out, m.uuid)
+    write_raw_key(mut out, "type", false, pretty, inner)
+    if m.kind.is_empty() {
+        out.push_str("null")
+    } else {
+        write_json_str(mut out, m.kind)
+    }
+    write_raw_key(mut out, "timestamp", false, pretty, inner)
+    write_json_opt_str(mut out, m.timestamp)
+    write_raw_key(mut out, "text", false, pretty, inner)
+    write_json_opt_str(mut out, m.text)
+    write_raw_key(mut out, "content_type", false, pretty, inner)
+    write_json_str(mut out, m.content_type)
+    write_raw_key(mut out, "parent_uuid", false, pretty, inner)
+    write_json_opt_str(mut out, m.parent_uuid)
+    write_raw_key(mut out, "is_meta", false, pretty, inner)
+    write_json_bool(mut out, m.is_meta)
+    write_raw_key(mut out, "session_id", false, pretty, inner)
+    write_json_str(mut out, m.session_id)
+    write_raw_key(mut out, "cwd", false, pretty, inner)
+    write_json_opt_str(mut out, m.cwd)
+    write_raw_key(mut out, "model", false, pretty, inner)
+    write_json_opt_str(mut out, m.model)
+    write_raw_key(mut out, "input_tokens", false, pretty, inner)
+    write_json_opt_i64(mut out, m.input_tokens)
+    write_raw_key(mut out, "output_tokens", false, pretty, inner)
+    write_json_opt_i64(mut out, m.output_tokens)
+    write_raw_key(mut out, "turn_duration_ms", false, pretty, inner)
+    write_json_opt_i64(mut out, m.turn_duration_ms)
+    write_raw_key(mut out, "thinking", false, pretty, inner)
+    write_json_opt_str(mut out, m.thinking)
+    write_raw_key(mut out, "skill_md", false, pretty, inner)
+    write_json_opt_str(mut out, m.skill_md)
+    write_raw_key(mut out, "tool_calls", false, pretty, inner)
+    out.push_byte('[')
+    for i in 0..m.tool_calls.len() {
+        write_arr_sep(mut out, i, pretty, deep)
+        write_tool_call(mut out, m.tool_calls[i], pretty, deep)
+    }
+    write_arr_close(mut out, m.tool_calls.len(), pretty, inner)
+    write_obj_close(mut out, true, pretty, depth)
+}
+
+priv fn write_summary_obj(mut out: std.bytes.Bytes, s: obelisk.store.Summary, pretty: bool, depth: u64) {
+    let inner = depth + 1
+    out.push_byte('{')
+    write_raw_key(mut out, "id", true, pretty, inner)
+    write_json_str(mut out, s.id)
+    write_raw_key(mut out, "session_id", false, pretty, inner)
+    write_json_str(mut out, s.session_id)
+    write_raw_key(mut out, "timestamp", false, pretty, inner)
+    write_json_opt_str(mut out, s.timestamp)
+    write_raw_key(mut out, "source", false, pretty, inner)
+    write_json_str(mut out, s.source)
+    write_raw_key(mut out, "content", false, pretty, inner)
+    write_json_str(mut out, s.content)
+    write_raw_key(mut out, "input_tokens", false, pretty, inner)
+    write_json_opt_i64(mut out, s.input_tokens)
+    write_raw_key(mut out, "output_tokens", false, pretty, inner)
+    write_json_opt_i64(mut out, s.output_tokens)
+    write_obj_close(mut out, true, pretty, depth)
+}
+
+priv fn write_session_detail(mut out: std.bytes.Bytes, d: obelisk.store.SessionDetail, pretty: bool) {
+    out.push_byte('{')
+    write_raw_key(mut out, "session", true, pretty, 1)
+    if d.session is .Some(s) {
+        write_session_obj(mut out, s, pretty, 1)
+    } else {
+        out.push_str("null")
+    }
+    write_raw_key(mut out, "messages", false, pretty, 1)
+    out.push_byte('[')
+    for i in 0..d.messages.len() {
+        write_arr_sep(mut out, i, pretty, 2)
+        write_detail_message(mut out, d.messages[i], pretty, 2)
+    }
+    write_arr_close(mut out, d.messages.len(), pretty, 1)
+
+    write_raw_key(mut out, "workflows", false, pretty, 1)
+    out.push_byte('[')
+    for i in 0..d.workflows.len() {
+        write_arr_sep(mut out, i, pretty, 2)
+        write_workflow_obj(mut out, d.workflows[i], pretty, 2)
+    }
+    write_arr_close(mut out, d.workflows.len(), pretty, 1)
+
+    write_raw_key(mut out, "summaries", false, pretty, 1)
+    out.push_byte('[')
+    for i in 0..d.summaries.len() {
+        write_arr_sep(mut out, i, pretty, 2)
+        write_summary_obj(mut out, d.summaries[i], pretty, 2)
+    }
+    write_arr_close(mut out, d.summaries.len(), pretty, 1)
+    write_obj_close(mut out, true, pretty, 0)
+}
+
+priv fn body_source_str(bs: obelisk.store.BodySource) -> str {
+    match bs {
+        .Column => "column"
+        .File => "file"
+        .Summary => "summary"
+    }
+}
+
+priv fn write_memory_obj(mut out: std.bytes.Bytes, m: obelisk.store.Memory, pretty: bool, depth: u64) {
+    let inner = depth + 1
+    out.push_byte('{')
+    write_raw_key(mut out, "id", true, pretty, inner)
+    write_json_str(mut out, m.id)
+    write_raw_key(mut out, "session_id", false, pretty, inner)
+    write_json_opt_str(mut out, m.session_id)
+    write_raw_key(mut out, "session_title", false, pretty, inner)
+    write_json_opt_str(mut out, m.session_title)
+    write_raw_key(mut out, "project", false, pretty, inner)
+    write_json_opt_str(mut out, m.project)
+    write_raw_key(mut out, "message_start", false, pretty, inner)
+    write_json_opt_str(mut out, m.message_start)
+    write_raw_key(mut out, "message_end", false, pretty, inner)
+    write_json_opt_str(mut out, m.message_end)
+    write_raw_key(mut out, "path", false, pretty, inner)
+    write_json_opt_str(mut out, m.path)
+    write_raw_key(mut out, "anchors", false, pretty, inner)
+    write_json_opt_str(mut out, m.anchors)
+    write_raw_key(mut out, "summary", false, pretty, inner)
+    write_json_opt_str(mut out, m.summary)
+    write_raw_key(mut out, "body", false, pretty, inner)
+    write_json_str(mut out, m.body)
+    write_raw_key(mut out, "body_source", false, pretty, inner)
+    write_json_str(mut out, body_source_str(m.body_source))
+    write_raw_key(mut out, "content_hash", false, pretty, inner)
+    write_json_str(mut out, m.content_hash)
+    write_raw_key(mut out, "created_at", false, pretty, inner)
+    write_json_opt_str(mut out, m.created_at)
+    write_raw_key(mut out, "updated_at", false, pretty, inner)
+    write_json_str(mut out, m.updated_at)
+    write_raw_key(mut out, "deleted_at", false, pretty, inner)
+    write_json_opt_str(mut out, m.deleted_at)
+    write_raw_key(mut out, "deleted_reason", false, pretty, inner)
+    write_json_opt_str(mut out, m.deleted_reason)
+    write_raw_key(mut out, "archived", false, pretty, inner)
+    write_json_bool(mut out, m.is_archived())
+    write_obj_close(mut out, true, pretty, depth)
+}
+
+priv fn write_memories(mut out: std.bytes.Bytes, rows: [obelisk.store.Memory], pretty: bool) {
+    out.push_byte('[')
+    for i in 0..rows.len() {
+        write_arr_sep(mut out, i, pretty, 1)
+        write_memory_obj(mut out, rows[i], pretty, 1)
+    }
+    write_arr_close(mut out, rows.len(), pretty, 0)
+}
+
+priv fn write_projects(mut out: std.bytes.Bytes, rows: [obelisk.store.ProjectFacet], pretty: bool) {
+    out.push_byte('[')
+    for i in 0..rows.len() {
+        let p = rows[i]
+        write_arr_sep(mut out, i, pretty, 1)
+        out.push_byte('{')
+        write_raw_key(mut out, "project", true, pretty, 2)
+        write_json_str(mut out, p.project)
+        write_raw_key(mut out, "project_path", false, pretty, 2)
+        write_json_opt_str(mut out, p.project_path)
+        write_raw_key(mut out, "sessions", false, pretty, 2)
+        write_json_u64(mut out, p.sessions)
+        write_raw_key(mut out, "last_active", false, pretty, 2)
+        write_json_opt_str(mut out, p.last_active)
+        write_obj_close(mut out, true, pretty, 1)
+    }
+    write_arr_close(mut out, rows.len(), pretty, 0)
+}
+
+priv fn write_sources_list(mut out: std.bytes.Bytes, rows: [obelisk.store.SourceStat], pretty: bool, depth: u64) {
+    let elem_depth = depth + 1
+    let field_depth = depth + 2
+    out.push_byte('[')
+    for i in 0..rows.len() {
+        let s = rows[i]
+        write_arr_sep(mut out, i, pretty, elem_depth)
+        out.push_byte('{')
+        write_raw_key(mut out, "source", true, pretty, field_depth)
+        write_json_str(mut out, s.source)
+        write_raw_key(mut out, "sessions", false, pretty, field_depth)
+        write_json_u64(mut out, s.sessions)
+        write_raw_key(mut out, "last_indexed", false, pretty, field_depth)
+        write_json_opt_str(mut out, s.last_indexed)
+        write_obj_close(mut out, true, pretty, elem_depth)
+    }
+    write_arr_close(mut out, rows.len(), pretty, depth)
+}
+
+priv fn write_stats(mut out: std.bytes.Bytes, st: obelisk.store.Stats, pretty: bool) {
+    out.push_byte('{')
+    write_raw_key(mut out, "total_sessions", true, pretty, 1)
+    write_json_u64(mut out, st.total_sessions)
+    write_raw_key(mut out, "titled_sessions", false, pretty, 1)
+    write_json_u64(mut out, st.titled_sessions)
+    write_raw_key(mut out, "quiet_sessions", false, pretty, 1)
+    write_json_u64(mut out, st.quiet_sessions)
+    write_raw_key(mut out, "active_memories", false, pretty, 1)
+    write_json_u64(mut out, st.active_memories)
+    write_raw_key(mut out, "archived_memories", false, pretty, 1)
+    write_json_u64(mut out, st.archived_memories)
+    write_raw_key(mut out, "db_bytes", false, pretty, 1)
+    write_json_u64(mut out, st.db_bytes)
+    write_raw_key(mut out, "wal_bytes", false, pretty, 1)
+    write_json_u64(mut out, st.wal_bytes)
+    write_raw_key(mut out, "sources", false, pretty, 1)
+    write_sources_list(mut out, st.sources.view_of(), pretty, 1)
+    write_obj_close(mut out, true, pretty, 0)
+}
+
+priv fn write_sql_cell(mut out: std.bytes.Bytes, cell: obelisk.store.SqlCell) {
+    match cell {
+        .Null => out.push_str("null")
+        .Int(n) => write_json_i64(mut out, n)
+        .Float(v) => write_json_f64(mut out, v)
+        .Text(s) => write_json_str(mut out, s)
+    }
+}
+
+priv fn write_sql_table(mut out: std.bytes.Bytes, tbl: obelisk.store.SqlTableResult, pretty: bool) {
+    out.push_byte('[')
+    let ncols = tbl.columns.len()
+    for r in 0..tbl.rows.len() {
+        let row = tbl.rows[r]
+        let limit = std.num.min(ncols, row.len())
+        write_arr_sep(mut out, r, pretty, 1)
+        out.push_byte('{')
+        for c in 0..limit {
+            write_escaped_key(mut out, tbl.columns[c], c == 0, pretty, 2)
+            write_sql_cell(mut out, row[c])
+        }
+        write_obj_close(mut out, limit > 0, pretty, 1)
+    }
+    write_arr_close(mut out, tbl.rows.len(), pretty, 0)
+}
+
+priv fn write_scan_json(mut out: std.bytes.Bytes, files: u64, st: obelisk.store.JsonlScanStats, elapsed_ms: f64, mib_per_sec: f64, pretty: bool) {
+    out.push_byte('{')
+    write_raw_key(mut out, "files", true, pretty, 1)
+    write_json_u64(mut out, files)
+    write_raw_key(mut out, "bytes", false, pretty, 1)
+    write_json_u64(mut out, st.bytes)
+    write_raw_key(mut out, "lines", false, pretty, 1)
+    write_json_u64(mut out, st.lines)
+    write_raw_key(mut out, "user_records", false, pretty, 1)
+    write_json_u64(mut out, st.user_records)
+    write_raw_key(mut out, "assistant_records", false, pretty, 1)
+    write_json_u64(mut out, st.assistant_records)
+    write_raw_key(mut out, "tool_records", false, pretty, 1)
+    write_json_u64(mut out, st.tool_records)
+    write_raw_key(mut out, "elapsed_ms", false, pretty, 1)
+    write_json_f64(mut out, elapsed_ms)
+    write_raw_key(mut out, "mib_per_sec", false, pretty, 1)
+    write_json_f64(mut out, mib_per_sec)
+    write_obj_close(mut out, true, pretty, 0)
+}
+
+priv fn layout_str(l: obelisk.store.Layout) -> str {
+    match l {
+        .Custom => "custom"
+        .Legacy => "legacy"
+        .Xdg => "xdg"
+    }
+}
+
+priv fn write_diagnostics(mut out: std.bytes.Bytes, info: obelisk.store.DiagnosticsInfo, pretty: bool) {
+    out.push_byte('{')
+    write_raw_key(mut out, "layout", true, pretty, 1)
+    write_json_str(mut out, layout_str(info.paths.layout))
+    write_raw_key(mut out, "config_dir", false, pretty, 1)
+    write_json_str(mut out, info.paths.config_dir)
+    write_raw_key(mut out, "data_dir", false, pretty, 1)
+    write_json_str(mut out, info.paths.data_dir)
+    write_raw_key(mut out, "settings_path", false, pretty, 1)
+    write_json_str(mut out, info.paths.settings_path)
+    write_raw_key(mut out, "db_path", false, pretty, 1)
+    write_json_str(mut out, info.paths.db_path)
+    write_raw_key(mut out, "writer_lock_path", false, pretty, 1)
+    write_json_str(mut out, info.paths.writer_lock_path)
+    write_raw_key(mut out, "metadata_never_index_path", false, pretty, 1)
+    write_json_str(mut out, info.metadata_never_index_path)
+    write_raw_key(mut out, "db_exists", false, pretty, 1)
+    write_json_bool(mut out, info.db_exists)
+    write_raw_key(mut out, "db_size_bytes", false, pretty, 1)
+    write_json_u64(mut out, info.db_bytes)
+    write_raw_key(mut out, "wal_size_bytes", false, pretty, 1)
+    write_json_u64(mut out, info.wal_bytes)
+    write_raw_key(mut out, "journal_mode", false, pretty, 1)
+    write_json_str(mut out, info.pragmas.journal_mode)
+    write_raw_key(mut out, "busy_timeout_ms", false, pretty, 1)
+    write_json_i64(mut out, info.pragmas.busy_timeout_ms)
+    write_raw_key(mut out, "cache_size_kib", false, pretty, 1)
+    write_json_i64(mut out, info.pragmas.cache_size)
+    write_raw_key(mut out, "temp_store", false, pretty, 1)
+    write_json_i64(mut out, info.pragmas.temp_store)
+    write_raw_key(mut out, "mmap_size_bytes", false, pretty, 1)
+    write_json_i64(mut out, info.pragmas.mmap_size)
+    write_raw_key(mut out, "page_size_bytes", false, pretty, 1)
+    write_json_i64(mut out, info.page_size_bytes)
+    write_raw_key(mut out, "read_only", false, pretty, 1)
+    write_json_bool(mut out, info.pragmas.read_only)
+    write_raw_key(mut out, "metadata_never_index_present", false, pretty, 1)
+    write_json_bool(mut out, info.metadata_never_index_present)
+    write_raw_key(mut out, "session_count", false, pretty, 1)
+    write_json_u64(mut out, info.stats.total_sessions)
+    write_raw_key(mut out, "titled_session_count", false, pretty, 1)
+    write_json_u64(mut out, info.stats.titled_sessions)
+    write_raw_key(mut out, "quiet_session_count", false, pretty, 1)
+    write_json_u64(mut out, info.stats.quiet_sessions)
+    write_raw_key(mut out, "active_memory_count", false, pretty, 1)
+    write_json_u64(mut out, info.stats.active_memories)
+    write_raw_key(mut out, "archived_memory_count", false, pretty, 1)
+    write_json_u64(mut out, info.stats.archived_memories)
+    write_raw_key(mut out, "sources", false, pretty, 1)
+    write_sources_list(mut out, info.stats.sources.view_of(), pretty, 1)
+    write_obj_close(mut out, true, pretty, 0)
+}
+
+priv fn round_3(v: f64) -> f64 {
+    std.f64.round(v * 1000.0) / 1000.0
+}
+
+priv fn write_measure_json(
+    mut out: std.bytes.Bytes,
+    platform: str,
+    db_path: str,
+    db_initialized: bool,
+    session_count: u64,
+    memory_count: u64,
+    db_open_ms: f64,
+    initial_query_ms: f64,
+    launch_ms: f64,
+    mem: obelisk.store.MemoryFootprint,
+    pretty: bool,
+) {
+    let rss_mb = round_3(mem.rss_bytes.to_f64() / 1048576.0)
+    let foot_mb = round_3(mem.footprint_bytes.to_f64() / 1048576.0)
+    out.push_byte('{')
+    write_raw_key(mut out, "platform", true, pretty, 1)
+    write_json_str(mut out, platform)
+    write_raw_key(mut out, "dbPath", false, pretty, 1)
+    write_json_str(mut out, db_path)
+    write_raw_key(mut out, "dbInitialized", false, pretty, 1)
+    write_json_bool(mut out, db_initialized)
+    write_raw_key(mut out, "sessionCount", false, pretty, 1)
+    write_json_u64(mut out, session_count)
+    write_raw_key(mut out, "memoryCount", false, pretty, 1)
+    write_json_u64(mut out, memory_count)
+    write_raw_key(mut out, "dbOpenMs", false, pretty, 1)
+    write_json_f64(mut out, round_3(db_open_ms))
+    write_raw_key(mut out, "initialQueryMs", false, pretty, 1)
+    write_json_f64(mut out, round_3(initial_query_ms))
+    write_raw_key(mut out, "loomCompileMs", false, pretty, 1)
+    write_json_f64(mut out, 0.0)
+    write_raw_key(mut out, "firstFrameMs", false, pretty, 1)
+    write_json_f64(mut out, 0.0)
+    write_raw_key(mut out, "launchToFirstFrameMs", false, pretty, 1)
+    write_json_f64(mut out, round_3(launch_ms))
+    write_raw_key(mut out, "residentMemoryBytes", false, pretty, 1)
+    write_json_u64(mut out, mem.rss_bytes)
+    write_raw_key(mut out, "residentMemoryMB", false, pretty, 1)
+    write_json_f64(mut out, rss_mb)
+    write_raw_key(mut out, "footprintBytes", false, pretty, 1)
+    write_json_u64(mut out, mem.footprint_bytes)
+    write_raw_key(mut out, "footprintMB", false, pretty, 1)
+    write_json_f64(mut out, foot_mb)
+    write_obj_close(mut out, true, pretty, 0)
+}
