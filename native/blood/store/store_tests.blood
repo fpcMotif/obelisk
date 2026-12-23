@@ -1,0 +1,214 @@
+namespace obelisk.store
+
+const SEED: str = """
+    INSERT INTO sessions(id, title, project, project_path, started_at, ended_at, git_branch, message_count, source) VALUES
+      ('s1', 'Fix the Watcher', 'obelisk', '/p/obelisk', '2026-01-01T00:00:00Z', '2026-01-01T02:00:00Z', 'main', 3, 'claude'),
+      ('s2', 'Tune search', 'obelisk', '/p/obelisk', '2026-01-03T00:00:00Z', NULL, 'feat/100%', 1, NULL),
+      ('s3', 'Codex run', 'other', NULL, '2026-01-02T00:00:00Z', NULL, NULL, 1, 'codex'),
+      ('s4', NULL, 'obelisk', NULL, '2026-01-04T00:00:00Z', NULL, NULL, 0, 'claude'),
+      ('s5', '', NULL, NULL, '2026-01-05T00:00:00Z', NULL, NULL, NULL, 'claude');
+    INSERT INTO messages(uuid, session_id, type, role, timestamp, text, content_type, is_meta, visibility) VALUES
+      ('m1', 's1', 'user', 'user', '2026-01-01T00:00:00Z', 'alpha failed with err:404 today', 'text', 0, 'visible'),
+      ('m2', 's1', 'assistant', 'assistant', '2026-01-01T00:00:01Z', 'beta reply', 'text', 0, 'visible'),
+      ('m3', 's1', 'user', 'user', '2026-01-01T00:00:02Z', 'metatoken', 'text', 1, 'visible'),
+      ('m4', 's2', 'user', 'user', '2026-01-03T00:00:00Z', 'hiddentoken', 'text', 0, 'hidden'),
+      ('m5', 's3', 'user', 'user', '2026-01-02T00:00:00Z', 'gamma only', 'text', 0, 'visible');
+    UPDATE messages SET source = 'codex' WHERE uuid = 'm5';
+"""
+
+fn seeded(dir: std.r#test.TempDir, extra: str) -> Db needs { Sqlite, std.sys.Fs } fails { DbError, std.sys.IoError, std.Malformed } {
+    let path = dir.join("obelisk.sqlite")?
+    let schema = std.sys.Fs.read_text("../../packages/core/src/schema.sql")?
+    write_fixture(path, "PRAGMA journal_mode = WAL; $schema $SEED $extra")?
+    Db.open(path)?
+}
+
+fn ids(page: CataloguePage) -> Vec<str> { page.rows.map { s => s.id.clone() } }
+
+test "a missing database names the file and the command that builds it" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("absent.sqlite")?
+        let message = try {
+            let db = Db.open(path)?
+            db.close()
+            ""
+        } catch { e => e.message() }
+        assert message == "Obelisk database not found at $path; run `obelisk --build` to initialize the index"
+    }
+}
+
+test "the connection is read-only with bounded waits and caches" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let db = seeded(dir, "")?
+        defer db.close()
+        let p = db.pragmas()?
+        assert p.read_only && p.journal_mode == "wal" && p.busy_timeout_ms == 250
+        assert p.cache_size == -16000 && p.temp_store == 2 && p.mmap_size == 67108864
+        let write = try db.query("write", "DELETE FROM sessions", []) { r => r.int(0) }
+        assert write.is_err()
+    }
+}
+
+test "the catalogue filters, orders and pages titled and quiet sessions" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let db = seeded(dir, "")?
+        defer db.close()
+        let all = db.catalogue(CatalogueQuery {})?
+        assert ids(all) == ["s2", "s3", "s1"] && all.total == 3
+        assert all.rows[0].source == "claude" && all.rows[0].message_count == 1
+        assert ids(db.catalogue(CatalogueQuery { descending: false })?) == ["s1", "s3", "s2"]
+        assert ids(db.catalogue(CatalogueQuery { source: .DefaultClaude })?) == ["s2", "s1"]
+        assert ids(db.catalogue(CatalogueQuery { source: .Only("codex") })?) == ["s3"]
+        assert ids(db.catalogue(CatalogueQuery { project: "obelisk" })?) == ["s2", "s1"]
+        assert ids(db.catalogue(CatalogueQuery { project: "all" })?) == ["s2", "s3", "s1"]
+        let quiet = db.catalogue(CatalogueQuery { quiet: true })?
+        assert ids(quiet) == ["s5", "s4"] && quiet.rows[0].message_count == 0
+        let second = db.catalogue(CatalogueQuery { limit: 1, offset: 1 })?
+        assert ids(second) == ["s3"] && second.total == 3
+        assert db.catalogue(CatalogueQuery { limit: 0 })?.rows.len() == 1
+    }
+}
+
+test "catalogue search covers titles, branches and visible messages without failing on FTS syntax" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let db = seeded(dir, "")?
+        defer db.close()
+        assert ids(db.catalogue(CatalogueQuery { text: " WATCHER " })?) == ["s1"]
+        assert ids(db.catalogue(CatalogueQuery { text: "100%" })?) == ["s2"]
+        assert ids(db.catalogue(CatalogueQuery { text: "err:404" })?) == ["s1"]
+        assert ids(db.catalogue(CatalogueQuery { text: "gamma" })?) == ["s3"]
+        assert db.catalogue(CatalogueQuery { text: "metatoken" })?.total == 0
+        assert db.catalogue(CatalogueQuery { text: "hiddentoken" })?.total == 0
+        assert db.catalogue(CatalogueQuery { text: "***" })?.total == 0
+    }
+}
+
+test "message search marks the snippet, recovers from FTS syntax and falls back to any word" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let db = seeded(dir, "")?
+        defer db.close()
+        let hits = db.search(SearchQuery { text: "alpha" })?
+        assert hits.len() == 1 && hits[0].uuid == "m1" && hits[0].snippet.contains("«alpha»")
+        assert hits[0].text_length == 31
+        assert (hits[0].session_title ?? "") == "Fix the Watcher"
+        assert db.search(SearchQuery { text: "err:404" })?.len() == 1
+        assert db.search(SearchQuery { text: "gamma beta" })?.len() == 2
+        assert db.search(SearchQuery { text: "gamma beta", fallback_or: false })?.is_empty()
+        assert db.search(SearchQuery { text: "metatoken" })?.is_empty()
+        assert db.search(SearchQuery { text: "metatoken", include_meta: true })?.len() == 1
+        assert db.search(SearchQuery { text: "hiddentoken", include_meta: true })?.is_empty()
+        assert db.search(SearchQuery { text: "gamma", source: .DefaultClaude })?.is_empty()
+        assert db.search(SearchQuery { text: "gamma", session_id: "s1" })?.is_empty()
+        assert db.search(SearchQuery { text: "  " })?.is_empty()
+    }
+}
+
+test "safe FTS queries quote at most twelve words in any script" {
+    assert safe_fts_query("err:404 NOT", " ") == "\"err\" \"404\" \"NOT\""
+    assert safe_fts_query("修复-索引", " OR ") == "\"修复\" OR \"索引\""
+    assert safe_fts_query("a b c d e f g h i j k l m n", " ").split(" ").len() == 12
+    assert safe_fts_query("***", " ") == ""
+}
+
+test "facets and stats count what the index holds" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let db = seeded(dir, "INSERT INTO memories(id, summary, deleted_at) VALUES('a', 'kept', NULL), ('b', 'gone', '2026-01-02');")?
+        defer db.close()
+        let projects = db.projects(.All)?
+        assert projects.len() == 2 && projects[0].project == "obelisk" && projects[0].sessions == 3
+        assert db.projects(.Only("codex"))?.len() == 1
+        let sources = db.sources()?
+        assert sources.len() == 2 && sources[0].source == "claude" && sources[0].sessions == 4
+        let stats = db.stats(dir.join("obelisk.sqlite")?)?
+        assert stats.total_sessions == 5 && stats.titled_sessions == 3 && stats.quiet_sessions == 2
+        assert stats.active_memories == 1 && stats.archived_memories == 1 && stats.db_bytes > 0
+    }
+}
+
+test "an index opens after its last writer removed the WAL files, and stays unchanged" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_fixture(path, "PRAGMA journal_mode = WAL; CREATE TABLE t(a); INSERT INTO t VALUES (7);")?
+        for suffix in ["-wal", "-shm"] { if std.sys.Fs.exists("$path$suffix")? { std.sys.Fs.remove("$path$suffix")? } }
+        let before = std.sys.Fs.read(path)?
+        for _ in 0..2 {
+            let db = Db.open(path)?
+            defer db.close()
+            assert db.query("read", "SELECT a FROM t", []) { r => r.int(0) }? == [7]
+            assert db.pragmas()?.read_only
+            assert (try db.query("write", "INSERT INTO t VALUES (8)", []) { r => r.int(0) }).is_err()
+        }
+        assert std.sys.Fs.read(path)? == before
+    }
+}
+
+test "memories read their body from the file, then the summary, and hide archived ones" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let note = dir.join("note.md")?
+        std.sys.write_text(note, "Body from disk")?
+        let db = seeded(dir, "INSERT INTO memories(id, session_id, path, summary, created_at, deleted_at) VALUES('a', 's1', '$note', 'short', '2026-01-01', NULL), ('b', NULL, '/nowhere/x.md', 'Fallback text', '2026-01-02', NULL), ('c', NULL, NULL, 'retired', '2026-01-03', '2026-01-04');")?
+        defer db.close()
+        let live = db.memories(false)?
+        assert live.len() == 2 && live[0].id == "b" && live[0].body == "Fallback text" && live[0].body_source == .Summary
+        assert live[1].body == "Body from disk" && live[1].body_source == .File && live[1].updated_at == "2026-01-01"
+        assert (live[1].session_title ?? "") == "Fix the Watcher"
+        let all = db.memories(true)?
+        assert all.len() == 3 && all[0].is_archived() && all[0].updated_at == "2026-01-04"
+        assert db.search_memories("FROM DISK", false)?.len() == 1
+        assert db.search_memories("fallback", false)?.len() == 1
+        assert db.search_memories("retired", false)?.is_empty()
+        assert db.search_memories("retired", true)?.len() == 1
+    }
+}
+
+test "an inline memory body and its updated time win when the index has those columns" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let db = seeded(dir, "ALTER TABLE memories ADD COLUMN body TEXT; ALTER TABLE memories ADD COLUMN updated_at TEXT; INSERT INTO memories(id, summary, created_at, body, updated_at) VALUES('a', 'short', '2026-01-01', 'hello', '2026-02-02');")?
+        defer db.close()
+        let live = db.memories(false)?
+        assert live[0].body == "hello" && live[0].body_source == .Column && live[0].updated_at == "2026-02-02"
+        assert live[0].content_hash == "a430d84680aabd0b"
+    }
+}
+
+test "a subagent without stored tokens reports the sum of its messages" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let db = seeded(dir, """
+            INSERT INTO messages(uuid, session_id, type, timestamp, text, content_type, agent_id, input_tokens, output_tokens) VALUES
+              ('t1', 's1', 'assistant', '2026-01-01T00:00:03Z', '', 'tool_use', NULL, NULL, NULL),
+              ('g1', 's1', 'assistant', '2026-01-01T00:00:04Z', 'sub', 'text', 'agent-1', 120, 80);
+            INSERT INTO tool_calls(id, message_uuid, session_id, name) VALUES('c1', 't1', 's1', 'Task'), ('c2', 't1', 's1', 'Task');
+            INSERT INTO subagents(agent_id, session_id, parent_tool_use_id) VALUES('agent-1', 's1', 'c1'), ('agent-2', 's1', 'c2');
+        """)?
+        defer db.close()
+        let detail = db.session_detail("s1")?
+        assert detail.messages.len() == 4
+        let calls = detail.messages[3].tool_calls
+        assert calls.len() == 2
+        assert calls[0].subagent is .Some(a) && a.total_tokens == .Some(200)
+        assert calls[1].subagent is .Some(b) && b.total_tokens.is_none()
+        let inner = db.subagent_detail("agent-1")?
+        assert inner.len() == 1 && inner[0].uuid == "g1"
+        assert db.session_detail("nope")?.session.is_none()
+    }
+}

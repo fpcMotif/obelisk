@@ -1,0 +1,104 @@
+namespace obelisk.store
+
+const EVFILT_VNODE: i16 = -4
+const EV_ADD_CLEAR: u16 = 0x21
+const NOTE_CHANGED: u32 = 0x67
+
+@derive(Copy)
+priv struct Watched { raw: i32 = -1, inode: u64 = 0 }
+
+pub linear struct IndexWatch {
+    priv queue: i32,
+    priv db_path: str,
+    priv folder: Watched,
+    priv db: Watched,
+    priv wal: Watched,
+}
+
+priv fn close_raw(raw: i32) needs { std.sys.Fs } {
+    if raw >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(raw)) }
+}
+
+priv fn Watched.follow(w: Watched, queue: i32, path: str) -> Watched needs { std.os.KqueueSys, std.sys.Fs } {
+    let found = try std.sys.Fs.stat(path)
+    let inode = if found is .Ok(st) { st.inode } else { 0 }
+    if inode == w.inode { return w }
+    close_raw(w.raw)
+    if inode == 0 { return Watched {} }
+    let opened = try std.sys.Fs.open(path, .Read)
+    match move opened {
+        .Err(_) => Watched {}
+        .Ok(fd) => {
+            let raw = std.os.into_raw(move fd)
+            let change = std.os.Kevent64 { ident: raw.to_u64(), filter: EVFILT_VNODE, flags: EV_ADD_CLEAR, fflags: NOTE_CHANGED, udata: 0 }
+            let unused = std.os.Kevent64.zero()
+            let added = try std.os.KqueueSys.kevent64_one(queue, change, 1, mut unused, 0, 0, .None)
+            if added.is_ok() { return Watched { raw, inode } }
+            close_raw(raw)
+            Watched {}
+        }
+    }
+}
+
+priv fn nearest_folder(path: str) -> str needs { std.sys.Fs } {
+    let dir = std.path.parent(path) ?? "/"
+    while dir.len() > 1 && !(std.sys.Fs.exists(dir) ?? false) { dir = std.path.parent(dir) ?? "/" }
+    dir
+}
+
+pub fn IndexWatch.open(db_path: str) -> IndexWatch needs { std.os.KqueueSys, std.sys.Fs } {
+    let made = try std.os.KqueueSys.kqueue()
+    let w = IndexWatch { queue: if made is .Ok(raw) { raw } else { -1 }, db_path: db_path.clone(), folder: Watched {}, db: Watched {}, wal: Watched {} }
+    let _ = w.sync()
+    w
+}
+
+pub fn IndexWatch.fd(w: IndexWatch) -> i32 { w.queue }
+
+pub fn IndexWatch.sync(mut w: IndexWatch) -> u64 needs { std.os.KqueueSys, std.sys.Fs } {
+    let batch = std.os.KeventBatch64 { items: [std.os.Kevent64.zero(); 64] }
+    let got = try std.os.KqueueSys.kevent64_64(w.queue, .None, 0, mut batch, 64, 0, .Some(std.os.Timespec { sec: 0, nsec: 0 }))
+    let near = nearest_folder(w.db_path)
+    for _ in 0..8 {
+        w.folder = w.folder.follow(w.queue, near)
+        let now = nearest_folder(w.db_path)
+        if now == near { break }
+        near = move now
+    }
+    w.db = w.db.follow(w.queue, w.db_path)
+    w.wal = w.wal.follow(w.queue, "${w.db_path}-wal")
+    if got is .Ok(n) { n.to_u64() } else { 0 }
+}
+
+pub fn IndexWatch.close(move w: IndexWatch) needs { std.sys.Fs } {
+    let IndexWatch { queue, db_path: _, folder, db, wal } = move w
+    for raw in [folder.raw, db.raw, wal.raw, queue] { close_raw(raw) }
+}
+
+pub fn index_stamp(db_path: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    for path in [db_path.clone(), "$db_path-wal"] {
+        let found = try std.sys.Fs.stat(path)
+        if found is .Ok(st) && st.len > 0 { out.push("${st.inode} ${st.len} ${st.modified.ns};") }
+    }
+    out
+}
+
+pub fn Db.session_stamp(db: Db, id: str) -> str needs { Sqlite } fails { DbError } {
+    let rows = db.query(
+        "check the session for changes",
+        """
+        SELECT COALESCE(s.ended_at, '') || ' ' || COALESCE(s.message_count, 0) || ' ' || COALESCE(s.title, '')
+          || ' ' || COALESCE((SELECT mtime || ' ' || lines_processed FROM index_state WHERE jsonl_path = s.jsonl_path), '')
+          || ' ' || (SELECT COUNT(*) || ' ' || COALESCE(MAX(rowid), 0) FROM messages WHERE session_id = s.id)
+          || ' ' || (SELECT COUNT(*) || ' ' || COALESCE(MAX(rowid), 0) FROM tool_calls WHERE session_id = s.id)
+          || ' ' || (SELECT COUNT(*) || ' ' || COALESCE(MAX(rowid), 0) FROM tool_results WHERE session_id = s.id)
+          || ' ' || (SELECT COUNT(*) || ' ' || COALESCE(MAX(rowid), 0) FROM summaries WHERE session_id = s.id)
+          || ' ' || (SELECT COUNT(*) || ' ' || COALESCE(MAX(rowid), 0) FROM subagents WHERE session_id = s.id)
+          || ' ' || (SELECT COUNT(*) || ' ' || COALESCE(SUM(COALESCE(duration_ms, 0)), 0) FROM workflows WHERE session_id = s.id)
+        FROM sessions s WHERE s.id = ?1
+        """,
+        [.Text(id.clone())],
+    ) { r => r.text(0) }?
+    rows.get_cloned(0) ?? ""
+}

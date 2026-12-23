@@ -1,0 +1,167 @@
+namespace obelisk.store
+
+@derive(Eq, Show)
+pub enum SourceFilter { All, DefaultClaude, Only(str) }
+
+@derive(Eq, Show, Default)
+pub struct Session {
+    pub id: str,
+    pub title: Option<str>,
+    pub project: Option<str>,
+    pub project_path: Option<str>,
+    pub started_at: Option<str>,
+    pub ended_at: Option<str>,
+    pub git_branch: Option<str>,
+    pub version: Option<str>,
+    pub message_count: i64,
+    pub jsonl_path: Option<str>,
+    pub source: str,
+}
+
+pub struct CatalogueQuery {
+    pub source: SourceFilter = .All,
+    pub project: str = "",
+    pub quiet: bool = false,
+    pub text: str = "",
+    pub descending: bool = true,
+    pub limit: u64 = 100,
+    pub offset: u64 = 0,
+}
+
+@derive(Eq, Show, Default)
+pub struct CataloguePage {
+    pub rows: Vec<Session>,
+    pub total: u64,
+}
+
+@derive(Eq, Show)
+pub struct ProjectFacet {
+    pub project: str,
+    pub project_path: Option<str>,
+    pub sessions: u64,
+    pub last_active: Option<str>,
+}
+
+@derive(Eq, Show)
+pub struct SourceStat {
+    pub source: str,
+    pub sessions: u64,
+    pub last_indexed: Option<str>,
+}
+
+const SESSION_COLUMNS: str = "s.id, s.title, s.project, s.project_path, s.started_at, s.ended_at, s.git_branch, s.version, COALESCE(s.message_count, 0), s.jsonl_path, COALESCE(s.source, 'claude')"
+
+priv fn session_of(r: Row) -> Session needs { Sqlite } {
+    Session {
+        id: r.text(0),
+        title: r.text_opt(1),
+        project: r.text_opt(2),
+        project_path: r.text_opt(3),
+        started_at: r.text_opt(4),
+        ended_at: r.text_opt(5),
+        git_branch: r.text_opt(6),
+        version: r.text_opt(7),
+        message_count: r.int(8),
+        jsonl_path: r.text_opt(9),
+        source: r.text(10),
+    }
+}
+
+priv fn count_of(v: i64) -> u64 { if v < 0 { 0 } else { v.to_u64() } }
+
+pub fn safe_fts_query(raw: str, sep: str) -> str {
+    let words: Vec<str> = []
+    let word = ""
+    for c: u32 in raw.chars() {
+        if words.len() >= 12 { break }
+        if std.text.is_alphanumeric(std.text.Char(c)) {
+            word.push_scalar(c)
+        } else if !word.is_empty() {
+            words.push("\"$word\"")
+            word = ""
+        }
+    }
+    if words.len() < 12 && !word.is_empty() { words.push("\"$word\"") }
+    std.text.join(words, sep)
+}
+
+priv fn push_source(filter: SourceFilter, column: str, mut clauses: Vec<str>, mut binds: Vec<Bind>) {
+    match filter {
+        .All => {}
+        .DefaultClaude => { clauses.push("$column = 'claude'") }
+        .Only(name) => {
+            clauses.push("$column = ?")
+            binds.push(.Text(name.clone()))
+        }
+    }
+}
+
+priv fn push_project(project: str, mut clauses: Vec<str>, mut binds: Vec<Bind>) {
+    if project.is_empty() || project == "all" { return }
+    clauses.push("s.project = ?")
+    binds.push(.Text(project.clone()))
+}
+
+priv fn Db.catalogue_page(db: Db, q: CatalogueQuery, needle: str, fts: str) -> CataloguePage needs { Sqlite } fails { DbError } {
+    let clauses: Vec<str> = []
+    let binds: Vec<Bind> = []
+    push_source(q.source, "COALESCE(s.source, 'claude')", mut clauses, mut binds)
+    push_project(q.project, mut clauses, mut binds)
+    clauses.push(if q.quiet { "(s.title IS NULL OR s.title = '')" } else { "(s.title IS NOT NULL AND s.title != '')" })
+    if !needle.is_empty() {
+        let contains = "catalogue_contains(s.title, s.project, s.git_branch, ?) = 1"
+        binds.push(.Text(needle.clone()))
+        if fts.is_empty() {
+            clauses.push(contains)
+        } else {
+            clauses.push("($contains OR s.id IN (SELECT mf.session_id FROM messages_fts mf JOIN messages m ON m.rowid = mf.rowid WHERE mf.text MATCH ? AND COALESCE(m.visibility, 'visible') = 'visible' AND COALESCE(m.is_meta, 0) = 0))")
+            binds.push(.Text(fts.clone()))
+        }
+    }
+    let filter = std.text.join(clauses, " AND ")
+    let totals = db.query("count sessions", "SELECT COUNT(*) FROM sessions s WHERE $filter", binds) { r => count_of(r.int(0)) }?
+    let dir = if q.descending { "DESC" } else { "ASC" }
+    binds.push(.Int(std.num.clamp(q.limit, 1, 200).to_i64()))
+    binds.push(.Int(q.offset.to_i64()))
+    let rows = db.query(
+        "list sessions",
+        "SELECT $SESSION_COLUMNS FROM sessions s WHERE $filter ORDER BY COALESCE(s.ended_at, s.started_at) $dir, s.id $dir LIMIT ? OFFSET ?",
+        binds,
+    ) { r => session_of(r) }?
+    CataloguePage { rows, total: totals[0] }
+}
+
+pub fn Db.catalogue(db: Db, q: CatalogueQuery) -> CataloguePage needs { Sqlite } fails { DbError } {
+    let text = q.text.trim()
+    if text.is_empty() { return db.catalogue_page(q, "", "")? }
+    let needle = std.text.lower(text)
+    let first = try db.catalogue_page(q, needle, text)
+    match move first {
+        .Ok(page) => page
+        .Err(_) => db.catalogue_page(q, needle, safe_fts_query(text, " "))?
+    }
+}
+
+pub fn Db.session(db: Db, id: str) -> Option<Session> needs { Sqlite } fails { DbError } {
+    db.query("read the session", "SELECT $SESSION_COLUMNS FROM sessions s WHERE s.id = ?1", [.Text(id.clone())]) { r => session_of(r) }?.get_cloned(0)
+}
+
+pub fn Db.projects(db: Db, source: SourceFilter) -> Vec<ProjectFacet> needs { Sqlite } fails { DbError } {
+    let clauses: Vec<str> = ["project IS NOT NULL", "project != ''"]
+    let binds: Vec<Bind> = []
+    push_source(source, "COALESCE(source, 'claude')", mut clauses, mut binds)
+    let filter = std.text.join(clauses, " AND ")
+    db.query(
+        "list projects",
+        "SELECT project, MAX(project_path), COUNT(*), MAX(COALESCE(ended_at, started_at)) AS last_active FROM sessions WHERE $filter GROUP BY project ORDER BY last_active DESC, project ASC",
+        binds,
+    ) { r => ProjectFacet { project: r.text(0), project_path: r.text_opt(1), sessions: count_of(r.int(2)), last_active: r.text_opt(3) } }?
+}
+
+pub fn Db.sources(db: Db) -> Vec<SourceStat> needs { Sqlite } fails { DbError } {
+    db.query(
+        "list sources",
+        "SELECT COALESCE(source, 'claude') AS src, COUNT(*), MAX(COALESCE(ended_at, started_at)) FROM sessions GROUP BY src ORDER BY COUNT(*) DESC, src ASC",
+        [],
+    ) { r => SourceStat { source: r.text(0), sessions: count_of(r.int(1)), last_indexed: r.text_opt(2) } }?
+}

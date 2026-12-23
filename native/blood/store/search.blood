@@ -1,0 +1,84 @@
+namespace obelisk.store
+
+pub struct SearchQuery {
+    pub text: str = "",
+    pub source: SourceFilter = .All,
+    pub project: str = "",
+    pub session_id: str = "",
+    pub include_meta: bool = false,
+    pub fallback_or: bool = true,
+    pub snippet_tokens: i64 = 24,
+    pub limit: u64 = 50,
+}
+
+@derive(Eq, Show)
+pub struct SearchHit {
+    pub uuid: str,
+    pub session_id: str,
+    pub snippet: str,
+    pub text_length: u64,
+    pub role: Option<str>,
+    pub content_type: Option<str>,
+    pub is_meta: bool,
+    pub timestamp: Option<str>,
+    pub model: Option<str>,
+    pub cwd: Option<str>,
+    pub source: str,
+    pub session_title: Option<str>,
+    pub session_project: Option<str>,
+    pub session_started_at: Option<str>,
+}
+
+priv fn Db.search_with(db: Db, q: SearchQuery, fts: str) -> Vec<SearchHit> needs { Sqlite } fails { DbError } {
+    let clauses: Vec<str> = ["mf.text MATCH ?", "COALESCE(m.visibility, 'visible') = 'visible'"]
+    let binds: Vec<Bind> = [.Int(std.num.clamp(q.snippet_tokens, 1, 64)), .Text(fts.clone())]
+    if !q.include_meta { clauses.push("COALESCE(m.is_meta, 0) = 0") }
+    push_source(q.source, "COALESCE(m.source, s.source, 'claude')", mut clauses, mut binds)
+    push_project(q.project, mut clauses, mut binds)
+    if !q.session_id.is_empty() {
+        clauses.push("mf.session_id = ?")
+        binds.push(.Text(q.session_id.clone()))
+    }
+    binds.push(.Int(q.limit.to_i64()))
+    let filter = std.text.join(clauses, " AND ")
+    db.query(
+        "search messages",
+        "SELECT m.uuid, COALESCE(m.session_id, mf.session_id, ''), COALESCE(snippet(messages_fts, 2, '«', '»', '…', ?), ''), COALESCE(length(m.text), 0), m.role, m.content_type, COALESCE(m.is_meta, 0), m.timestamp, m.model, m.cwd, COALESCE(m.source, s.source, 'claude'), s.title, s.project, s.started_at FROM messages_fts mf JOIN messages m ON m.rowid = mf.rowid LEFT JOIN sessions s ON s.id = m.session_id WHERE $filter ORDER BY mf.rank LIMIT ?",
+        binds,
+    ) { r =>
+        SearchHit {
+            uuid: r.text(0),
+            session_id: r.text(1),
+            snippet: r.text(2),
+            text_length: count_of(r.int(3)),
+            role: r.text_opt(4),
+            content_type: r.text_opt(5),
+            is_meta: r.int(6) != 0,
+            timestamp: r.text_opt(7),
+            model: r.text_opt(8),
+            cwd: r.text_opt(9),
+            source: r.text(10),
+            session_title: r.text_opt(11),
+            session_project: r.text_opt(12),
+            session_started_at: r.text_opt(13),
+        }
+    }?
+}
+
+pub fn Db.search(db: Db, q: SearchQuery) -> Vec<SearchHit> needs { Sqlite } fails { DbError } {
+    let text = q.text.trim()
+    if text.is_empty() || q.limit == 0 { return [] }
+    let first = try db.search_with(q, text)
+    let hits = match move first {
+        .Ok(rows) => rows
+        .Err(_) => {
+            let safe = safe_fts_query(text, " ")
+            if safe.is_empty() { [] } else { db.search_with(q, safe)? }
+        }
+    }
+    if hits.is_empty() && q.fallback_or {
+        let broad = safe_fts_query(text, " OR ")
+        if !broad.is_empty() { return db.search_with(q, broad)? }
+    }
+    hits
+}

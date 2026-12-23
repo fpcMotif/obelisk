@@ -1,0 +1,351 @@
+namespace obelisk.app
+
+const RICH: str = """
+    INSERT INTO sessions(id, title, project, git_branch, started_at, ended_at, message_count, jsonl_path, source) VALUES
+      ('r1', 'Rich session', 'obelisk', 'main', '2026-01-02T00:00:00Z', '2026-01-02T01:00:00Z', 9, '/tmp/r1.jsonl', 'claude'),
+      ('r2', 'Long session', 'obelisk', 'main', '2026-01-01T00:00:00Z', '2026-01-01T01:00:00Z', 400, NULL, 'codex');
+    INSERT INTO messages(uuid, session_id, type, role, timestamp, text, content_type, is_meta, agent_id) VALUES
+      ('u1', 'r1', 'user', 'user', '2026-01-02T00:00:01Z', 'Please fix the parser', 'text', 0, NULL),
+      ('x1', 'r1', 'user', 'user', '2026-01-02T00:00:02Z', 'environment note', 'text', 1, NULL),
+      ('t1', 'r1', 'assistant', 'assistant', '2026-01-02T00:00:03Z', 'Look at the lexer first', 'thinking', 0, NULL),
+      ('a1', 'r1', 'assistant', 'assistant', '2026-01-02T00:00:04Z', 'Editing now.', 'text', 0, NULL),
+      ('b1', 'r1', 'assistant', 'assistant', '2026-01-02T00:00:05Z', NULL, 'tool_use', 0, NULL),
+      ('c1', 'r1', 'user', 'user', '2026-01-02T00:00:06Z', NULL, 'tool_result', 0, NULL),
+      ('z1', 'r1', 'user', 'user', '2026-01-02T00:00:09Z', 'thanks, needle', 'text', 0, NULL),
+      ('g1', 'r1', 'user', 'user', '2026-01-02T00:00:07Z', 'Explore the tests', 'text', 0, 'agent-1'),
+      ('g2', 'r1', 'assistant', 'assistant', '2026-01-02T00:00:08Z', 'Found the haystack', 'text', 0, 'agent-1');
+    INSERT INTO tool_calls(id, message_uuid, session_id, name, input_json) VALUES
+      ('k1', 'b1', 'r1', 'Edit', '{"file_path":"src/lex.rs","old_string":"a\\nb","new_string":"a\\nc"}'),
+      ('k2', 'b1', 'r1', 'Task', '{"description":"explore","prompt":"look"}');
+    INSERT INTO tool_results(tool_use_id, message_uuid, session_id, content) VALUES ('k1', 'c1', 'r1', 'Updated');
+    INSERT INTO subagents(agent_id, session_id, parent_tool_use_id, agent_type, description, duration_ms, total_tokens) VALUES
+      ('agent-1', 'r1', 'k2', 'explorer', 'Find tests', 2500, 14200);
+    INSERT INTO summaries(id, session_id, timestamp, source, content) VALUES ('sum1', 'r1', '2026-01-02T00:30:00Z', 'compact', '# What happened');
+    WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 399)
+    INSERT INTO messages(uuid, session_id, type, role, timestamp, text, content_type)
+    SELECT 'l' || i, 'r2', CASE WHEN i % 2 = 0 THEN 'user' ELSE 'assistant' END, 'user', strftime('%Y-%m-%dT%H:%M:%SZ', 1767225600 + i, 'unixepoch'),
+           'Line ' || i || replace(hex(zeroblob(i % 7 * 60)), '0', ' word'), 'text' FROM n;
+"""
+
+fn write_rich(path: str) needs { obelisk.store.Sqlite, std.sys.Fs } fails { obelisk.store.DbError, std.sys.IoError, std.Malformed } {
+    let schema = std.sys.Fs.read_text("../../packages/core/src/schema.sql")?
+    obelisk.store.write_fixture(path, "PRAGMA journal_mode = WAL; $schema $RICH")?
+}
+
+fn msg(uuid: str, kind: str, text: str) -> obelisk.store.Message {
+    let m: obelisk.store.Message = std.Default.default()
+    m.uuid = uuid.clone()
+    m.kind = kind.clone()
+    m.content_type = "text"
+    m.text = .Some(text.clone())
+    m
+}
+
+fn call(name: str, input: str, output: str) -> obelisk.store.ToolCall {
+    let c: obelisk.store.ToolCall = std.Default.default()
+    c.name = name.clone()
+    c.input_json = input.clone()
+    if !output.is_empty() {
+        let r: obelisk.store.ToolResult = std.Default.default()
+        r.content = output.clone()
+        c.result = .Some(move r)
+    }
+    c
+}
+
+fn kinds(rows: Vec<Row>) -> str { std.text.join(rows.map { r => std.text.show(r.kind) }, " ") }
+
+fn texts(rows: Vec<Row>) -> Vec<str> { rows.map { r => r.text.clone() } }
+
+fn body(c: obelisk.store.ToolCall, all: bool) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let _ = tool_rows(c, Row { kind: .Line, inset: true }, all, mut out)
+    out
+}
+
+test "messages become the same timeline items as the desktop app" {
+    let meta = msg("meta", "user", "")
+    meta.is_meta = true
+    let flow = msg("workflow", "assistant", "")
+    let run = call("Workflow", "", "")
+    let w: obelisk.store.Workflow = std.Default.default()
+    run.workflow = .Some(move w)
+    flow.tool_calls = [move run, call("Bash", "", "")]
+    let skill = msg("skill", "assistant", "")
+    skill.tool_calls = [call("Skill", "", "")]
+    let thinking = msg("thinking", "assistant", "hm")
+    thinking.content_type = "thinking"
+    let items = timeline_items([meta, flow, skill, thinking, msg("normal", "assistant", "x"), msg("", "user", "x")])
+    assert items.map { i => i.key.clone() } == ["meta:meta", "workflow:workflow", "workflow-tools:workflow", "skill:skill", "thinking:thinking", "message:normal", "message:message-5"]
+    assert items[2].anchor == "workflow-tools" && items[2].kind == ItemKind.Tools(0)
+}
+
+test "argument previews pick the most telling field" {
+    assert arg_preview("") == "" && arg_preview("{}") == ""
+    assert arg_preview("{\"description\":\"d\",\"command\":\"ls -la\"}") == "ls -la"
+    assert arg_preview("{\"command\":[\"git\",\"status\"]}") == "git status"
+    assert arg_preview("{\"n\":1,\"note\":\"short\"}") == "short"
+    assert arg_preview("{\"n\":1}") == "{\"n\":1}"
+    assert arg_preview("\"await task()\"") == "await task()"
+    assert arg_preview("{\"file_path\":\"src/a") == "{\"file_path\":\"src/a"
+}
+
+test "edits show a line diff with old and new line numbers" {
+    let rows = diff_rows("ctx-top\nold-a\nold-b\nctx-bot", "ctx-top\nnew-a\nctx-bot", Row { kind: .Line })
+    assert texts(rows) == ["ctx-top", "old-a", "old-b", "new-a", "ctx-bot"]
+    assert rows.map { r => r.lead.clone() } == ["   1    1", "   2     ", "   3     ", "        2", "   4    3"]
+    assert rows.map { r => r.tone } == [Tone.Muted, Tone.Del, Tone.Del, Tone.Add, Tone.Muted]
+}
+
+test "code results unwrap their envelope, header and JSON blocks" {
+    let whole = code_result("[{\"type\":\"input_text\",\"text\":\"Script completed\\nWall time 0.2 seconds\\nOutput:\\n\"},{\"type\":\"input_text\",\"text\":\"{\\\"exit_code\\\":0}\"}]", false)
+    assert whole.status == "complete" && whole.cell == "" && !whole.truncated && whole.blocks == ["{\n  \"exit_code\": 0\n}"]
+    let cut = code_result("[{\"type\":\"input_text\",\"text\":\"Script running with cell ID 128\\nWall time 10.0 seconds\\nOutput:\\n\"},{\"type\":\"input_text\",\"text\":\"line 1\\nline 2", false)
+    assert cut.status == "running" && cut.cell == "128" && cut.truncated && cut.blocks == ["line 1\nline 2"]
+    assert code_result("plain", true).status == "failed"
+}
+
+test "truncated JSON text keeps escapes and characters outside the basic plane" {
+    let p = json_string_prefix("a\\n\\u00e9\\ud83d\\ude42é\"rest", 0)
+    assert p.text == "a\né🙂é" && p.complete
+    assert !json_string_prefix("abc\\", 0).complete
+}
+
+test "tool bodies follow the kind of tool" {
+    let read = body(call("Read", "{\"file_path\":\"README.md\"}", "  12\tfirst\n  13\tsecond"), false)
+    assert read[0].text == "README.md" && read[1].lead == "  12" && read[2].text == "second"
+    let bash = body(call("Bash", "{\"command\":\"echo ok\",\"description\":\"check\"}", "ok"), false)
+    assert texts(bash) == ["check", "echo ok", "Output", "ok"] && bash[1].lead == "$"
+    let edit = body(call("Edit", "{\"file_path\":\"a.rs\",\"old_string\":\"x\",\"new_string\":\"y\"}", "Updated"), false)
+    assert edit[0].note == "+1 −1" && texts(edit) == ["a.rs", "x", "y", "Output", "Updated"]
+    let other = body(call("Search", "{\"query\":\"adr\",\"limit\":5}", "{\"hits\":1}"), false)
+    assert texts(other) == ["Input", "adr", "5", "Output", "{", "  \"hits\": 1", "}"] && other[1].lead == "query"
+    assert body(call("Odd", "{broken", ""), false)[1].text == "{broken"
+}
+
+test "long tool output is cut until all of it is asked for" {
+    let lines = std.text.join(Vec.from_fn(100) { i => "row $i" }, "\n")
+    let c = call("Bash", "{\"command\":\"x\"}", lines)
+    let out: Vec<Row> = []
+    assert tool_rows(c, Row { kind: .Line }, false, mut out) == 76 && out.len() == 26
+    assert body(c, true).len() == 102
+}
+
+test "Markdown becomes headings, lists, quotes, tables and code" {
+    let out: Vec<Row> = []
+    markdown_rows("# Title\ntext one\ntext two\n\n- a\n  1. b\n> q\n---\n```rust\nfn a() {}\n# not a heading\n```\n| a | b |\n#hash", Row { kind: .Para }, mut out)
+    assert out.map { r => r.kind } == [RowKind.Heading(1), RowKind.Para, RowKind.Bullet, RowKind.Bullet, RowKind.Quote, RowKind.Rule, RowKind.Lang, RowKind.Code, RowKind.Code, RowKind.Para]
+    assert out[1].text == "text one\ntext two" && out[3].lead == "  1." && out[7].text == "fn a() {}\n# not a heading" && out[9].text == "#hash"
+}
+
+test "long text is split into bounded rows without losing any" {
+    let long = std.text.join(Vec.from_fn(1000) { i => "línea $i" }, "\n")
+    let parts = chunks(long, 40, 4000)
+    assert parts.len() == 25 && std.text.join(parts, "\n") == long
+    let wide = "é"
+    for _ in 0..13 { wide.push(wide.clone()) }
+    let cut = chunks(wide, 40, 4000)
+    assert cut.len() == 5 && std.text.join(cut, "") == wide
+}
+
+test "workflow, skill and system messages have their own cards" {
+    let flow = msg("w", "assistant", "")
+    let run = call("Workflow", "", "")
+    let w: obelisk.store.Workflow = std.Default.default()
+    w.name = .Some("release")
+    w.status = .Some("completed")
+    w.duration_ms = .Some(61000)
+    for phase in ["Plan", "", "Plan"] {
+        let a: obelisk.store.WorkflowAgent = std.Default.default()
+        a.agent_id = "agent-${w.agents.len()}"
+        a.phase = .Some(phase.clone())
+        w.agents.push(move a)
+    }
+    run.workflow = .Some(move w)
+    flow.tool_calls = [move run, call("Bash", "{\"command\":\"ls\"}", "ok")]
+    let skill = msg("s", "assistant", "")
+    skill.tool_calls = [call("Skill", "{\"name\":\"jj\"}", "")]
+    skill.skill_md = .Some("# Use jj")
+    let meta = msg("m", "user", "note\nmore")
+    meta.is_meta = true
+    let t = Timeline { open: std.Set.new() }
+    let spoken = flow.clone()
+    spoken.uuid = "v"
+    spoken.text = .Some("Releasing now.")
+    t.load([move flow, move skill, move meta, move spoken], [])
+    let run_rows = t.rows_of(0)
+    assert texts(run_rows) == ["release", "Plan", "agent-0", "agent-2", "Other", "agent-1", "", ""]
+    assert run_rows[0].note == "completed · 1m 1s" && run_rows[2].agent == "agent-0"
+    assert t.rows_of(1)[0].lead == "Bash" && t.rows_of(1)[0].text == "ls"
+    assert t.rows_of(2)[0].text == "jj" && t.rows_of(3)[0].text == "note"
+    assert t.rows_of(4)[1].text == "Releasing now." && t.rows_of(4)[2].text == "release"
+    let at = t.sheet.rows.find_index { r => r.lead == "Skill" } ?? 0
+    t.toggle(at)
+    assert t.sheet.rows[at].open && t.sheet.rows[at + 1].kind == RowKind.Heading(1) && t.sheet.rows[at + 1].text == "Use jj"
+}
+
+fn tell(mut s: State, mut w: ui.Scene<Msg>, input: ui.Input) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    let inbox: Vec<Msg> = []
+    w.input_with(mut inbox, input.clone(), { _box, mut v => draw(s, mut v) }) { mut box, move msg, move cmds =>
+        box.push(move msg)
+        cmds
+    }
+    for msg in inbox { send(mut s, msg) }
+}
+
+fn paint(mut s: State, mut w: ui.Scene<Msg>) -> u64 {
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    w.invalidate()
+    for turn in 0..12 {
+        let _ = w.step_with(s, mut sh, text, draw)
+        if !s.settle(w) { return turn + 1 }
+        w.invalidate()
+    }
+    0
+}
+
+fn pane() -> ui.Id { ui.key("app").child("detail").child("timeline") }
+
+fn tap(mut s: State, mut w: ui.Scene<Msg>, row: u64) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    let .Some(r) = w.rect_of(pane().index(row)) else { assert false; return }
+    tell(mut s, mut w, .Down { x: r.x + 120.0, y: r.y + r.h / 2.0 })
+    tell(mut s, mut w, .Up { x: r.x + 120.0, y: r.y + r.h / 2.0 })
+    assert paint(mut s, mut w) > 0
+}
+
+test "opening a session draws its timeline, and a click opens a tool call" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_rich(path)?
+        let s = State { db_path: path }
+        send(mut s, .Start)
+        send(mut s, .Pick(0))
+        assert s.trail.len() == 1 && s.notice.is_empty()
+        let items = s.trail[0].items.map { i => i.key.clone() }
+        assert items == ["summaries", "message:u1", "meta:x1", "message:a1", "message:z1"]
+        let w = ui.Scene.open<Msg>(4096, 1120.0, 760.0)
+        w.prefer(.Instant)
+        assert paint(mut s, mut w) > 0
+        for i in 0..s.trail[0].sheet.rows.len() {
+            assert w.rect_of(pane().index(i)) is .Some(r) && r.h == s.trail[0].sheet.rows[i].h && r.h > 0.0
+        }
+        let before = s.trail[0].sheet.rows.len()
+        let edit = s.trail[0].sheet.rows.find_index { r => r.kind == .Toggle && r.lead == "Edit" } ?? 0
+        assert s.trail[0].sheet.rows[edit].text == "src/lex.rs"
+        tap(mut s, mut w, edit)
+        assert s.trail[0].sheet.rows.len() == before + 6 && s.trail[0].sheet.rows[edit].open
+        assert s.trail[0].sheet.rows[edit + 1].note == "+1 −1" && s.trail[0].sheet.rows[edit + 3].text == "b"
+        tap(mut s, mut w, edit)
+        assert s.trail[0].sheet.rows.len() == before && !s.trail[0].sheet.rows[edit].open
+    }
+}
+
+test "a subagent opens on top of its session, and Escape goes back" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_rich(path)?
+        let s = State { db_path: path }
+        send(mut s, .Start)
+        send(mut s, .Pick(0))
+        let task = s.trail[0].sheet.rows.find_index { r => !r.agent.is_empty() } ?? 0
+        send(mut s, .Agent(task))
+        assert s.trail.len() == 2 && s.trail[1].name == "explorer" && s.trail[1].note == "Find tests · 2.5s · 14.2k tok"
+        assert s.trail[1].items.map { i => i.key.clone() } == ["message:g1", "message:g2"]
+        let w = ui.Scene.open<Msg>(4096, 1120.0, 760.0)
+        w.prefer(.Instant)
+        assert paint(mut s, mut w) > 0
+        tell(mut s, mut w, .Key { key: .Escape })
+        assert s.trail.len() == 1 && s.trail[0].agent.is_empty()
+    }
+}
+
+test "a search hit opens its message, in a subagent when it was found there" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_rich(path)?
+        let s = State { db_path: path }
+        send(mut s, .Start)
+        send(mut s, .Typed("needle"))
+        send(mut s, .Search(1))
+        send(mut s, .PickHit(0))
+        assert s.trail.len() == 1 && s.trail[0].mark == .Some(4)
+        assert s.trail[0].sheet.rows[s.trail[0].sheet.anchor].kind == .Head && s.trail[0].sheet.rows[s.trail[0].sheet.anchor + 1].text == "thanks, needle"
+        send(mut s, .Typed("haystack"))
+        send(mut s, .Search(2))
+        send(mut s, .PickHit(0))
+        assert s.trail.len() == 2 && s.trail[1].agent == "agent-1" && s.trail[1].mark == .Some(1)
+        send(mut s, .Typed("lexer"))
+        send(mut s, .Search(3))
+        send(mut s, .PickHit(0))
+        assert s.trail.len() == 1 && s.trail[0].mark is .None && s.notice.contains("closest")
+        assert s.trail[0].sheet.rows[s.trail[0].sheet.anchor].item == 3
+    }
+}
+
+test "a long timeline scrolls by exactly the wheel distance and stops at both ends" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_rich(path)?
+        let s = State { db_path: path }
+        send(mut s, .Start)
+        send(mut s, .Pick(1))
+        let w = ui.Scene.open<Msg>(4096, 1120.0, 760.0)
+        w.prefer(.Instant)
+        assert paint(mut s, mut w) > 0
+        let .Some(box) = w.rect_of(pane()) else { assert false; return }
+        for step in 0..400 {
+            let up = step >= 300
+            let dy: f32 = if up { -37.0 } else { 61.0 }
+            let seen = s.trail[0].sheet.shown(box.h)
+            let old: Vec<Option<ui.Rect>> = []
+            for i in seen.first..seen.end { old.push(w.rect_of(pane().index(i))) }
+            tell(mut s, mut w, .Wheel { x: box.x + 50.0, y: box.y + 50.0, dy })
+            assert paint(mut s, mut w) > 0
+            for i in seen.first..seen.end {
+                if old[i - seen.first] is .Some(a) && w.rect_of(pane().index(i)) is .Some(b) {
+                    let off = a.y - b.y - dy
+                    assert off < 0.1 && off > -0.1
+                }
+            }
+        }
+        tell(mut s, mut w, .Wheel { x: box.x + 50.0, y: box.y + 50.0, dy: 1000000.0 })
+        assert paint(mut s, mut w) > 0
+        let last = s.trail[0].sheet.rows.len() - 1
+        let .Some(end) = w.rect_of(pane().index(last)) else { assert false; return }
+        assert std.num.max(end.y + end.h - box.y - box.h, box.y + box.h - end.y - end.h) < 0.1
+        tell(mut s, mut w, .Wheel { x: box.x + 50.0, y: box.y + 50.0, dy: -1000000.0 })
+        assert paint(mut s, mut w) > 0
+        assert w.rect_of(pane().index(0)) is .Some(top) && top.y == box.y
+    }
+}
+
+test "reloading keeps open tools and the scroll position" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_rich(path)?
+        let s = State { db_path: path }
+        send(mut s, .Start)
+        send(mut s, .Pick(0))
+        let edit = s.trail[0].sheet.rows.find_index { r => r.lead == "Edit" } ?? 0
+        send(mut s, .Toggle(edit))
+        s.trail[0].sheet.anchor = 4
+        s.trail[0].sheet.within = 3.0
+        let rows = s.trail[0].sheet.rows.len()
+        send(mut s, .Reload)
+        assert s.trail[0].sheet.rows.len() == rows && s.trail[0].sheet.rows[edit].open
+        assert s.trail[0].sheet.anchor == 4 && s.trail[0].sheet.within == 3.0
+        send(mut s, .Reveal)
+        assert s.notice.is_empty()
+    }
+}

@@ -1,0 +1,21 @@
+namespace obelisk.store
+
+test "catalogue_contains matches case-insensitively over title, project and branch" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("t.sqlite")?
+        write_fixture(path, "CREATE TABLE s(id TEXT, title TEXT, project TEXT, branch TEXT); INSERT INTO s VALUES('a','ÄBC One',NULL,NULL),('b',NULL,'Proj',NULL),('c',NULL,NULL,'feat/100%');")?
+        let db = Db.open(path)?
+        defer db.close()
+        let sql = "SELECT id, title FROM s WHERE catalogue_contains(title, project, branch, ?1) = 1"
+        let a = db.query("search", sql, [.Text("äbc")]) { r => r.text(0) }?
+        let b = db.query("search", sql, [.Text("proj")]) { r => r.text_opt(1) }?
+        let c = db.query("search", sql, [.Text("100%")]) { r => r.text(0) }?
+        let n = db.query("search", "SELECT ?1 + 1", [.Int(41)]) { r => r.int(0) }?
+        assert a == ["a"]
+        assert b.len() == 1 && b[0].is_none()
+        assert c == ["c"]
+        assert n == [42]
+    }
+}

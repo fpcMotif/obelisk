@@ -1,0 +1,106 @@
+namespace obelisk.app
+
+const LABEL_W: f32 = 120.0
+
+priv fn draw_fact(mut v: ui.View<Msg>, key: str, label: str, value: str) {
+    v.row(key, ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        words(mut v, "label", label, 11.5, 0, FG_MUTED)
+        v.space()
+        words(mut v, "value", value, 11.5, ui.FACE_MEDIUM, FG_PRIMARY)
+    }
+}
+
+pub fn draw_glance(mut v: ui.View<Msg>, s: State) {
+    v.scroll("glance", ui.Box { h: .Fill }) { mut v =>
+        v.col("facts", ui.Box { gap: 9.0, pad: ui.Insets.xy(14.0, 8.0) }) { mut v =>
+            words(mut v, "head", "Index at a glance", 12.5, ui.FACE_SEMIBOLD, FG_PRIMARY)
+            if !s.ready {
+                words(mut v, "none", "No index has been read yet.", 11.5, 0, FG_SUBTLE)
+                return
+            }
+            let st = s.stats
+            draw_fact(mut v, "size", "Index file", bytes_label(st.db_bytes))
+            draw_fact(mut v, "wal", "Waiting in the WAL file", bytes_label(st.wal_bytes))
+            draw_fact(mut v, "titled", "Titled sessions", "${st.titled_sessions}")
+            draw_fact(mut v, "quiet", "Quiet sessions", "${st.quiet_sessions}")
+            draw_fact(mut v, "active", "Active memories", "${st.active_memories}")
+            draw_fact(mut v, "archived", "Archived memories", "${st.archived_memories}")
+            v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(surface(HAIRLINE)) })
+            words(mut v, "sources", "Sessions by source", 12.5, ui.FACE_SEMIBOLD, FG_PRIMARY)
+            for i in 0..st.sources.len() {
+                let src = st.sources[i]
+                draw_fact(mut v, "s$i", ui.tokens.fit(src.source, 20, .Right), joined(["${src.sessions}", "indexed ${short_time(or_text(src.last_indexed, ""))}"]))
+            }
+        }
+    }
+}
+
+priv fn draw_card(mut v: ui.View<Msg>, key: str, title: str, note: str, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { border_w: 1.0, border: .Some(rgb(HAIRLINE)), radius: 8.0, ..surface(BG_CARD) })
+    v.col(key, ui.Box { gap: 9.0, pad: ui.Insets.xy(16.0, 14.0), style: st }) { mut v =>
+        words(mut v, "title", title, 13.5, ui.FACE_SEMIBOLD, FG_PRIMARY)
+        if !note.is_empty() { words(mut v, "note", note, 11.5, 0, FG_MUTED) }
+        body(mut v)
+    }
+}
+
+priv fn draw_file(mut v: ui.View<Msg>, key: str, f: KnownFile, cells: u64) {
+    v.row(key, ui.Box { h: .Fixed { pt: 22.0 }, gap: 10.0, align: .Center }) { mut v =>
+        v.col("label", ui.Box { w: .Fixed { pt: LABEL_W } }) { mut v => words(mut v, "t", f.label, 11.5, 0, FG_MUTED) }
+        v.text("path", ui.tokens.fit(f.path, cells, .Left), v.style(mono(11.0, FG_PRIMARY)))
+        v.space()
+        if f.there { link(mut v, "show", "Show in Finder", Msg.Config(.Show(f.path.clone()))) } else { words(mut v, "missing", "Not created yet", 10.5, 0, FG_SUBTLE) }
+    }
+}
+
+priv fn draw_pair(mut v: ui.View<Msg>, key: str, label: str, value: str) {
+    v.row(key, ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        v.col("label", ui.Box { w: .Fixed { pt: LABEL_W } }) { mut v => words(mut v, "t", label, 11.5, 0, FG_MUTED) }
+        words(mut v, "value", value, 11.5, 0, FG_PRIMARY)
+    }
+}
+
+priv fn draw_build(mut v: ui.View<Msg>, s: State) {
+    let c = s.config
+    if c.building {
+        words(mut v, "busy", "Rebuilding the index, ${duration_label((s.now - c.started) * 1000)}", 12.0, ui.FACE_MEDIUM, ACCENT)
+        return
+    }
+    v.row("go", ui.Box {}) { mut v => link(mut v, "build", "Rebuild index", Msg.Config(.Build)) }
+    if c.result is .Some(r) {
+        words(mut v, "summary", r.summary, 11.5, ui.FACE_MEDIUM, if r.ok { ADD_FG } else { DEL_FG })
+        if !r.output.is_empty() {
+            v.col("output", ui.Box { pad: ui.Insets.xy(10.0, 8.0), style: v.style(surface(BG_CODE)) }) { mut v => v.text("t", r.output, v.style(mono(11.0, FG_MUTED))) }
+        }
+    }
+}
+
+pub fn draw_settings(mut v: ui.View<Msg>, s: State) {
+    let c = s.config
+    let room = pane_width(mut v) - 2.0 * 36.0 - LABEL_W - 130.0
+    let cells = std.num.max(room / 6.8, 16.0).to_u64()
+    v.scroll("settings", ui.Box { h: .Fill }) { mut v =>
+        v.col("cards", ui.Box { gap: 14.0, pad: ui.Insets.xy(20.0, 18.0) }) { mut v =>
+            draw_card(mut v, "files", "Files", layout_label(s.paths.layout)) { mut v =>
+                for i in 0..c.files.len() { draw_file(mut v, "f$i", c.files[i], cells) }
+            }
+            draw_card(mut v, "build", "Index", "Runs `obelisk --build`, which reads every session again. This app never writes to the index itself.") { mut v => draw_build(mut v, s) }
+            draw_card(mut v, "spotlight", "Spotlight", "A .metadata_never_index file in the data folder asks Spotlight to skip the index files.") { mut v =>
+                if c.marked {
+                    words(mut v, "on", "The file is in place.", 11.5, ui.FACE_MEDIUM, ADD_FG)
+                } else {
+                    v.row("go", ui.Box {}) { mut v => link(mut v, "protect", "Create the file", Msg.Config(.Protect)) }
+                }
+            }
+            if c.pragmas is .Some(p) {
+                draw_card(mut v, "connection", "Database connection", "") { mut v =>
+                    draw_pair(mut v, "access", "Access", if p.read_only { "Read only" } else { "Read and write" })
+                    draw_pair(mut v, "journal", "Journal", p.journal_mode)
+                    draw_pair(mut v, "wait", "Wait when busy", "${p.busy_timeout_ms} ms")
+                    draw_pair(mut v, "cache", "Page cache", cache_label(p.cache_size))
+                    draw_pair(mut v, "mmap", "Mapped memory", bytes_label(std.num.max(p.mmap_size, 0).to_u64()))
+                }
+            }
+        }
+    }
+}

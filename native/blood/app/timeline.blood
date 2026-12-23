@@ -1,0 +1,290 @@
+namespace obelisk.app
+
+@derive(Copy, Eq, Show)
+pub enum ItemKind { Summaries, Meta, Thinking, Skill, Workflow(u64), Tools(u64), Message }
+
+@derive(Eq, Show)
+pub struct Item { pub key: str, pub anchor: str, pub kind: ItemKind, pub message: u64 }
+
+pub struct Timeline {
+    pub session: str = "",
+    pub agent: str = "",
+    pub name: str = "",
+    pub note: str = "",
+    pub messages: Vec<obelisk.store.Message> = [],
+    pub summaries: Vec<obelisk.store.Summary> = [],
+    pub items: Vec<Item> = [],
+    pub open: std.Set<str>,
+    pub sheet: Sheet = Sheet {},
+    pub seen: str = "",
+    pub mark: Option<u64> = .None,
+}
+
+pub fn timeline_items(messages: Vec<obelisk.store.Message>) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for i in 0..messages.len() {
+        let m = messages[i]
+        let id = if m.uuid.is_empty() { "message-$i" } else { m.uuid.clone() }
+        if m.is_meta {
+            out.push(Item { key: "meta:$id", anchor: id, kind: .Meta, message: i })
+            continue
+        }
+        let flow: Option<u64> = if m.kind == "user" { .None } else { m.tool_calls.find_index { c => c.name == "Workflow" && c.workflow.is_some() } }
+        if flow is .Some(at) {
+            out.push(Item { key: "workflow:$id", anchor: id.clone(), kind: .Workflow(at), message: i })
+            if m.tool_calls.len() > 1 { out.push(Item { key: "workflow-tools:$id", anchor: "$id-tools", kind: .Tools(at), message: i }) }
+            continue
+        }
+        let silent = if m.text is .Some(t) { t.is_empty() } else { true }
+        let reply = m.kind == "assistant"
+        if reply && silent && m.tool_calls.len() == 1 && m.tool_calls[0].name == "Skill" {
+            out.push(Item { key: "skill:$id", anchor: id, kind: .Skill, message: i })
+        } else if reply && m.content_type == "thinking" {
+            out.push(Item { key: "thinking:$id", anchor: id, kind: .Thinking, message: i })
+        } else {
+            out.push(Item { key: "message:$id", anchor: id, kind: .Message, message: i })
+        }
+    }
+    out
+}
+
+fn first_line(text: str) -> str {
+    let t = text.trim()
+    let end = t.find("\n") ?? t.len()
+    let line = t[0..end].clone()
+    head_of(line, 160)
+}
+
+priv fn Timeline.toggle_row(t: Timeline, base: Row, key: str, lead: str, text: str, note: str) -> Row {
+    let row = Row.make(base, .Toggle, text)
+    row.lead = lead.clone()
+    row.note = note.clone()
+    row.key = key.clone()
+    row.open = t.open.contains(key)
+    row
+}
+
+priv fn Timeline.push_disclosure(t: Timeline, mut out: Vec<Row>, base: Row, key: str, lead: str, text: str, note: str, body: str) {
+    let row = t.toggle_row(base, key, lead, text, note)
+    let open = row.open
+    out.push(move row)
+    if open { markdown_rows(body.trim(), Row { kind: .Para, item: base.item, card: base.card, inset: true, tone: .Muted }, mut out) }
+}
+
+priv fn Timeline.push_thinking(t: Timeline, mut out: Vec<Row>, base: Row, item: Item, body: str) {
+    let lines = body.trim().split("\n").len()
+    t.push_disclosure(mut out, base, "think:${item.key}", "Thinking", first_line(body), if lines == 1 { "" } else { "$lines lines" }, body)
+}
+
+priv fn Timeline.push_call(t: Timeline, mut out: Vec<Row>, base: Row, item: Item, m: obelisk.store.Message, at: u64) {
+    let call = m.tool_calls[at]
+    let key = "tool:${item.key}:$at"
+    let failed = if call.result is .Some(r) { r.is_error } else { false }
+    let row = t.toggle_row(base, key, if call.name.is_empty() { "Tool" } else { call.name }, first_line(arg_preview(call.input_json)), if failed { "error" } else { "" })
+    if failed { row.tone = .Error }
+    if call.subagent is .Some(a) {
+        row.agent = a.agent_id.clone()
+        row.note = joined([row.note.clone(), or_text(a.agent_type, "")])
+    }
+    let open = row.open
+    out.push(move row)
+    if !open { return }
+    let inner = Row { kind: .Line, item: base.item, card: base.card, inset: true }
+    let more = "$key:all"
+    let all = t.open.contains(more)
+    let extra = tool_rows(call, inner, all, mut out)
+    if extra > 0 {
+        let row = Row.make(inner, .More, if all { "Show less" } else { "Show $extra more" })
+        row.key = move more
+        row.open = all
+        out.push(move row)
+    }
+}
+
+priv fn push_workflow(mut out: Vec<Row>, base: Row, flow: obelisk.store.Workflow) {
+    let head = Row.make(base, .Step, if flow.name is .Some(n) && !n.is_empty() { n } else { "Workflow run" })
+    head.lead = "Workflow"
+    head.note = joined([or_text(flow.status, ""), spent_label(flow.duration_ms, flow.total_tokens)])
+    out.push(move head)
+    let phases: Vec<str> = []
+    for a in flow.agents {
+        let phase = if a.phase is .Some(p) && !p.is_empty() { p.clone() } else { "Other" }
+        if !phases.contains(phase) { phases.push(move phase) }
+    }
+    let inner = Row { kind: .Step, item: base.item, card: base.card, inset: true }
+    for phase in phases {
+        out.push(Row.make(inner, .Label, phase))
+        for a in flow.agents {
+            let own = if a.phase is .Some(p) && !p.is_empty() { p.clone() } else { "Other" }
+            if own != phase { continue }
+            let row = Row.make(inner, .Step, if a.label is .Some(l) && !l.is_empty() { l } else { a.agent_id })
+            row.note = joined([or_text(a.state, ""), spent_label(a.duration_ms, a.tokens)])
+            row.agent = a.agent_id.clone()
+            out.push(move row)
+        }
+    }
+}
+
+priv fn Timeline.push_reply(t: Timeline, mut out: Vec<Row>, base: Row, item: Item, m: obelisk.store.Message) {
+    let text = or_text(m.text, "").trim().clone()
+    out.push(message_head(m, base))
+    if m.thinking is .Some(body) && !body.trim().is_empty() { t.push_thinking(mut out, base, item, body) }
+    if !text.is_empty() { markdown_rows(text, base, mut out) }
+}
+
+priv fn message_head(m: obelisk.store.Message, base: Row) -> Row {
+    let row = Row.make(base, .Head, or_text(m.model, ""))
+    row.lead = if m.kind == "user" { "Prompt" } else { "Assistant" }
+    let parts: Vec<str> = []
+    if m.input_tokens is .Some(n) && n > 0 { parts.push("${token_label(n)} in") }
+    if m.output_tokens is .Some(n) && n > 0 { parts.push("${token_label(n)} out") }
+    if m.turn_duration_ms is .Some(d) && d > 0 { parts.push(duration_label(d)) }
+    parts.push(short_time(or_text(m.timestamp, "")))
+    row.note = joined(parts)
+    row
+}
+
+pub fn Timeline.rows_of(t: Timeline, at: u64) -> Vec<Row> {
+    let item = t.items[at]
+    let out: Vec<Row> = []
+    let quiet = Row { kind: .Para, item: at, card: .Quiet }
+    if item.kind is .Summaries {
+        let count = t.summaries.len()
+        let row = t.toggle_row(quiet, item.key, "Summaries", if count == 1 { "1 session summary" } else { "$count session summaries" }, "")
+        let open = row.open
+        out.push(move row)
+        if open {
+            for s in t.summaries {
+                let when = Row.make(Row { kind: .Label, item: at, card: .Quiet, inset: true }, .Label, short_time(or_text(s.timestamp, "")))
+                when.note = spent_label(.None, .Some((s.input_tokens ?? 0) + (s.output_tokens ?? 0)))
+                out.push(move when)
+                markdown_rows(s.content, Row { kind: .Para, item: at, card: .Quiet, inset: true }, mut out)
+            }
+        }
+        out.push(Row.make(quiet, .Gap, ""))
+        return out
+    }
+    let m = t.messages[item.message]
+    let text = or_text(m.text, "")
+    let base = Row { kind: .Para, item: at, card: if m.kind == "user" { .Prompt } else { .Reply } }
+    match item.kind {
+        .Summaries => {}
+        .Meta => { t.push_disclosure(mut out, quiet, item.key, "System", first_line(text), short_time(or_text(m.timestamp, "")), text) }
+        .Thinking => { t.push_thinking(mut out, quiet, item, or_text(m.thinking, text)) }
+        .Skill => {
+            let call = m.tool_calls[0]
+            let body = or_text(m.skill_md, if call.result is .Some(r) { r.content } else { "" })
+            t.push_disclosure(mut out, quiet, item.key, "Skill", first_line(arg_preview(call.input_json)), "", body)
+        }
+        .Workflow(flow) => {
+            if !text.trim().is_empty() || !or_text(m.thinking, "").trim().is_empty() { t.push_reply(mut out, base, item, m) }
+            if m.tool_calls[flow].workflow is .Some(w) { push_workflow(mut out, base, w) }
+        }
+        .Tools(flow) => { for i in 0..m.tool_calls.len() { if i != flow { t.push_call(mut out, base, item, m, i) } } }
+        .Message => {
+            t.push_reply(mut out, base, item, m)
+            for i in 0..m.tool_calls.len() { t.push_call(mut out, base, item, m, i) }
+        }
+    }
+    if item.kind is .Message | .Workflow(_) { out.push(Row.make(base, .Foot, "")) }
+    out.push(Row.make(quiet, .Gap, ""))
+    out
+}
+
+pub fn Timeline.load(mut t: Timeline, move messages: Vec<obelisk.store.Message>, move summaries: Vec<obelisk.store.Summary>) {
+    let held = t.place()
+    let marked = if t.mark is .Some(at) && at < t.items.len() { t.items[at].key.clone() } else { "" }
+    t.items = timeline_items(messages)
+    t.messages = move messages
+    t.summaries = move summaries
+    if !t.summaries.is_empty() {
+        let items: Vec<Item> = [Item { key: "summaries", anchor: "", kind: .Summaries, message: 0 }]
+        items.append_move(std.mem.take(mut t.items))
+        t.items = move items
+    }
+    let rows: Vec<Row> = []
+    if !t.items.is_empty() { rows.push(Row.make(Row { kind: .Gap, card: .Quiet }, .Gap, "")) }
+    for i in 0..t.items.len() {
+        let fresh = t.rows_of(i)
+        rows.append_move(move fresh)
+    }
+    t.sheet.replace(move rows)
+    if !marked.is_empty() { t.mark = t.items.find_index { i => i.key == marked } }
+    if held is .Some(p) { t.go_to(p) }
+}
+
+priv struct Place { key: str, offset: u64 }
+
+priv fn Timeline.place(t: Timeline) -> Option<Place> {
+    let at = t.sheet.anchor
+    if at >= t.sheet.rows.len() || t.items.is_empty() { return .None }
+    let item = t.sheet.rows[at].item
+    if at == 0 && t.sheet.within == 0.0 { return .None }
+    let first = t.sheet.rows.find_index { r => r.item == item } ?? at
+    .Some(Place { key: t.items[item].key.clone(), offset: at - first })
+}
+
+priv fn Timeline.go_to(mut t: Timeline, p: Place) {
+    let item = t.items.find_index { i => i.key == p.key }
+    let .Some(found) = item else { return }
+    let first = t.sheet.rows.find_index { r => r.item == found } ?? 0
+    let at = std.num.min(first + p.offset, t.sheet.rows.len() - 1)
+    if t.sheet.rows[at].item != found { at = first }
+    t.sheet.anchor = at
+}
+
+pub fn Timeline.toggle(mut t: Timeline, row: u64) {
+    if row >= t.sheet.rows.len() || t.sheet.rows[row].key.is_empty() { return }
+    let key = t.sheet.rows[row].key.clone()
+    let kind = t.sheet.rows[row].kind
+    let item = t.sheet.rows[row].item
+    if !t.open.remove(key) { let _ = t.open.insert(key.clone()) }
+    let from = row
+    while from > 1 && t.sheet.rows[from - 1].item == item { from -= 1 }
+    let to = row
+    while to < t.sheet.rows.len() && t.sheet.rows[to].item == item { to += 1 }
+    let fresh = t.rows_of(item)
+    let same: u64 = 0
+    while same < fresh.len() && from + same < to && fresh[same].kind == t.sheet.rows[from + same].kind && fresh[same].text == t.sheet.rows[from + same].text {
+        fresh[same].h = t.sheet.rows[from + same].h
+        same += 1
+    }
+    let tail: Vec<Row> = []
+    while t.sheet.rows.len() > to { if t.sheet.rows.try_pop() is .Some(r) { tail.push(move r) } }
+    t.sheet.rows.truncate(from)
+    let moved = fresh.find_index { r => r.key == key && r.kind == kind } ?? 0
+    t.sheet.rows.append_move(move fresh)
+    while tail.try_pop() is .Some(r) { t.sheet.rows.push(move r) }
+    if t.sheet.anchor >= from + same && t.sheet.anchor > from + moved {
+        t.sheet.anchor = from + moved
+        t.sheet.within = 0.0
+    }
+    t.sheet.stale = true
+}
+
+pub fn Timeline.reveal(mut t: Timeline, uuid: str) -> bool {
+    let base = if uuid.ends_with(":think") { uuid[0..uuid.len() - 6].clone() } else { uuid.clone() }
+    let at = t.items.find_index { i => i.anchor == uuid } ?? t.items.find_index { i => i.anchor == base } ?? t.items.len()
+    if at == t.items.len() { return false }
+    let hidden = t.items[at].kind is .Meta | .Thinking || base != uuid
+    t.mark = .Some(at)
+    t.sheet.anchor = t.sheet.rows.find_index { r => r.item == at } ?? 0
+    t.sheet.within = 0.0
+    if hidden {
+        for i in t.sheet.anchor..t.sheet.rows.len() {
+            if t.sheet.rows[i].item != at { break }
+            if t.sheet.rows[i].kind is .Toggle {
+                if !t.sheet.rows[i].open { t.toggle(i) }
+                break
+            }
+        }
+    }
+    true
+}
+
+pub fn Timeline.approach(mut t: Timeline, timestamp: str) {
+    t.mark = .None
+    let near = t.items.find_index { i => i.kind != .Summaries && or_text(t.messages[i.message].timestamp, "") >= timestamp } ?? t.items.len()
+    t.sheet.anchor = t.sheet.rows.find_index { r => r.item == near } ?? t.sheet.anchor
+    t.sheet.within = 0.0
+}

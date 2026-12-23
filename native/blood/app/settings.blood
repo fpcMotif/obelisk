@@ -1,0 +1,68 @@
+namespace obelisk.app
+
+const BUILD_TICK_MS: i64 = 250
+
+@derive(Eq)
+pub enum ConfigMsg { Show(str), Protect, Build, Tick }
+
+@derive(Eq, Show)
+pub struct KnownFile { pub label: str, pub path: str, pub there: bool }
+
+pub struct Config {
+    pub files: Vec<KnownFile> = [],
+    pub marker: str = "",
+    pub marked: bool = false,
+    pub pragmas: Option<obelisk.store.Pragmas> = .None,
+    pub asked: bool = false,
+    pub building: bool = false,
+    pub started: i64 = 0,
+    pub result: Option<obelisk.store.BuildResult> = .None,
+}
+
+pub fn layout_label(layout: obelisk.store.Layout) -> str {
+    match layout {
+        .Custom => "Set by OBELISK_HOME"
+        .Legacy => "Standard folder"
+        .Xdg => "XDG folders"
+    }
+}
+
+pub fn cache_label(size: i64) -> str {
+    if size < 0 { bytes_label((-size).to_u64() * 1024) } else { "$size pages" }
+}
+
+pub fn Config.look(mut c: Config, paths: obelisk.store.Paths) needs { std.sys.Fs } {
+    let files: Vec<KnownFile> = []
+    for (label, path) in [("Index", paths.db_path.clone()), ("Data folder", paths.data_dir.clone()), ("Settings", paths.settings_path.clone()), ("Writer lock", paths.writer_lock_path.clone())] {
+        let there = std.sys.Fs.exists(path) ?? false
+        files.push(KnownFile { label: label.clone(), path: path.clone(), there })
+    }
+    c.files = move files
+    c.marker = obelisk.store.metadata_never_index_path(paths)
+    c.marked = std.sys.Fs.exists(c.marker) ?? false
+}
+
+pub fn tend_build(mut s: State, move job: Option<obelisk.store.BuildJob>) -> Option<obelisk.store.BuildJob> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if std.mem.replace(mut s.config.asked, false) {
+        match move job {
+            .Some(running) => { return .Some(move running) }
+            .None => {}
+        }
+        match obelisk.store.start_build() {
+            .Ok(started) => { return .Some(move started) }
+            .Err(why) => {
+                s.config.result = .Some(move why)
+                return .None
+            }
+        }
+    }
+    match move job {
+        .None => .None
+        .Some(running) => {
+            let j = move running
+            if !j.done() { return .Some(move j) }
+            s.config.result = .Some(j.finish())
+            .None
+        }
+    }
+}

@@ -1,0 +1,281 @@
+namespace obelisk.app
+
+const BG_APP: u32 = 0x0a0b14
+const BG_PANEL: u32 = 0x0f111f
+const BG_CARD: u32 = 0x141729
+const BG_HOVER: u32 = 0x1a1e35
+const BG_SELECTED: u32 = 0x212644
+const HAIRLINE: u32 = 0x232741
+const ACCENT: u32 = 0xa855f7
+const ACCENT_SOFT: u32 = 0x201538
+const FG_PRIMARY: u32 = 0xeef0f8
+const FG_MUTED: u32 = 0x949bb8
+const FG_SUBTLE: u32 = 0x636b8a
+const WARNING: u32 = 0xfbbf24
+
+const SIDEBAR_W: f32 = 370.0
+const PAD: f32 = 10.0
+const TITLE_BAR_H: f32 = 30.0
+const FIELD_H: f32 = 30.0
+const MODE_H: f32 = 24.0
+const PILL_H: f32 = 20.0
+const TAB_H: f32 = 26.0
+const GAP: f32 = 8.0
+const TABS_H: f32 = TITLE_BAR_H + TAB_H + GAP
+const PILL_GAP: f32 = 4.0
+const HIT_H: f32 = 58.0
+const HITS_HEAD_H: f32 = 30.0
+const HITS_BODY_H: f32 = 232.0
+const TOP_PROJECTS: u64 = 12
+const SNIPPET_COLUMNS: u64 = 52
+
+fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+fn type_style(size: f32, face: u8, hex: u32) -> ui.Style {
+    ui.Style { font: ui.Font { size_pt: size, face }, color: .Some(rgb(hex)) }
+}
+
+fn surface(bg: u32) -> ui.Style { ui.Style { bg: .Some(rgb(bg)) } }
+
+fn words(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, hex: u32) {
+    v.text(key, text, v.style(type_style(size, face, hex)))
+}
+
+struct Pill { label: str, width: f32, on: bool, msg: Msg }
+
+fn pill(mut v: ui.View<Msg>, label: str, on: bool, msg: Msg) -> Pill {
+    let short = ui.tokens.fit(label, 24, .Right)
+    let width = v.measure_text(short, ui.Font { size_pt: 10.5 }) + 16.0
+    Pill { label: short, width: width.ceil(), on, msg: msg.clone() }
+}
+
+pub fn pill_lines(widths: Vec<f32>, room: f32, gap: f32) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    let used: f32 = 0.0
+    for i in 0..widths.len() {
+        if used > 0.0 && used + gap + widths[i] > room {
+            ends.push(i)
+            used = 0.0
+        }
+        used += if used > 0.0 { gap + widths[i] } else { widths[i] }
+    }
+    if !widths.is_empty() { ends.push(widths.len()) }
+    ends
+}
+
+fn block_h(lines: u64) -> f32 {
+    if lines == 0 { 0.0 } else { lines.to_f32() * (PILL_H + PILL_GAP) - PILL_GAP + GAP }
+}
+
+fn draw_pills(mut v: ui.View<Msg>, key: str, pills: Vec<Pill>, ends: Vec<u64>) {
+    let on = v.style(ui.Style { bg: .Some(rgb(ACCENT_SOFT)), border_w: 1.0, border: .Some(rgb(ACCENT)), radius: 4.0, ..type_style(10.5, 0, FG_PRIMARY) })
+    let off = v.style(ui.Style { bg: .Some(rgb(BG_CARD)), hover_bg: .Some(rgb(BG_HOVER)), border_w: 1.0, border: .Some(rgb(HAIRLINE)), radius: 4.0, ..type_style(10.5, 0, FG_MUTED) })
+    v.col(key, ui.Box { gap: PILL_GAP }) { mut v =>
+        for line in 0..ends.len() {
+            let from = if line == 0 { 0 } else { ends[line - 1] }
+            v.row_ix(line, ui.Box { h: .Fixed { pt: PILL_H }, gap: PILL_GAP }) { mut v =>
+                for i in from..ends[line] {
+                    let p = pills[i]
+                    v.button_box("p$i", p.label, .Fixed { pt: p.width }, .Fill, if p.on { on } else { off }, p.msg.clone())
+                }
+            }
+        }
+    }
+}
+
+fn draw_mode(mut v: ui.View<Msg>, key: str, label: str, on: bool, msg: Msg) {
+    let st = v.style(ui.Style { bg: .Some(rgb(if on { BG_SELECTED } else { BG_APP })), hover_bg: .Some(rgb(BG_HOVER)), radius: 4.0, pad: ui.Insets.xy(8.0, 3.0), ..type_style(11.0, 0, if on { FG_PRIMARY } else { FG_MUTED }) })
+    v.button_styled(key, label, st, msg.clone())
+}
+
+priv fn draw_row(mut v: ui.View<Msg>, s: State, ix: u64) {
+    let line = v.style(surface(HAIRLINE))
+    let .Some(row) = s.row(ix) else {
+        v.row_ix(ix, ui.Box { h: .Fixed { pt: ROW_H }, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), ..surface(BG_PANEL) }) }) { mut v => words(mut v, "wait", "Loading…", 11.5, 0, FG_SUBTLE) }
+        return
+    }
+    let on = if s.selected is .Some(picked) { picked.id == row.id } else { false }
+    let back = v.style(ui.Style { bg: .Some(rgb(if on { BG_SELECTED } else { BG_PANEL })), hover_bg: .Some(rgb(if on { BG_SELECTED } else { BG_HOVER })) })
+    let when = session_time(row)
+    let title = if row.title is .Some(t) { t.trim() } else { "" }
+    v.col_ix(ix, ui.Box { h: .Fixed { pt: ROW_H }, style: back }) { mut v =>
+        v.on_click(Msg.Pick(ix))
+        v.row("body", ui.Box { h: .Fill }) { mut v =>
+            v.rect("age", ui.Box { w: .Fixed { pt: 3.5 }, h: .Fill, style: v.style(surface(age_color(when, s.now))) })
+            v.col("text", ui.Box { h: .Fill, gap: 5.0, justify: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    let name = if title.is_empty() { "Untitled session" } else { ui.tokens.fit(title, 42, .Right) }
+                    words(mut v, "title", name, 12.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, if title.is_empty() { FG_MUTED } else { FG_PRIMARY })
+                    v.space()
+                    words(mut v, "age", age_label(when, s.now), 10.5, 0, FG_SUBTLE)
+                }
+                v.row("meta", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    words(mut v, "source", ui.tokens.fit(row.source, 14, .Right), 10.0, 0, ACCENT)
+                    words(mut v, "project", ui.tokens.fit(or_text(row.project, "unscoped"), 20, .Right), 11.0, 0, FG_MUTED)
+                    let branch = or_text(row.git_branch, "")
+                    if !branch.is_empty() { words(mut v, "branch", ui.tokens.fit(branch, 14, .Right), 10.5, 0, FG_SUBTLE) }
+                    v.space()
+                    words(mut v, "count", "${row.message_count} msg", 10.5, 0, FG_SUBTLE)
+                }
+            }
+        }
+        v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
+    }
+}
+
+fn list_at(top: f32, total: u64, view: f32) -> ui.ListAt {
+    let y = std.num.clamp(top, 0.0, max_top(total, view))
+    let first = (y / ROW_H).to_u64()
+    let end = std.num.min(first + (view / ROW_H).to_u64() + 2, total)
+    ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW_H - y, sticky: .None, count: total }
+}
+
+priv fn draw_list(mut v: ui.View<Msg>, s: State, view: f32) {
+    if s.page.total == 0 {
+        v.col("none", ui.Box { h: .Fixed { pt: view }, align: .Center, justify: .Center }) { mut v =>
+            words(mut v, "none", "No sessions match active filters.", 12.0, 0, FG_SUBTLE)
+        }
+        return
+    }
+    let at = list_at(s.top, s.page.total, view)
+    v.list("sessions", ui.Box { h: .Fixed { pt: view } }, at) { mut v =>
+        for ix in at.first..at.end { draw_row(mut v, s, ix) }
+    }
+    v.on_input() { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => .Send(Msg.Scroll { dy, view })
+            _ => .Pass
+        }
+    }
+}
+
+priv fn draw_hit(mut v: ui.View<Msg>, hit: obelisk.store.SearchHit, ix: u64) {
+    let back = v.style(ui.Style { hover_bg: .Some(rgb(BG_HOVER)), clip_children: true })
+    v.col_ix(ix, ui.Box { h: .Fixed { pt: HIT_H }, gap: 4.0, justify: .Center, style: back, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.on_click(Msg.PickHit(ix))
+        words(mut v, "where", ui.tokens.fit("${or_text(hit.role, "message")} in ${or_text(hit.session_title, "Untitled session")}", 54, .Right), 10.5, 0, FG_SUBTLE)
+        v.row("snippet", ui.Box {}) { mut v =>
+            let parts = snippet_line(hit.snippet, SNIPPET_COLUMNS)
+            for i in 0..parts.len() {
+                words(mut v, "s$i", parts[i].text, 11.5, if parts[i].hit { ui.FACE_SEMIBOLD } else { 0 }, if parts[i].hit { ACCENT } else { FG_MUTED })
+            }
+        }
+    }
+}
+
+priv fn draw_hits(mut v: ui.View<Msg>, s: State) {
+    let head = v.style(ui.Style { bg: .Some(rgb(BG_CARD)), hover_bg: .Some(rgb(BG_HOVER)), pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("hits-head", ui.Box { h: .Fixed { pt: HITS_HEAD_H }, align: .Center, gap: 6.0, style: head }) { mut v =>
+        v.on_click(Msg.ToggleHits)
+        words(mut v, "arrow", if s.hits_open { "▾" } else { "▸" }, 10.5, 0, ACCENT)
+        words(mut v, "label", "Message matches", 11.5, ui.FACE_SEMIBOLD, FG_PRIMARY)
+        v.space()
+        words(mut v, "count", if s.hits.len() == HIT_LIMIT { "first $HIT_LIMIT" } else { "${s.hits.len()}" }, 10.5, 0, ACCENT)
+    }
+    if !s.hits_open { return }
+    v.scroll("hits", ui.Box { h: .Fixed { pt: HITS_BODY_H } }) { mut v =>
+        if s.hits.is_empty() { words(mut v, "none", "  No message matches.", 11.5, 0, FG_SUBTLE) }
+        for ix in 0..s.hits.len() { draw_hit(mut v, s.hits[ix], ix) }
+    }
+}
+
+priv fn draw_empty(mut v: ui.View<Msg>, s: State) {
+    v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        words(mut v, "head", "The Obelisk index could not be read", 13.0, ui.FACE_SEMIBOLD, FG_PRIMARY)
+        words(mut v, "why", s.error, 11.5, 0, FG_MUTED)
+        let st = v.style(ui.Style { bg: .Some(rgb(ACCENT_SOFT)), hover_bg: .Some(rgb(BG_HOVER)), border_w: 1.0, border: .Some(rgb(ACCENT)), radius: 6.0, pad: ui.Insets.xy(12.0, 6.0), ..type_style(12.0, 0, FG_PRIMARY) })
+        v.button_styled("again", "Check again", st, Msg.Reload)
+    }
+}
+
+fn field_spec(mut v: ui.View<Msg>) -> ui.FieldSpec {
+    let style = v.style(ui.Style { bg: .Some(rgb(BG_CARD)), border_w: 1.0, border: .Some(rgb(HAIRLINE)), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0), ..type_style(12.5, 0, FG_PRIMARY) })
+    ui.FieldSpec { h: .Fixed { pt: FIELD_H }, style }
+}
+
+priv fn draw_tab(mut v: ui.View<Msg>, key: str, label: str, on: bool, tab: Tab) {
+    let st = v.style(ui.Style { bg: .Some(rgb(if on { ACCENT_SOFT } else { BG_PANEL })), hover_bg: .Some(rgb(BG_HOVER)), radius: 6.0, pad: ui.Insets.xy(10.0, 5.0), ..type_style(12.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, if on { FG_PRIMARY } else { FG_MUTED }) })
+    v.button_styled(key, label, st, Msg.Tab(tab))
+}
+
+priv fn draw_tabs(mut v: ui.View<Msg>, s: State) {
+    v.col("tabs", ui.Box { h: .Fixed { pt: TABS_H }, pad: ui.Insets { left: PAD, top: TITLE_BAR_H, right: PAD, bottom: GAP } }) { mut v =>
+        v.row("row", ui.Box { h: .Fixed { pt: TAB_H }, gap: 4.0, align: .Center }) { mut v =>
+            draw_tab(mut v, "sessions", "Sessions", s.tab is .Sessions, .Sessions)
+            draw_tab(mut v, "memories", if s.stats.active_memories > 0 { "Memories ${s.stats.active_memories}" } else { "Memories" }, s.tab is .Memories, .Memories)
+            draw_tab(mut v, "settings", "Settings", s.tab is .Settings, .Settings)
+        }
+    }
+}
+
+priv fn draw_notices(mut v: ui.View<Msg>, s: State) {
+    for text in [s.warning.clone(), s.notice.clone(), if s.ready { s.error.clone() } else { "" }] {
+        if !text.is_empty() { v.col(text, ui.Box { pad: ui.Insets.xy(20.0, 8.0) }) { mut v => words(mut v, "t", text, 11.5, 0, WARNING) } }
+    }
+}
+
+priv fn draw_sidebar(mut v: ui.View<Msg>, s: State) {
+    let vh = v.height()
+    let sources: Vec<Pill> = [pill(mut v, "all", s.source == .All, Msg.Source(.All))]
+    for src in s.sources {
+        sources.push(pill(mut v, "${src.source} ${src.sessions}", s.source == .Only(src.source.clone()), Msg.Source(.Only(src.source.clone()))))
+    }
+    let projects: Vec<Pill> = [pill(mut v, "All projects", s.project.is_empty(), Msg.Project(""))]
+    for i in 0..std.num.min(s.projects.len(), TOP_PROJECTS) {
+        let p = s.projects[i]
+        projects.push(pill(mut v, "${p.project} ${p.sessions}", s.project == p.project, Msg.Project(p.project.clone())))
+    }
+    let room = SIDEBAR_W - 1.0 - 2.0 * PAD
+    let source_ends = pill_lines(sources.map { p => p.width }, room, PILL_GAP)
+    let project_ends = pill_lines(projects.map { p => p.width }, room, PILL_GAP)
+    let head_h = FIELD_H + GAP + MODE_H + GAP + block_h(source_ends.len()) + block_h(project_ends.len())
+    let searching = !s.text.trim().is_empty()
+    let hits_h = if !searching { 0.0 } else if s.hits_open { HITS_HEAD_H + HITS_BODY_H } else { HITS_HEAD_H }
+    let view = std.num.max(vh - TABS_H - head_h - 1.0 - hits_h, ROW_H)
+
+    v.col("head", ui.Box { h: .Fixed { pt: head_h }, gap: GAP, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+        v.field("search", "Search sessions and messages", s.text, field_spec(mut v)) { move text => Msg.Typed(move text) }
+        v.row("mode", ui.Box { h: .Fixed { pt: MODE_H }, gap: 4.0, align: .Center }) { mut v =>
+            draw_mode(mut v, "titled", "Titled ${s.stats.titled_sessions}", !s.quiet, Msg.Quiet(false))
+            draw_mode(mut v, "quiet", "Quiet ${s.stats.quiet_sessions}", s.quiet, Msg.Quiet(true))
+            v.space()
+            words(mut v, "shown", "${s.page.total} shown", 11.0, 0, FG_SUBTLE)
+        }
+        draw_pills(mut v, "sources", sources, source_ends)
+        draw_pills(mut v, "projects", projects, project_ends)
+    }
+    v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(surface(HAIRLINE)) })
+    draw_list(mut v, s, view)
+    if searching { draw_hits(mut v, s) }
+    v.key(.Down, ui.Mods {}, Msg.Move { by: 1, view })
+    v.key(.Up, ui.Mods {}, Msg.Move { by: -1, view })
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let app = v.style(surface(BG_APP))
+    let panel = v.style(ui.Style { clip_children: true, ..surface(BG_PANEL) })
+    let line = v.style(surface(HAIRLINE))
+    v.row("app", ui.Box { h: .Fill, style: app }) { mut v =>
+        v.col("side", ui.Box { w: .Fixed { pt: SIDEBAR_W - 1.0 }, h: .Fill, style: panel }) { mut v =>
+            draw_tabs(mut v, s)
+            if s.tab is .Settings { draw_glance(mut v, s) } else if !s.ready { draw_empty(mut v, s) } else if s.tab is .Memories { draw_memory_list(mut v, s) } else { draw_sidebar(mut v, s) }
+        }
+        v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: line })
+        v.col("detail", ui.Box { h: .Fill }) { mut v =>
+            draw_notices(mut v, s)
+            match s.tab {
+                .Sessions => draw_detail(mut v, s)
+                .Memories => draw_memory(mut v, s)
+                .Settings => draw_settings(mut v, s)
+            }
+        }
+    }
+    v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, Msg.Reload)
+    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, Msg.Find)
+    v.key(.Char { ch: '1' }, ui.Mods { cmd: true }, Msg.Tab(.Sessions))
+    v.key(.Char { ch: '2' }, ui.Mods { cmd: true }, Msg.Tab(.Memories))
+    v.key(.Char { ch: '3' }, ui.Mods { cmd: true }, Msg.Tab(.Settings))
+    v.key(.PageDown, ui.Mods {}, Msg.Page(1.0))
+    v.key(.PageUp, ui.Mods {}, Msg.Page(-1.0))
+    if s.tab is .Sessions && s.trail.len() > 1 { v.key(.Escape, ui.Mods {}, Msg.Back) }
+}

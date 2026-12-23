@@ -1,0 +1,78 @@
+namespace obelisk.store
+
+@derive(Eq, Show)
+pub struct Pragmas {
+    pub read_only: bool,
+    pub journal_mode: str,
+    pub busy_timeout_ms: i64,
+    pub cache_size: i64,
+    pub temp_store: i64,
+    pub mmap_size: i64,
+}
+
+@derive(Eq, Show, Default)
+pub struct Stats {
+    pub total_sessions: u64,
+    pub titled_sessions: u64,
+    pub quiet_sessions: u64,
+    pub active_memories: u64,
+    pub archived_memories: u64,
+    pub sources: Vec<SourceStat>,
+    pub db_bytes: u64,
+    pub wal_bytes: u64,
+}
+
+pub fn file_bytes(path: str) -> u64 needs { std.sys.Fs } {
+    let read = try {
+        let real = std.sys.Fs.resolve(path)?
+        std.sys.Fs.stat(real)?
+    }
+    match read {
+        .Ok(st) => st.len
+        .Err(_) => 0
+    }
+}
+
+pub fn metadata_never_index_path(paths: Paths) -> str { std.path.join(paths.data_dir, ".metadata_never_index") }
+
+priv fn Db.pragma_int(db: Db, name: str) -> i64 needs { Sqlite } fails { DbError } {
+    let rows = db.query("read PRAGMA $name", "PRAGMA $name", []) { r => r.int(0) }?
+    if rows.is_empty() { 0 } else { rows[0] }
+}
+
+pub fn Db.pragmas(db: Db) -> Pragmas needs { Sqlite } fails { DbError } {
+    let mode = db.query("read PRAGMA journal_mode", "PRAGMA journal_mode", []) { r => r.text(0) }?
+    Pragmas {
+        read_only: db.pragma_int("query_only")? != 0,
+        journal_mode: if mode.is_empty() { "" } else { std.text.ascii_lower_str(mode[0]) },
+        busy_timeout_ms: db.pragma_int("busy_timeout")?,
+        cache_size: db.pragma_int("cache_size")?,
+        temp_store: db.pragma_int("temp_store")?,
+        mmap_size: db.pragma_int("mmap_size")?,
+    }
+}
+
+pub fn Db.stats(db: Db, path: str) -> Stats needs { Sqlite, std.sys.Fs } fails { DbError } {
+    let sessions = db.query(
+        "count sessions",
+        "SELECT COUNT(*), COALESCE(SUM(title IS NOT NULL AND title != ''), 0) FROM sessions",
+        [],
+    ) { r => (count_of(r.int(0)), count_of(r.int(1))) }?
+    let memories = db.query(
+        "count memories",
+        "SELECT COALESCE(SUM(deleted_at IS NULL), 0), COALESCE(SUM(deleted_at IS NOT NULL), 0) FROM memories",
+        [],
+    ) { r => (count_of(r.int(0)), count_of(r.int(1))) }?
+    let (total, titled) = sessions[0]
+    let (active, archived) = memories[0]
+    Stats {
+        total_sessions: total,
+        titled_sessions: titled,
+        quiet_sessions: total - titled,
+        active_memories: active,
+        archived_memories: archived,
+        sources: db.sources()?,
+        db_bytes: file_bytes(path),
+        wal_bytes: file_bytes("$path-wal"),
+    }
+}
