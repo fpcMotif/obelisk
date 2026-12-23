@@ -1,0 +1,294 @@
+namespace obelisk.store
+
+const FAST_SEED: str = """
+    INSERT INTO sessions(id, title, project, project_path, started_at, ended_at, git_branch, message_count, source) VALUES
+      ('s1', 'Fix Watcher Fast', 'obelisk', '/work/obelisk', '2026-01-01T00:00:00.000Z', '2026-01-01T02:00:00.000Z', 'main', 5, 'claude'),
+      ('s2', 'Codex Pipeline', 'other-proj', '/work/other', '2026-01-02T00:00:00.000Z', '2026-01-02T01:00:00.000Z', 'feat/simd', 2, 'codex');
+    INSERT INTO messages(uuid, session_id, type, role, timestamp, text, content_type, is_meta, visibility, model, cwd, source) VALUES
+      ('m0', 's1', 'user', 'user', '2026-01-01T00:00:00.000Z', 'context before hit zero', 'text', 0, 'visible', NULL, '/work/obelisk', 'claude'),
+      ('m1', 's1', 'assistant', 'assistant', '2026-01-01T00:00:01.000Z', 'context before hit one', 'text', 0, 'visible', 'claude-opus', '/work/obelisk', 'claude'),
+      ('m2', 's1', 'user', 'user', '2026-01-01T00:00:02.000Z', 'needlequantum exploded with err-503 inside production pipeline today', 'text', 0, 'visible', NULL, '/work/obelisk/sub', 'claude'),
+      ('m3', 's1', 'assistant', 'assistant', '2026-01-01T00:00:03.000Z', 'context after hit one', 'text', 0, 'visible', 'claude-opus', '/work/obelisk', 'claude'),
+      ('m4', 's1', 'user', 'user', '2026-01-01T00:00:04.000Z', 'inactivequantum hidden unless requested', 'text', 0, 'inactive', NULL, '/work/obelisk', 'claude'),
+      ('m5', 's2', 'assistant', 'assistant', '2026-01-02T00:00:00.000Z', 'codexquantum secondary match', 'text', 0, 'visible', 'gpt-5', '/work/other', 'codex');
+"""
+
+priv fn open_fast_fixture(dir: std.r#test.TempDir, extra: str) -> Db needs { Sqlite, std.sys.Fs } fails { DbError, std.sys.IoError, std.Malformed } {
+    let path = dir.join("fast.sqlite")?
+    let schema = std.sys.Fs.read_text("../../packages/core/src/schema.sql")?
+    write_fixture(path, "PRAGMA journal_mode = WAL; $schema $FAST_SEED $extra")?
+    Db.open(path)?
+}
+
+test "statement cache reuses prepared statements across repeated, nested, float, and evicted queries" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-fast-cache")?
+        defer dir.close_quiet()
+        let db = open_fast_fixture(dir, "")?
+        defer db.close()
+        let misses_before = db_cache_misses(db)
+        let hits_before = db_cache_hits(db)
+        let sql = "SELECT ?1 || ':' || ?2 || ':' || ?3 || ':' || ?4"
+        for i in 0..5u64 {
+            let rows = db.query("concat", sql, [.Text("aa"), .Text("bb"), .Text("cc"), .Text("dd_$i")]) { r => r.text(0) }?
+            assert rows == ["aa:bb:cc:dd_$i"]
+        }
+        assert db_cache_misses(db) == misses_before + 1
+        assert db_cache_hits(db) == hits_before + 4
+        let nested = db.query("outer", sql, [.Text("1"), .Text("2"), .Text("3"), .Text("4")]) { r =>
+            let inner = db.query("inner", sql, [.Text("a"), .Text("b"), .Text("c"), .Text("d")]) { ir => ir.text(0) } ?? []
+            "${r.text(0)}|${inner[0]}"
+        }?
+        assert nested == ["1:2:3:4|a:b:c:d"]
+        let floats = db.query("float", "SELECT ?1 + 0.25", [.Float(2.5)]) { r => r.float(0) }?
+        assert floats == [2.75]
+        for k in 0..80u64 {
+            let vals = db.query("evict", "SELECT ${k} + ?1", [.Int(1)]) { r => r.int(0) }?
+            assert vals == [(k + 1).to_i64()]
+        }
+    }
+}
+
+test "copy_text decodes SSO <=23B strings with zero heap allocs and preserves >23B and >512B strings" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-fast-sso")?
+        defer dir.close_quiet()
+        let path = dir.join("sso.sqlite")?
+        let exact23 = "12345678901234567890123"
+        let over23 = "123456789012345678901234_extra_heap_text"
+        let long_buf = std.bytes.Bytes.with_capacity(1200)
+        for _ in 0..120u64 { long_buf.push_str("0123456789") }
+        let over512 = long_buf.into_str_lossy()
+        write_fixture(path, "CREATE TABLE t(k INT, v TEXT); INSERT INTO t VALUES (1, '$exact23'), (2, '$over23'), (3, '$over512');")?
+        let db = Db.open(path)?
+        defer db.close()
+        let warm = db.query("sso", "SELECT v FROM t WHERE k = 1", []) { r => r.text(0) }?
+        assert warm == [exact23.clone()]
+        let allocs_before = std.perf.heap_allocs()
+        let got_empty = copy_text(0, 0)
+        assert got_empty == ""
+        assert std.perf.heap_allocs() == allocs_before
+        let r1 = db.query("sso", "SELECT v FROM t WHERE k = 1", []) { r =>
+            let a0 = std.perf.heap_allocs()
+            let s = r.text(0)
+            let a1 = std.perf.heap_allocs()
+            (s, a1 - a0)
+        }?
+        assert r1[0].0 == exact23 && r1[0].1 == 0u64
+        let r2 = db.query("mid", "SELECT v FROM t WHERE k = 2", []) { r => r.text(0) }?
+        assert r2 == [over23]
+        let r3 = db.query("big", "SELECT v FROM t WHERE k = 3", []) { r => r.text(0) }?
+        assert r3 == [over512]
+    }
+}
+
+test "catalogue_contains scans ASCII needles with zero per-row heap allocs and handles UTF-8 needles" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-fast-cat")?
+        defer dir.close_quiet()
+        let p_small = dir.join("cat_small.sqlite")?
+        let p_large = dir.join("cat_large.sqlite")?
+        write_fixture(p_small, "CREATE TABLE s(id TEXT, a TEXT, b TEXT, c TEXT); INSERT INTO s VALUES ('1', 'Fix Watcher Fast', 'obelisk', 'main'), ('2', 'Über Café', 'proj', 'dev'), ('3', NULL, NULL, 'FEAT/SIMD-99');")?
+        let seed_large = std.bytes.Bytes.with_capacity(8192)
+        seed_large.push_str("CREATE TABLE s(id TEXT, a TEXT, b TEXT, c TEXT);")
+        for idx in 0..80u64 {
+            seed_large.push_str("INSERT INTO s VALUES ('r$idx', 'Title Number $idx With Extra Words Beyond Twenty Three Bytes', 'project_$idx', 'branch/feature_$idx');")
+        }
+        write_fixture(p_large, seed_large.into_str_lossy())?
+        let db_small = Db.open(p_small)?
+        defer db_small.close()
+        let db_large = Db.open(p_large)?
+        defer db_large.close()
+        let sql = "SELECT id FROM s WHERE catalogue_contains(a, b, c, ?1) = 1 ORDER BY id"
+        assert db_small.query("ascii", sql, [.Text("SIMD-99")]) { r => r.text(0) }? == ["3"]
+        assert db_small.query("utf8", sql, [.Text("über")]) { r => r.text(0) }? == ["2"]
+        let _ = db_small.query("warm", sql, [.Text("zzznomatch")]) { r => r.text(0) }?
+        let _ = db_large.query("warm", sql, [.Text("zzznomatch")]) { r => r.text(0) }?
+        let s0 = std.perf.heap_allocs()
+        let m_small = db_small.query("miss", sql, [.Text("zzznomatch")]) { r => r.text(0) }?
+        let d_small = std.perf.heap_allocs() - s0
+        let l0 = std.perf.heap_allocs()
+        let m_large = db_large.query("miss", sql, [.Text("zzznomatch")]) { r => r.text(0) }?
+        let d_large = std.perf.heap_allocs() - l0
+        assert m_small.is_empty() && m_large.is_empty()
+        assert d_large == d_small
+    }
+}
+
+test "cli_search supports filters, snippet_tokens, context_limit, fallback_or, and invoking nonce" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-fast-search")?
+        defer dir.close_quiet()
+        let now_ms = floor_div_i64(std.sys.Clock.wall().ns, 1000000)
+        let now_iso = iso_millis_utc(now_ms)
+        let stale_iso = iso_millis_utc(now_ms - 3600000)
+        let extra = """
+            INSERT INTO messages(uuid, session_id, type, role, timestamp, text, content_type, is_meta, visibility) VALUES
+              ('m_nonce', 's1', 'assistant', 'assistant', '$now_iso', '', 'tool_use', 0, 'visible'),
+              ('m_stale', 's2', 'user', 'user', '$stale_iso', 'stale-nonce-111', 'text', 0, 'visible'),
+              ('m_noncanon', 's2', 'user', 'user', '2026-01-02T00:00:05Z', 'noncanonquantum hit', 'text', 0, 'visible'),
+              ('m_nullts', 's2', 'user', 'user', NULL, 'nulltsquantum hit', 'text', 0, 'visible');
+            INSERT INTO tool_calls(id, message_uuid, session_id, name, input_json) VALUES
+              ('tc_nonce', 'm_nonce', 's1', 'Bash', '{"cmd":"obelisk --search needlequantum --nonce nonce-xyz-777"}');
+        """
+        let db = open_fast_fixture(dir, extra)?
+        defer db.close()
+
+        assert db.resolve_invoking_session("stale-nonce-111")?.is_none()
+        assert db.resolve_invoking_session("nonce-xyz-777")? == .Some("s1")
+
+        let full_hits = db.cli_search(CliSearchQuery {
+            text: "needlequantum",
+            context_limit: 2,
+            nonce: "nonce-xyz-777",
+        })?
+        assert full_hits.len() == 1
+        assert full_hits[0].uuid == "m2"
+        assert !full_hits[0].is_snippet && full_hits[0].text_length.is_none()
+        assert (full_hits[0].text ?? "").contains("needlequantum exploded")
+        assert full_hits[0].is_invoking
+        assert full_hits[0].rank < 0.0
+        assert full_hits[0].context.len() == 2
+        assert (full_hits[0].context[0].timestamp ?? "") <= (full_hits[0].context[1].timestamp ?? "")
+
+        let no_ctx = db.cli_search(CliSearchQuery {
+            text: "needlequantum",
+            context_limit: 0,
+            snippet_tokens: .Some(4),
+            project_path: "/work/obelisk",
+            cwd: "/work/obelisk/%",
+            source: "claude",
+            after: "2026-01-01T00:00:01.000Z",
+            before: "2026-01-01T00:00:03.000Z",
+        })?
+        assert no_ctx.len() == 1
+        assert no_ctx[0].is_snippet && no_ctx[0].text_length == .Some(68)
+        assert no_ctx[0].context.is_empty()
+
+        let noncanon = db.cli_search(CliSearchQuery { text: "noncanonquantum", context_limit: 3 })?
+        assert noncanon.len() == 1 && !noncanon[0].context.is_empty()
+        assert noncanon[0].context[0].timestamp.is_none()
+
+        let nullts = db.cli_search(CliSearchQuery { text: "nulltsquantum", context_limit: 3 })?
+        assert nullts.len() == 1 && !nullts[0].context.is_empty()
+
+        assert db.cli_search(CliSearchQuery { text: "inactivequantum", include_inactive: false, context_limit: 0 })?.is_empty()
+        assert db.cli_search(CliSearchQuery { text: "inactivequantum", include_inactive: true, context_limit: 0 })?.len() == 1
+        assert db.cli_search(CliSearchQuery { text: "err:503", context_limit: 0 })?.len() == 1
+        assert db.cli_search(CliSearchQuery { text: "needlequantum codexquantum", fallback_or: false, context_limit: 0 })?.is_empty()
+        assert db.cli_search(CliSearchQuery { text: "needlequantum codexquantum", fallback_or: true, context_limit: 0 })?.len() == 2
+    }
+}
+
+test "exec_readonly_sql returns typed cells and rejects multi-statement and write queries" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-fast-sql")?
+        defer dir.close_quiet()
+        let db = open_fast_fixture(dir, "")?
+        defer db.close()
+
+        let table = db.exec_readonly_sql("  WITH cte AS (SELECT 42 AS n, 3.5 AS f, 'hi' AS s, NULL AS z) SELECT n, f, s, z FROM cte /* block */ -- line\n")?
+        assert table.columns == ["n", "f", "s", "z"]
+        assert table.rows.len() == 1
+        assert table.rows[0] == [SqlCell.Int(42), SqlCell.Float(3.5), SqlCell.Text("hi"), SqlCell.Null]
+
+        let multi = try db.exec_readonly_sql("SELECT 1; SELECT 2")
+        assert multi is .Err(.BadText { op }) && op == "sql() accepts exactly one SQL statement per call; split multiple statements into separate sql() calls"
+
+        let unclosed = try db.exec_readonly_sql("SELECT 1; /* unclosed comment")
+        assert unclosed is .Err(.BadText { op }) && op == "sql() accepts exactly one SQL statement per call; split multiple statements into separate sql() calls"
+
+        let write_prefix = try db.exec_readonly_sql("DELETE FROM sessions")
+        assert write_prefix is .Err(.BadText { op }) && op == "sql() only supports read-only SELECT/WITH queries"
+
+        let write_cte = try db.exec_readonly_sql("WITH x(a) AS (SELECT 1) DELETE FROM sessions WHERE id IN (SELECT a FROM x)")
+        assert write_cte is .Err(.BadText { op }) && op == "sql() only supports read-only SELECT/WITH queries"
+    }
+}
+
+test "batched subagents, workflows, and cached memories avoid N+1 and redundant schema queries" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-fast-detail")?
+        defer dir.close_quiet()
+        let extra = """
+            INSERT INTO messages(uuid, session_id, type, timestamp, text, content_type, agent_id, input_tokens, output_tokens) VALUES
+              ('tu1', 's1', 'assistant', '2026-01-01T00:00:05.000Z', '', 'tool_use', NULL, NULL, NULL),
+              ('ag_m1', 's1', 'assistant', '2026-01-01T00:00:06.000Z', 'work', 'text', 'ag1', 50, 25);
+            INSERT INTO tool_calls(id, message_uuid, session_id, name) VALUES ('tc_sa1', 'tu1', 's1', 'Task'), ('tc_wf1', 'tu1', 's1', 'Workflow');
+            INSERT INTO subagents(agent_id, session_id, parent_tool_use_id, total_tokens) VALUES ('ag1', 's1', 'tc_sa1', NULL), ('ag2', 's1', 'tc_sa1', 999);
+            INSERT INTO workflows(run_id, session_id, parent_tool_use_id, workflow_name, status, agent_count) VALUES ('wf1', 's1', 'tc_wf1', 'fanout', 'done', 2);
+            INSERT INTO workflow_agents(agent_id, run_id, session_id, phase, label, state, tokens) VALUES
+              ('wa1', 'wf1', 's1', 'p1', 'worker-1', 'ok', 100),
+              ('wa2', 'wf1', 's1', 'p1', 'worker-2', 'ok', 200);
+            INSERT INTO memories(id, summary, created_at) VALUES ('mem1', 'SIMD Acceleration Notes', '2026-01-01');
+        """
+        let db = open_fast_fixture(dir, extra)?
+        defer db.close()
+        let detail = db.session_detail("s1")?
+        assert detail.workflows.len() == 1 && detail.workflows[0].agents.len() == 2
+        assert db.subagent("ag1")?.unwrap_or(std.Default.default()).total_tokens == .Some(75)
+        assert db.subagent("ag2")?.unwrap_or(std.Default.default()).total_tokens == .Some(999)
+
+        let _ = db.memories(false)?
+        let hits1 = db_cache_hits(db)
+        let misses1 = db_cache_misses(db)
+        let _ = db.memories(false)?
+        assert db_cache_misses(db) == misses1 && db_cache_hits(db) == hits1 + 1
+        let found = db.search_memories("ACCELERATION", false)?
+        assert found.len() == 1 && found[0].id == "mem1"
+    }
+}
+
+test "scan_jsonl_bytes and scan_jsonl_file count lines, roles, and tools across all SIMD block offsets" {
+    provide { std.sys.Host } {
+        let empty = scan_jsonl_bytes([])
+        assert empty == JsonlScanStats { bytes: 0, lines: 0, user_records: 0, assistant_records: 0, tool_records: 0 }
+
+        let dir = std.r#test.TempDir.with_prefix("obelisk-fast-scan")?
+        defer dir.close_quiet()
+        let zero_file = dir.join("empty.jsonl")?
+        std.sys.write_text(zero_file, "")?
+        assert scan_jsonl_file(zero_file)? == empty
+
+        let buf = std.bytes.Bytes.with_capacity(32768)
+        for pad in 0..64u64 {
+            buf.push_byte('{')
+            buf.push_str("\"pad\":\"")
+            for _ in 0..pad { buf.push_byte('x') }
+            buf.push_str("\",\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n")
+            buf.push_byte('{')
+            buf.push_str("\"pad\":\"")
+            for _ in 0..pad { buf.push_byte('y') }
+            buf.push_str("\",\"type\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\"}]}\n")
+        }
+        buf.push_str("{\"role\": \"assistant\", \"tool_calls\": [{\"id\": \"1\"}]}\n")
+        buf.push_str("{\"type\":\"function_call\",\"name\":\"exec\",\"arguments\":\"{}\"}")
+        let sample = buf.into_str_lossy()
+        let sample_bytes: [u8] = sample
+        let alloc0 = std.perf.heap_allocs()
+        let mem_stats = scan_jsonl_bytes(sample_bytes)
+        assert std.perf.heap_allocs() == alloc0
+        assert mem_stats == JsonlScanStats {
+            bytes: sample.len(),
+            lines: 130,
+            user_records: 64,
+            assistant_records: 65,
+            tool_records: 66,
+        }
+
+        let sample_file = dir.join("sample.jsonl")?
+        std.sys.write_text(sample_file, sample)?
+        assert scan_jsonl_file(sample_file)? == mem_stats
+    }
+}
+
+test "task_memory_info reports non-zero live RSS and footprint on macOS" {
+    provide { Sqlite } {
+        let info = task_memory_info()
+        if std.os.target() is .MacOs {
+            assert info.rss_bytes > 0u64 && info.footprint_bytes > 0u64
+        } else {
+            assert info.rss_bytes == 0u64 && info.footprint_bytes == 0u64
+        }
+    }
+}

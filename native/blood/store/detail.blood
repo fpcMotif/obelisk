@@ -153,9 +153,14 @@ priv fn result_of(r: Row) -> ToolResult needs { Sqlite } {
 }
 
 priv fn Db.subagents_where(db: Db, filter: str, id: str) -> Vec<Subagent> needs { Sqlite } fails { DbError } {
-    let rows = db.query(
+    let msg_scope = if filter == "agent_id = ?1" {
+        "agent_id = ?1"
+    } else {
+        "agent_id IN (SELECT agent_id FROM subagents WHERE ($filter) AND total_tokens IS NULL)"
+    }
+    db.query(
         "read subagents",
-        "SELECT agent_id, COALESCE(parent_tool_use_id, ''), agent_type, description, duration_ms, total_tokens FROM subagents WHERE $filter ORDER BY rowid",
+        "SELECT sa.agent_id, COALESCE(sa.parent_tool_use_id, ''), sa.agent_type, sa.description, sa.duration_ms, COALESCE(sa.total_tokens, dt.derived_tokens) FROM subagents sa LEFT JOIN (SELECT agent_id, SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) AS derived_tokens FROM messages WHERE $msg_scope AND (input_tokens IS NOT NULL OR output_tokens IS NOT NULL) GROUP BY agent_id) dt ON dt.agent_id = sa.agent_id WHERE sa.$filter ORDER BY sa.rowid",
         [.Text(id.clone())],
     ) { r =>
         Subagent {
@@ -167,24 +172,14 @@ priv fn Db.subagents_where(db: Db, filter: str, id: str) -> Vec<Subagent> needs 
             total_tokens: r.int_opt(5),
         }
     }?
-    for i in 0..rows.len() {
-        if rows[i].total_tokens.is_none() {
-            let sums = db.query(
-                "sum subagent tokens",
-                "SELECT SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) FROM messages WHERE agent_id = ?1 AND (input_tokens IS NOT NULL OR output_tokens IS NOT NULL)",
-                [.Text(rows[i].agent_id.clone())],
-            ) { r => r.int_opt(0) }?
-            rows[i].total_tokens = sums[0]
-        }
-    }
-    rows
 }
 
 priv fn Db.workflows_where(db: Db, filter: str, id: str) -> Vec<Workflow> needs { Sqlite } fails { DbError } {
+    let binds: Vec<Bind> = [.Text(id.clone())]
     let rows = db.query(
         "read workflows",
         "SELECT run_id, parent_tool_use_id, workflow_name, status, duration_ms, total_tokens, COALESCE(agent_count, 0) FROM workflows WHERE $filter ORDER BY rowid",
-        [.Text(id.clone())],
+        binds,
     ) { r =>
         Workflow {
             run_id: r.text(0),
@@ -197,21 +192,31 @@ priv fn Db.workflows_where(db: Db, filter: str, id: str) -> Vec<Workflow> needs 
             agents: [],
         }
     }?
-    for i in 0..rows.len() {
-        rows[i].agents = db.query(
-            "read workflow agents",
-            "SELECT agent_id, phase, label, state, tokens, duration_ms FROM workflow_agents WHERE run_id = ?1 ORDER BY rowid",
-            [.Text(rows[i].run_id.clone())],
-        ) { r =>
+    if rows.is_empty() { return rows }
+    let by_run: Map<str, u64> = Map.new()
+    for i in 0..rows.len() { by_run.insert(rows[i].run_id.clone(), i) }
+    let agents = db.query(
+        "read workflow agents",
+        "SELECT COALESCE(run_id, ''), agent_id, phase, label, state, tokens, duration_ms FROM workflow_agents WHERE run_id IN (SELECT run_id FROM workflows WHERE $filter) ORDER BY rowid",
+        binds,
+    ) { r =>
+        (
+            r.text(0),
             WorkflowAgent {
-                agent_id: r.text(0),
-                phase: r.text_opt(1),
-                label: r.text_opt(2),
-                state: r.text_opt(3),
-                tokens: r.int_opt(4),
-                duration_ms: r.int_opt(5),
-            }
-        }?
+                agent_id: r.text(1),
+                phase: r.text_opt(2),
+                label: r.text_opt(3),
+                state: r.text_opt(4),
+                tokens: r.int_opt(5),
+                duration_ms: r.int_opt(6),
+            },
+        )
+    }?
+    for pair in move agents {
+        let (run_id, agent) = move pair
+        if by_run.lookup(run_id) is .Some(idx) {
+            rows[idx].agents.push(agent)
+        }
     }
     rows
 }
