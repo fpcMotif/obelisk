@@ -48,11 +48,29 @@ pub fn timeline_items(messages: Vec<obelisk.store.Message>) -> Vec<Item> {
     out
 }
 
-fn first_line(text: str) -> str {
-    let t = text.trim()
+priv fn first_line(text: str) -> str {
+    let t = text.trim_view()
     let end = t.find("\n") ?? t.len()
-    let line = t[0..end].clone()
-    head_of(line, 160)
+    let b: [u8] = t
+    if end <= 160 { return t[0..end].clone() }
+    let seen: u64 = 0
+    for i in 0..end {
+        if (b[i] & 0xc0) != 0x80 {
+            if seen == 160 { return t[0..i].clone() }
+            seen += 1
+        }
+    }
+    t[0..end].clone()
+}
+
+priv fn thinking_line_count(body: str) -> u64 {
+    let trimmed = body.trim_view()
+    let b: [u8] = trimmed
+    let lines: u64 = 1
+    for i in 0..b.len() {
+        if b[i] == '\n' { lines += 1 }
+    }
+    lines
 }
 
 priv fn Timeline.toggle_row(t: Timeline, base: Row, key: str, lead: str, text: str, note: str) -> Row {
@@ -72,7 +90,7 @@ priv fn Timeline.push_disclosure(t: Timeline, mut out: Vec<Row>, base: Row, key:
 }
 
 priv fn Timeline.push_thinking(t: Timeline, mut out: Vec<Row>, base: Row, item: Item, body: str) {
-    let lines = body.trim().split("\n").len()
+    let lines = thinking_line_count(body)
     t.push_disclosure(mut out, base, "think:${item.key}", "Thinking", first_line(body), if lines == 1 { "" } else { "$lines lines" }, body)
 }
 

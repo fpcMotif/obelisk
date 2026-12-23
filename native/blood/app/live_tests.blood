@@ -148,3 +148,142 @@ test "the app follows an index that appears, disappears and comes back" {
         }
     }
 }
+
+priv fn send_live(mut s: State, mut live: LiveDb, msg: Msg) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update_with_db(mut s, mut live, msg.clone(), mut cmds)
+}
+
+test "a persistent connection stays warm across scroll, search, tabs and WAL updates" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_many(path)?
+        let live = LiveDb.empty()
+        defer live.close()
+        let s = State { db_path: path.clone() }
+        send_live(mut s, mut live, .Start)
+        let first_inode = live_db_inode(live)
+        assert s.ready && live_db_is_open(live) && first_inode > 0 && s.page.total == 1000
+        send_live(mut s, mut live, .Scroll { dy: ROW_H * 400.0, view: 620.0 })
+        assert live_db_inode(live) == first_inode && s.row(405) is .Some(r) && r.id == "s405"
+        send_live(mut s, mut live, .Typed("needle"))
+        send_live(mut s, mut live, .Search(1))
+        assert live_db_inode(live) == first_inode && s.page.total == 1 && s.hits.len() == 1
+        send_live(mut s, mut live, .Pick(0))
+        send_live(mut s, mut live, .Tab(.Memories))
+        send_live(mut s, mut live, .Tab(.Settings))
+        send_live(mut s, mut live, .Tab(.Sessions))
+        send_live(mut s, mut live, .Typed(""))
+        send_live(mut s, mut live, .Search(2))
+        assert live_db_is_open(live) && live_db_inode(live) == first_inode && s.page.total == 1000
+        obelisk.store.write_fixture(path, NEWER)?
+        send_live(mut s, mut live, .Refresh)
+        assert live_db_is_open(live) && live_db_inode(live) == first_inode && s.page.total == 1002
+        std.sys.Fs.remove(path)?
+        let cold = State { db_path: path.clone() }
+        send(mut cold, .Start)
+        assert !cold.ready
+        send_live(mut s, mut live, .Scroll { dy: ROW_H * 500.0, view: 620.0 })
+        assert s.ready && live_db_is_open(live) && s.row(510) is .Some(_)
+        for end in ["-wal", "-shm"] { let _ = try std.sys.Fs.remove_tree("$path$end") }
+        send_live(mut s, mut live, .Refresh)
+        assert !s.ready && !live_db_is_open(live) && live_db_inode(live) == 0
+    }
+}
+
+test "an atomically replaced database reopens on its new inode and recovers after errors" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_many(path)?
+        let live = LiveDb.empty()
+        defer live.close()
+        let s = State { db_path: path.clone() }
+        send_live(mut s, mut live, .Start)
+        let old_inode = live_db_inode(live)
+        assert s.ready && old_inode > 0 && s.page.total == 1000
+        let replacement = dir.join("replacement.sqlite")?
+        let schema = std.sys.Fs.read_text("../../packages/core/src/schema.sql")?
+        obelisk.store.write_fixture(replacement, "$schema $RICH")?
+        for end in ["-wal", "-shm"] {
+            let _ = try std.sys.Fs.remove_tree("$path$end")
+            let _ = try std.sys.Fs.remove_tree("$replacement$end")
+        }
+        std.sys.Fs.rename(replacement, path)?
+        send_live(mut s, mut live, .Refresh)
+        let new_inode = live_db_inode(live)
+        assert s.ready && live_db_is_open(live) && new_inode > 0 && new_inode != old_inode
+        assert s.page.total == 2 && s.row(0) is .Some(top) && top.id == "r1"
+        let broken = dir.join("broken.sqlite")?
+        std.sys.write_text(broken, "not a sqlite file")?
+        s.db_path = broken
+        send_live(mut s, mut live, .Reload)
+        assert !live_db_is_open(live) && !s.error.is_empty()
+        s.db_path = path
+        send_live(mut s, mut live, .Reload)
+        assert s.ready && live_db_is_open(live) && s.page.total == 2
+    }
+}
+
+test "viewer CLI flags ignore LaunchServices args and emit deterministic diagnostics and measure JSON" {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        assert parse_cli_args(["-psn_0_4242"]) == .Ok(CliArgs { mode: .Gui, db_path: .None })
+        assert parse_cli_args(["-psn_0_99", "-ApplePersistenceIgnoreState", "YES", "--measure", "--db", "/tmp/a.sqlite"]) == .Ok(CliArgs { mode: .Measure, db_path: .Some("/tmp/a.sqlite") })
+        assert parse_cli_args(["--check-db", "--db=/tmp/b.sqlite"]) == .Ok(CliArgs { mode: .Diagnostics, db_path: .Some("/tmp/b.sqlite") })
+        assert parse_cli_args(["--diagnostics"]) == .Ok(CliArgs { mode: .Diagnostics, db_path: .None })
+        assert parse_cli_args(["-v"]) == .Ok(CliArgs { mode: .Version, db_path: .None })
+        assert parse_cli_args(["--help"]) == .Ok(CliArgs { mode: .Help, db_path: .None })
+        assert parse_cli_args(["--db"]).is_err() && parse_cli_args(["--db="]).is_err() && parse_cli_args(["--unknown"]).is_err()
+
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let missing_paths = obelisk.store.resolve_paths(dir.path(), obelisk.store.PathEnv { obelisk_home: dir.path() }, false)?
+        let missing_info = load_diagnostics(missing_paths)
+        let missing_json = diagnostics_info_json(missing_info)
+        assert missing_json == diagnostics_info_json(missing_info)
+        let missing_bytes: [u8] = missing_json
+        let missing_doc = std.json.Cursor.new(missing_bytes)
+        assert !missing_doc.bool_or("db_exists", true)? && missing_doc.u64_or("db_bytes", 9)? == 0
+        assert missing_doc.field("paths")?.str_or("db_path", "")? == missing_paths.db_path
+
+        let missing_measure = collect_measure(missing_paths)
+        assert !missing_measure.db_initialized && missing_measure.session_count == 0 && missing_measure.memory_count == 0
+
+        let db_path = write_memories(dir)?
+        let live_paths = missing_paths.clone()
+        live_paths.db_path = db_path.clone()
+        let info = load_diagnostics(live_paths)
+        let diag_json = diagnostics_info_json(info)
+        assert diag_json == diagnostics_info_json(info)
+        let diag_bytes: [u8] = diag_json
+        let diag_doc = std.json.Cursor.new(diag_bytes)
+        assert diag_doc.bool_or("db_exists", false)? && diag_doc.u64_or("db_bytes", 0)? > 0
+        assert diag_doc.i64_or("page_size_bytes", 0)? > 0
+        assert diag_doc.field("pragmas")?.bool_or("read_only", false)?
+        assert diag_doc.field("stats")?.u64_or("total_sessions", 0)? == 2
+        assert diag_doc.field("stats")?.u64_or("active_memories", 0)? == 3
+
+        let report = collect_measure(live_paths)
+        let report_json = measure_report_json(report)
+        assert report_json == measure_report_json(report)
+        let report_bytes: [u8] = report_json
+        let doc = std.json.Cursor.new(report_bytes)
+        assert doc.bool_or("dbInitialized", false)?
+        assert doc.str_or("dbPath", "")? == db_path
+        assert doc.str_or("platform", "")? == host_platform()
+        assert doc.u64_or("sessionCount", 0)? == 2
+        assert doc.u64_or("memoryCount", 0)? == 3
+        assert doc.f64_or("dbOpenMs", 0.0)? >= 0.001
+        assert doc.f64_or("initialQueryMs", 0.0)? >= 0.001
+        assert doc.f64_or("loomCompileMs", -1.0)? == 0.0
+        assert doc.f64_or("firstFrameMs", -1.0)? == 0.0
+        assert doc.f64_or("launchToFirstFrameMs", 0.0)? >= 0.001
+        assert doc.u64_or("residentMemoryBytes", 0)? > 0
+        assert doc.f64_or("residentMemoryMB", 0.0)? > 0.0
+        assert doc.u64_or("footprintBytes", 0)? > 0
+        assert doc.f64_or("footprintMB", 0.0)? > 0.0
+    }
+}

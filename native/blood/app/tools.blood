@@ -6,9 +6,11 @@ const VALUE_LIMIT: u64 = 120
 const OUTPUT_CAP: u64 = 10000
 
 pub fn head_of(s: str, n: u64) -> str {
+    let bytes: [u8] = s
+    if bytes.len() <= n { return s.clone() }
     let seen: u64 = 0
-    for i in 0..s.len() {
-        if s.is_char_boundary(i) {
+    for i in 0..bytes.len() {
+        if (bytes[i] & 0xc0) != 0x80 {
             if seen == n { return s[0..i].clone() }
             seen += 1
         }
@@ -17,8 +19,9 @@ pub fn head_of(s: str, n: u64) -> str {
 }
 
 priv fn char_count(s: str) -> u64 {
+    let bytes: [u8] = s
     let n: u64 = 0
-    for i in 0..s.len() { if s.is_char_boundary(i) { n += 1 } }
+    for i in 0..bytes.len() { if (bytes[i] & 0xc0) != 0x80 { n += 1 } }
     n
 }
 
@@ -58,7 +61,7 @@ priv fn json_field(raw: [u8], keys: Vec<str>) -> str {
 }
 
 priv fn preview_of(raw: str) -> str fails { std.json.Bad } {
-    let bytes = std.bytes.of_str(raw)
+    let bytes: [u8] = raw
     let doc = json_doc(bytes)?
     let kind = doc.kind()?
     if kind is .Str { return head_of(doc.as_str()?, 90) }
@@ -114,11 +117,12 @@ pub fn diff_rows(old: str, new: str, base: Row) -> Vec<Row> {
 }
 
 priv fn number_len(line: str) -> u64 {
+    let bytes: [u8] = line
     let at: u64 = 0
-    while at < line.len() && line.byte(at) == ' ' { at += 1 }
+    while at < bytes.len() && bytes[at] == ' ' { at += 1 }
     let digits = at
-    while at < line.len() && line.byte(at) >= '0' && line.byte(at) <= '9' { at += 1 }
-    if at > digits && at < line.len() && line.byte(at) == '\t' { at } else { 0 }
+    while at < bytes.len() && bytes[at] >= '0' && bytes[at] <= '9' { at += 1 }
+    if at > digits && at < bytes.len() && bytes[at] == '\t' { at } else { 0 }
 }
 
 pub fn file_rows(text: str, strip: bool, base: Row) -> Vec<Row> {
@@ -140,10 +144,11 @@ pub fn file_rows(text: str, strip: bool, base: Row) -> Vec<Row> {
 }
 
 priv fn hex4(s: str, at: u64) -> Option<u32> {
-    if at + 4 > s.len() { return .None }
+    let bytes: [u8] = s
+    if at + 4 > bytes.len() { return .None }
     let n: u32 = 0
     for i in at..at + 4 {
-        let b = s.byte(i)
+        let b = bytes[i]
         let d: u32 = if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { return .None }
         n = n * 16 + d
     }
@@ -154,26 +159,29 @@ priv fn hex4(s: str, at: u64) -> Option<u32> {
 pub struct Prefix { pub text: str, pub next: u64, pub complete: bool }
 
 pub fn json_string_prefix(s: str, start: u64) -> Prefix {
+    let bytes: [u8] = s
+    let len = bytes.len()
     let out = ""
     let at = start
-    while at < s.len() {
-        let b = s.byte(at)
+    while at < len {
+        let b = bytes[at]
         if b == '"' { return Prefix { text: out, next: at + 1, complete: true } }
         if b != '\\' {
             let end = at + 1
-            while end < s.len() && !s.is_char_boundary(end) { end += 1 }
-            out.push(s[at..end])
+            while end < len && bytes[end] != '"' && bytes[end] != '\\' { end += 1 }
+            let run: view str = s[at..end]
+            out.push(run)
             at = end
             continue
         }
-        if at + 1 >= s.len() { return Prefix { text: out, next: s.len(), complete: false } }
-        let e = s.byte(at + 1)
+        if at + 1 >= len { return Prefix { text: out, next: len, complete: false } }
+        let e = bytes[at + 1]
         at += 2
         if e == 'n' { out.push("\n") } else if e == 'r' { out.push("\r") } else if e == 't' { out.push("\t") } else if e == 'b' || e == 'f' { out.push(" ") } else if e == 'u' {
             if hex4(s, at) is .Some(hi) {
                 at += 4
                 let code = hi
-                if hi >= 0xd800 && hi < 0xdc00 && at + 6 <= s.len() && s[at..].starts_with("\\u") && hex4(s, at + 2) is .Some(lo) && lo >= 0xdc00 && lo < 0xe000 {
+                if hi >= 0xd800 && hi < 0xdc00 && at + 6 <= len && bytes[at] == '\\' && bytes[at + 1] == 'u' && hex4(s, at + 2) is .Some(lo) && lo >= 0xdc00 && lo < 0xe000 {
                     code = 0x10000 + (hi - 0xd800) * 1024 + (lo - 0xdc00)
                     at += 6
                 }
@@ -181,8 +189,9 @@ pub fn json_string_prefix(s: str, start: u64) -> Prefix {
             }
         } else {
             let from = at - 1
-            while at < s.len() && !s.is_char_boundary(at) { at += 1 }
-            out.push(s[from..at])
+            while at < len && (bytes[at] & 0xc0) == 0x80 { at += 1 }
+            let esc: view str = s[from..at]
+            out.push(esc)
         }
     }
     Prefix { text: out, next: at, complete: false }
@@ -192,7 +201,7 @@ pub fn json_string_prefix(s: str, start: u64) -> Prefix {
 pub struct CodeResult { pub status: str, pub cell: str, pub blocks: Vec<str>, pub truncated: bool, pub others: bool }
 
 priv fn input_texts(raw: str, mut texts: Vec<str>) -> u64 fails { std.json.Bad } {
-    let bytes = std.bytes.of_str(raw)
+    let bytes: [u8] = raw
     let doc = json_doc(bytes)?
     let count: u64 = 0
     if !(doc.kind()? is .Array) { return 0 }
@@ -291,7 +300,7 @@ priv fn push_output(mut out: Vec<Row>, base: Row, output: str, failed: bool, all
 }
 
 priv fn push_fields(mut out: Vec<Row>, raw: str, base: Row, all: bool) -> u64 fails { std.json.Bad } {
-    let bytes = std.bytes.of_str(raw)
+    let bytes: [u8] = raw
     let doc = json_doc(bytes)?
     let extra: u64 = 0
     if !(doc.kind()? is .Object) {
@@ -313,7 +322,7 @@ priv fn push_fields(mut out: Vec<Row>, raw: str, base: Row, all: bool) -> u64 fa
 }
 
 pub fn tool_rows(call: obelisk.store.ToolCall, base: Row, all: bool, mut out: Vec<Row>) -> u64 {
-    let input = std.bytes.of_str(call.input_json)
+    let input: [u8] = call.input_json
     let output = if call.result is .Some(r) { r.content.clone() } else { "" }
     let failed = if call.result is .Some(r) { r.is_error } else { false }
     let path = json_field(input, ["file_path", "path", "TargetFile", "AbsolutePath"])
@@ -384,7 +393,8 @@ pub fn tool_rows(call: obelisk.store.ToolCall, base: Row, all: bool, mut out: Ve
         }
         _ => {
             let extra: u64 = 0
-            if !call.input_json.trim().is_empty() && call.input_json.trim() != "{}" {
+            let trimmed_input = call.input_json.trim_view()
+            if !trimmed_input.is_empty() && trimmed_input != "{}" {
                 out.push(label(base, "Input", ""))
                 let mark = out.len()
                 let done = try push_fields(mut out, call.input_json, base, all)

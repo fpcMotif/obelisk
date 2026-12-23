@@ -30,20 +30,25 @@ const CHUNK_BYTES: u64 = 4000
 const GUESS_COLUMNS: u64 = 95
 
 pub fn Row.make(base: Row, kind: RowKind, text: str) -> Row {
-    let row = Row { kind, item: base.item, card: base.card, inset: base.inset, tone: base.tone, text: text.replace("\t", "    ") }
+    let clean = if text.contains("\t") { text.replace("\t", "    ") } else { text.clone() }
+    let row = Row { kind, item: base.item, card: base.card, inset: base.inset, tone: base.tone, text: move clean }
     row.h = row.guess()
     row
 }
 
 priv fn Row.guess(r: Row) -> f32 {
-    let lines: u64 = 1 + r.text.len() / GUESS_COLUMNS
-    for i in 0..r.text.len() { if r.text.byte(i) == '\n' { lines += 1 } }
     match r.kind {
-        .Gap => 12.0
-        .Foot => 8.0
-        .Rule => 13.0
-        .Head => 34.0
-        .Toggle => 30.0
+        .Gap => { return 12.0 }
+        .Foot => { return 8.0 }
+        .Rule => { return 13.0 }
+        .Head => { return 34.0 }
+        .Toggle => { return 30.0 }
+        _ => {}
+    }
+    let b: [u8] = r.text
+    let lines: u64 = 1 + b.len() / GUESS_COLUMNS
+    for i in 0..b.len() { if b[i] == '\n' { lines += 1 } }
+    match r.kind {
         .Line => lines.to_f32() * 17.0
         .Code => lines.to_f32() * 17.0 + 8.0
         _ => lines.to_f32() * 19.0 + 8.0
@@ -51,12 +56,14 @@ priv fn Row.guess(r: Row) -> f32 {
 }
 
 pub fn chunks(text: str, max_lines: u64, max_bytes: u64) -> Vec<str> {
+    let b: [u8] = text
+    let len = b.len()
     let out: Vec<str> = []
     let from: u64 = 0
     let at: u64 = 0
     let lines: u64 = 0
-    while at < text.len() {
-        let ends = text.byte(at) == '\n'
+    while at < len {
+        let ends = b[at] == '\n'
         at += 1
         if ends { lines += 1 }
         if lines == max_lines {
@@ -73,7 +80,7 @@ pub fn chunks(text: str, max_lines: u64, max_bytes: u64) -> Vec<str> {
             }
         }
     }
-    if from < text.len() || out.is_empty() { out.push(text[from..].clone()) }
+    if from < len || out.is_empty() { out.push(text[from..].clone()) }
     out
 }
 
@@ -98,16 +105,18 @@ priv fn flush(mut out: Vec<Row>, base: Row, kind: RowKind, mut lines: Vec<str>) 
 }
 
 priv fn heading_level(t: str) -> u8 {
+    let b: [u8] = t
     let n: u64 = 0
-    while n < t.len() && t.byte(n) == '#' { n += 1 }
-    if n >= 1 && n <= 6 && n < t.len() && t.byte(n) == ' ' { n.to_u8() } else { 0 }
+    while n < b.len() && b[n] == '#' { n += 1 }
+    if n >= 1 && n <= 6 && n < b.len() && b[n] == ' ' { n.to_u8() } else { 0 }
 }
 
 priv fn marker_len(t: str) -> u64 {
-    if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") { return 2 }
+    let b: [u8] = t
+    if b.len() >= 2 && (b[0] == '-' || b[0] == '*' || b[0] == '+') && b[1] == ' ' { return 2 }
     let n: u64 = 0
-    while n < t.len() && t.byte(n) >= '0' && t.byte(n) <= '9' { n += 1 }
-    if n > 0 && n < 10 && t[n..].starts_with(". ") { n + 2 } else { 0 }
+    while n < b.len() && b[n] >= '0' && b[n] <= '9' { n += 1 }
+    if n > 0 && n < 10 && n + 1 < b.len() && b[n] == '.' && b[n + 1] == ' ' { n + 2 } else { 0 }
 }
 
 pub fn markdown_rows(raw: str, base: Row, mut out: Vec<Row>) {

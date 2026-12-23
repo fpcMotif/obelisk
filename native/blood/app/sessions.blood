@@ -101,9 +101,14 @@ priv fn State.load_window(mut s: State, db: obelisk.store.Db, offset: u64) needs
     s.first = offset
 }
 
-fn clock_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }
+priv fn clock_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }
 
 priv fn State.load_hits(mut s: State, db: obelisk.store.Db) needs { obelisk.store.Sqlite, std.sys.Clock } fails { obelisk.store.DbError } {
+    if s.text.trim_view().is_empty() {
+        s.hits.clear()
+        s.search_ms = 0
+        return
+    }
     let from = clock_ms()
     s.hits = db.search(obelisk.store.SearchQuery { text: s.text.clone(), source: s.source.clone(), project: s.project.clone(), limit: HIT_LIMIT })?
     s.search_ms = clock_ms() - from
@@ -253,8 +258,8 @@ priv fn State.apply(mut s: State, db: obelisk.store.Db, msg: Msg) needs { obelis
             s.load_facets(db)?
             s.load_list(db)?
         }
-        .Reload | .Refresh => {
-            let all = msg is .Reload
+        .Reload | .Refresh | .Config(.Tick) => {
+            let all = !(msg is .Refresh)
             s.load_facets(db)?
             s.reload_list(db, all)?
             s.reload_trail(db, all)?
@@ -281,11 +286,88 @@ priv fn State.apply(mut s: State, db: obelisk.store.Db, msg: Msg) needs { obelis
     }
 }
 
-priv fn State.open_and_apply(mut s: State, msg: Msg) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock } {
-    let done = try {
-        let db = obelisk.store.Db.open(s.db_path)?
-        defer db.close()
-        s.apply(db, msg)?
+pub linear struct LiveDb {
+    priv db: Option<obelisk.store.Db>,
+    priv path: str,
+    priv inode: u64,
+}
+
+pub fn LiveDb.empty() -> LiveDb {
+    LiveDb { db: .None, path: "", inode: 0 }
+}
+
+pub fn LiveDb.close(move live: LiveDb) needs { obelisk.store.Sqlite } {
+    let LiveDb { db, path: _, inode: _ } = move live
+    match move db {
+        .Some(conn) => { conn.close() }
+        .None => {}
+    }
+}
+
+priv fn file_inode(path: str) -> u64 needs { std.sys.Fs } {
+    let read = try {
+        let real = std.sys.Fs.resolve(path)?
+        std.sys.Fs.stat(real)?
+    }
+    match read {
+        .Ok(st) => st.inode
+        .Err(_) => 0
+    }
+}
+
+priv fn live_db_drop(mut live: LiveDb) needs { obelisk.store.Sqlite } {
+    let taken = std.mem.replace(mut live.db, .None)
+    match move taken {
+        .Some(conn) => { conn.close() }
+        .None => {}
+    }
+    live.path = ""
+    live.inode = 0
+}
+
+priv fn live_db_inode(live: LiveDb) -> u64 { live.inode }
+
+priv fn live_db_is_open(live: LiveDb) -> bool { live.db.is_some() }
+
+priv fn live_db_prime(mut live: LiveDb, path: str) -> Result<(), obelisk.store.DbError> needs { obelisk.store.Sqlite, std.sys.Fs } {
+    if live.db.is_some() && live.path == path {
+        let ino = file_inode(path)
+        if ino != 0 && ino == live.inode { return .Ok(()) }
+    }
+    live_db_drop(mut live)
+    let opened = try obelisk.store.Db.open(path)
+    match move opened {
+        .Ok(conn) => {
+            live.inode = file_inode(path)
+            live.path = path.clone()
+            let prev = std.mem.replace(mut live.db, .Some(move conn))
+            if move prev is .Some(old) { old.close() }
+            .Ok(())
+        }
+        .Err(e) => .Err(move e)
+    }
+}
+
+priv fn State.record_db_error(mut s: State, e: obelisk.store.DbError) {
+    if e is .NotFound { .. } { s.ready = false }
+    s.error = e.message()
+    s.stamp = ""
+}
+
+priv fn State.apply_with_db(mut s: State, mut live: LiveDb, msg: Msg) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock } {
+    let check_file = live.db.is_none() || live.path != s.db_path || (msg is .Start | .Reload | .Refresh | .Config(.Tick))
+    if check_file {
+        match live_db_prime(mut live, s.db_path) {
+            .Ok(_) => {}
+            .Err(e) => {
+                s.record_db_error(e)
+                return
+            }
+        }
+    }
+    let done = match live.db {
+        .Some(conn) => try s.apply(conn, msg)
+        .None => { return }
     }
     match done {
         .Ok(_) => {
@@ -293,9 +375,8 @@ priv fn State.open_and_apply(mut s: State, msg: Msg) needs { obelisk.store.Sqlit
             s.error = ""
         }
         .Err(e) => {
-            if e is .NotFound { .. } { s.ready = false }
-            s.error = e.message()
-            s.stamp = ""
+            live_db_drop(mut live)
+            s.record_db_error(e)
         }
     }
 }
@@ -318,7 +399,8 @@ priv fn State.show_file(mut s: State, path: str) needs { ui.desktop.Host } {
     if shown.is_err() { s.notice = "Finder could not show $path." }
 }
 
-priv fn State.configure(mut s: State, msg: ConfigMsg, mut cmds: ui.Cmds<Msg>) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+priv fn State.configure(mut s: State, msg: ConfigMsg, mut cmds: ui.Cmds<Msg>) -> bool needs { std.sys.Fs, ui.desktop.Host } {
+    let reload = false
     match msg {
         .Show(path) => { s.show_file(path) }
         .Protect => {
@@ -326,7 +408,7 @@ priv fn State.configure(mut s: State, msg: ConfigMsg, mut cmds: ui.Cmds<Msg>) ne
             s.notice = if made is .Ok(path) { "Created $path." } else { "Obelisk could not create ${s.config.marker}." }
         }
         .Build => {
-            if s.config.building { return }
+            if s.config.building { return false }
             s.config.building = true
             s.config.asked = true
             s.config.started = s.now
@@ -334,19 +416,21 @@ priv fn State.configure(mut s: State, msg: ConfigMsg, mut cmds: ui.Cmds<Msg>) ne
             cmds.after(std.time.millis(BUILD_TICK_MS), Msg.Config(.Tick))
         }
         .Tick => {
-            if !s.config.building { return }
-            if s.config.result is .Some(_) {
+            if !s.config.building { return false }
+            if s.config.result.is_some() {
                 s.config.building = false
-                s.open_and_apply(.Reload)
+                s.stamp = obelisk.store.index_stamp(s.db_path)
+                reload = true
             } else {
                 cmds.after(std.time.millis(BUILD_TICK_MS), Msg.Config(.Tick))
             }
         }
     }
     s.config.look(s.paths)
+    reload
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+pub fn update_with_db(mut s: State, mut live: LiveDb, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
     s.now = std.sys.Clock.wall().ns / 1000000000
     if !(msg is .Config(.Tick) | .Changed | .Refresh) { s.notice = "" }
     let load = true
@@ -439,8 +523,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { obeli
             load = s.memories.update(m, mut cmds)
         }
         .Config(c) => {
-            s.configure(c, mut cmds)
-            load = false
+            load = s.configure(c, mut cmds)
         }
         .ToggleHits => {
             s.hits_open = !s.hits_open
@@ -449,7 +532,13 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { obeli
         _ => {}
     }
     let from = clock_ms()
-    if load { s.open_and_apply(msg) }
+    if load { s.apply_with_db(mut live, msg) }
     if load && msg is .Refresh { s.rest_ms = std.num.clamp((clock_ms() - from) * 10, REST_MS, LONGEST_REST_MS) }
     if msg is .Move { .. } { s.pick_cursor() }
+}
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    let live = LiveDb.empty()
+    defer live.close()
+    update_with_db(mut s, mut live, move msg, mut cmds)
 }

@@ -3,11 +3,12 @@ namespace obelisk.app
 const DAY: i64 = 86400
 
 priv fn all_digits(s: str) -> bool {
-    for i in 0..s.len() {
-        let b = s.byte(i)
-        if b < '0' || b > '9' { return false }
+    let b: [u8] = s
+    for i in 0..b.len() {
+        let c = b[i]
+        if c < '0' || c > '9' { return false }
     }
-    !s.is_empty()
+    !b.is_empty()
 }
 
 pub fn epoch_seconds(raw: str) -> Option<i64> {
@@ -110,16 +111,49 @@ pub fn snippet_line(snippet: str, width: u64) -> Vec<Segment> {
     out
 }
 
-pub fn snippet_segments(snippet: str) -> Vec<Segment> {
-    let rest = snippet.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+priv fn clean_snippet(snippet: str) -> Option<str> {
+    let raw: [u8] = snippet
+    let dirty = for i in 0..raw.len() {
+        let c = raw[i]
+        if c == '\n' || c == '\r' || c == '\t' { break true }
+    } else {
+        false
+    }
+    if !dirty { return .None }
+    let buf = std.bytes.Bytes.with_capacity(raw.len())
+    let from: u64 = 0
+    for i in 0..raw.len() {
+        let c = raw[i]
+        if c == '\n' || c == '\r' || c == '\t' {
+            if i > from { buf.push_bytes(raw[from..i]) }
+            buf.push_byte(' ')
+            from = i + 1
+        }
+    }
+    if from < raw.len() { buf.push_bytes(raw[from..raw.len()]) }
+    .Some(buf.to_str() ?? "")
+}
+
+priv fn scan_snippet_segments(rest: str) -> Vec<Segment> {
+    let len = rest.len()
     let out: Vec<Segment> = []
     let hit = false
-    while !rest.is_empty() {
+    let at: u64 = 0
+    while at < len {
         let mark = if hit { "»" } else { "«" }
-        let at = rest.find(mark) ?? rest.len()
-        if at > 0 { out.push(Segment { text: rest[0..at].clone(), hit }) }
-        rest = if at < rest.len() { rest[at + mark.len()..].clone() } else { "" }
+        let next = rest.find_from(mark, at) ?? len
+        if next > at {
+            out.push(Segment { text: rest[at..next].clone(), hit })
+        }
+        at = if next < len { next + mark.len() } else { len }
         hit = !hit
     }
     out
+}
+
+pub fn snippet_segments(snippet: str) -> Vec<Segment> {
+    match clean_snippet(snippet) {
+        .Some(clean) => scan_snippet_segments(clean)
+        .None => scan_snippet_segments(snippet)
+    }
 }

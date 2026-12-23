@@ -1,6 +1,313 @@
 namespace obelisk.app
 
-priv fn show(mut state: State, mut watch: obelisk.store.IndexWatch) -> u8 needs { obelisk.store.Sqlite, std.os.KqueueSys, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+const APP_VERSION: str = "0.2.0"
+
+const APP_USAGE: str = """
+Usage: obelisk [options]
+
+Native read-only viewer for Obelisk SQLite indexes.
+
+Options:
+  --db <path>                Open an explicit obelisk.sqlite file
+  --diagnostics, --check-db  Print resolved paths, pragmas, and index stats as JSON
+  --measure                  Measure cold DB open, initial state query, and memory as JSON
+  -v, --version              Print version and exit
+  -h, --help                 Show this help message and exit
+"""
+
+@derive(Copy, Eq, Show)
+priv enum CliMode { Gui, Version, Help, Diagnostics, Measure }
+
+@derive(Eq, Show)
+priv struct CliArgs {
+    mode: CliMode = .Gui,
+    db_path: Option<str> = .None,
+}
+
+@derive(Eq, Show)
+priv struct MeasureReport {
+    platform: str,
+    db_path: str,
+    db_initialized: bool,
+    session_count: u64,
+    memory_count: u64,
+    db_open_ms: f64,
+    initial_query_ms: f64,
+    loom_compile_ms: f64,
+    first_frame_ms: f64,
+    launch_to_first_frame_ms: f64,
+    resident_memory_bytes: u64,
+    resident_memory_mb: f64,
+    footprint_bytes: u64,
+    footprint_mb: f64,
+}
+
+priv fn parse_cli_args(args: Vec<str>) -> Result<CliArgs, str> {
+    let out = CliArgs {}
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "-v" || arg == "--version" {
+            return .Ok(CliArgs { mode: .Version })
+        }
+        if arg == "-h" || arg == "--help" {
+            return .Ok(CliArgs { mode: .Help })
+        }
+        if arg == "--diagnostics" || arg == "--check-db" {
+            out.mode = .Diagnostics
+            i += 1
+            continue
+        }
+        if arg == "--measure" {
+            out.mode = .Measure
+            i += 1
+            continue
+        }
+        if arg == "--db" {
+            if i + 1 >= args.len() || args[i + 1].is_empty() {
+                return .Err("--db requires a path argument")
+            }
+            out.db_path = .Some(args[i + 1].clone())
+            i += 2
+            continue
+        }
+        if arg.starts_with("--db=") {
+            let val = arg[5..].clone()
+            if val.is_empty() {
+                return .Err("--db requires a path argument")
+            }
+            out.db_path = .Some(move val)
+            i += 1
+            continue
+        }
+        if arg.starts_with("-psn_") {
+            i += 1
+            continue
+        }
+        if arg.starts_with("-NS") || arg.starts_with("-Apple") {
+            if i + 1 < args.len() && (args[i + 1] == "YES" || args[i + 1] == "NO") {
+                i += 2
+            } else {
+                i += 1
+            }
+            continue
+        }
+        return .Err("Unknown option '$arg'; run 'obelisk --help' for usage")
+    }
+    .Ok(move out)
+}
+
+priv fn resolve_cli_paths(override_db: Option<str>) -> Result<obelisk.store.Paths, str> needs { std.sys.Env, std.sys.Fs } {
+    let found = try obelisk.store.default_paths()
+    match move found {
+        .Ok(resolved) => {
+            let paths = move resolved
+            if override_db is .Some(custom) { paths.db_path = custom.clone() }
+            .Ok(move paths)
+        }
+        .Err(e) => {
+            if override_db is .Some(custom) {
+                let dir = std.path.parent(custom) ?? "."
+                return .Ok(obelisk.store.Paths {
+                    layout: .Custom,
+                    config_dir: dir.clone(),
+                    data_dir: dir.clone(),
+                    settings_path: std.path.join(dir, "settings.json"),
+                    db_path: custom.clone(),
+                    writer_lock_path: std.path.join(dir, "writer.lock.sqlite"),
+                    recap_dir: std.path.join(dir, "recap"),
+                    legacy_dir: dir.clone(),
+                    legacy_db_path: custom.clone(),
+                })
+            }
+            .Err(e.message())
+        }
+    }
+}
+
+priv fn layout_name(layout: obelisk.store.Layout) -> str {
+    match layout {
+        .Custom => "custom"
+        .Legacy => "legacy"
+        .Xdg => "xdg"
+    }
+}
+
+priv fn missing_diagnostics_info(paths: obelisk.store.Paths, exists: bool) -> obelisk.store.DiagnosticsInfo needs { std.sys.Fs } {
+    let marker = obelisk.store.metadata_never_index_path(paths)
+    let present = std.sys.Fs.exists(marker) ?? false
+    let db_bytes = if exists { obelisk.store.file_bytes(paths.db_path) } else { 0 }
+    let wal_bytes = if exists { obelisk.store.file_bytes("${paths.db_path}-wal") } else { 0 }
+    obelisk.store.DiagnosticsInfo {
+        paths: paths.clone(),
+        metadata_never_index_path: marker,
+        metadata_never_index_present: present,
+        db_exists: exists,
+        db_bytes,
+        wal_bytes,
+        page_size_bytes: 0,
+        pragmas: obelisk.store.Pragmas { read_only: true, journal_mode: "", busy_timeout_ms: 0, cache_size: 0, temp_store: 0, mmap_size: 0 },
+        stats: obelisk.store.Stats { total_sessions: 0, titled_sessions: 0, quiet_sessions: 0, active_memories: 0, archived_memories: 0, sources: [], db_bytes, wal_bytes },
+    }
+}
+
+priv fn load_diagnostics(paths: obelisk.store.Paths) -> obelisk.store.DiagnosticsInfo needs { obelisk.store.Sqlite, std.sys.Fs } {
+    let there = std.sys.Fs.exists(paths.db_path) ?? false
+    if !there { return missing_diagnostics_info(paths, false) }
+    let read = try {
+        let db = obelisk.store.Db.open(paths.db_path)?
+        defer db.close()
+        db.diagnostics_info(paths)?
+    }
+    match move read {
+        .Ok(info) => info
+        .Err(_) => missing_diagnostics_info(paths, true)
+    }
+}
+
+priv fn diagnostics_info_json(info: obelisk.store.DiagnosticsInfo) -> str {
+    let w = std.json.Writer.with_capacity(1024)
+    w.begin_object()
+    w.field_bool("db_exists", info.db_exists)
+    w.field_u64("db_bytes", info.db_bytes)
+    w.field_u64("wal_bytes", info.wal_bytes)
+    w.field_i64("page_size_bytes", info.page_size_bytes)
+    w.field_str("metadata_never_index_path", info.metadata_never_index_path)
+    w.field_bool("metadata_never_index_present", info.metadata_never_index_present)
+    w.key("paths")
+    w.begin_object()
+    w.field_str("layout", layout_name(info.paths.layout))
+    w.field_str("config_dir", info.paths.config_dir)
+    w.field_str("data_dir", info.paths.data_dir)
+    w.field_str("settings_path", info.paths.settings_path)
+    w.field_str("db_path", info.paths.db_path)
+    w.field_str("writer_lock_path", info.paths.writer_lock_path)
+    w.field_str("recap_dir", info.paths.recap_dir)
+    w.field_str("legacy_dir", info.paths.legacy_dir)
+    w.field_str("legacy_db_path", info.paths.legacy_db_path)
+    w.end_object()
+    w.key("pragmas")
+    w.begin_object()
+    w.field_bool("read_only", info.pragmas.read_only)
+    w.field_str("journal_mode", info.pragmas.journal_mode)
+    w.field_i64("busy_timeout_ms", info.pragmas.busy_timeout_ms)
+    w.field_i64("cache_size", info.pragmas.cache_size)
+    w.field_i64("temp_store", info.pragmas.temp_store)
+    w.field_i64("mmap_size", info.pragmas.mmap_size)
+    w.end_object()
+    w.key("stats")
+    w.begin_object()
+    w.field_u64("total_sessions", info.stats.total_sessions)
+    w.field_u64("titled_sessions", info.stats.titled_sessions)
+    w.field_u64("quiet_sessions", info.stats.quiet_sessions)
+    w.field_u64("active_memories", info.stats.active_memories)
+    w.field_u64("archived_memories", info.stats.archived_memories)
+    w.field_u64("db_bytes", info.stats.db_bytes)
+    w.field_u64("wal_bytes", info.stats.wal_bytes)
+    w.key("sources")
+    w.begin_array()
+    for src in info.stats.sources {
+        w.begin_object()
+        w.field_str("source", src.source)
+        w.field_u64("sessions", src.sessions)
+        match src.last_indexed {
+            .Some(ts) => { w.field_str("last_indexed", ts) }
+            .None => { w.field_null("last_indexed") }
+        }
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+    w.end_object()
+    let compact = w.finish()
+    let pretty = (try std.json.format_pretty(compact)).ok() ?? compact
+    "$pretty\n"
+}
+
+priv fn elapsed_ns(from: u64, to: u64) -> u64 {
+    if to > from { to - from } else { 0 }
+}
+
+priv fn ns_to_ms_min(ns: u64) -> f64 {
+    std.num.max((ns + 500) / 1000, 1).to_f64() / 1000.0
+}
+
+priv fn bytes_to_mb(bytes: u64) -> f64 {
+    ((bytes.to_f64() * 1000.0 / 1048576.0) + 0.5).to_u64().to_f64() / 1000.0
+}
+
+priv fn host_platform() -> str {
+    if std.os.target() is .MacOs { "macos" } else { "linux-headless" }
+}
+
+priv fn collect_measure(paths: obelisk.store.Paths) -> MeasureReport needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock } {
+    let t0 = std.perf.now_ns()
+    let live = LiveDb.empty()
+    defer live.close()
+    let opened = live_db_prime(mut live, paths.db_path).is_ok()
+    let t_db_open = std.perf.now_ns()
+    let state = State { db_path: paths.db_path.clone(), warning: paths.legacy_warning() ?? "", paths: paths.clone() }
+    provide { ui.desktop.Host = ui.desktop.Host.Memory } {
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        if opened {
+            update_with_db(mut state, mut live, .Start, mut cmds)
+        } else {
+            update(mut state, .Start, mut cmds)
+        }
+    }
+    let t_query = std.perf.now_ns()
+    let t_end = std.perf.now_ns()
+    let mem = obelisk.store.task_memory_info()
+    let rss = if mem.rss_bytes > 0 { mem.rss_bytes } else { std.perf.rss_bytes() ?? 0 }
+    let footprint = if mem.footprint_bytes > 0 { mem.footprint_bytes } else { rss }
+    MeasureReport {
+        platform: host_platform(),
+        db_path: paths.db_path.clone(),
+        db_initialized: opened && state.ready,
+        session_count: state.stats.total_sessions,
+        memory_count: state.stats.active_memories,
+        db_open_ms: ns_to_ms_min(elapsed_ns(t0, t_db_open)),
+        initial_query_ms: ns_to_ms_min(elapsed_ns(t_db_open, t_query)),
+        loom_compile_ms: 0.0,
+        first_frame_ms: 0.0,
+        launch_to_first_frame_ms: ns_to_ms_min(elapsed_ns(t0, t_end)),
+        resident_memory_bytes: rss,
+        resident_memory_mb: bytes_to_mb(rss),
+        footprint_bytes: footprint,
+        footprint_mb: bytes_to_mb(footprint),
+    }
+}
+
+priv fn measure_report_json(r: MeasureReport) -> str {
+    let w = std.json.Writer.with_capacity(512)
+    w.begin_object()
+    w.field_bool("dbInitialized", r.db_initialized)
+    w.field_f64("dbOpenMs", r.db_open_ms)
+    w.field_str("dbPath", r.db_path)
+    w.field_f64("firstFrameMs", r.first_frame_ms)
+    w.field_u64("footprintBytes", r.footprint_bytes)
+    w.field_f64("footprintMB", r.footprint_mb)
+    w.field_f64("initialQueryMs", r.initial_query_ms)
+    w.field_f64("launchToFirstFrameMs", r.launch_to_first_frame_ms)
+    w.field_f64("loomCompileMs", r.loom_compile_ms)
+    w.field_u64("memoryCount", r.memory_count)
+    w.field_str("platform", r.platform)
+    w.field_u64("residentMemoryBytes", r.resident_memory_bytes)
+    w.field_f64("residentMemoryMB", r.resident_memory_mb)
+    w.field_u64("sessionCount", r.session_count)
+    w.end_object()
+    let compact = w.finish()
+    let pretty = (try std.json.format_pretty(compact)).ok() ?? compact
+    "$pretty\n"
+}
+
+priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
+    let bytes: [u8] = text
+    std.sys.Stdio.write_out(bytes) catch { std.sys.IoError { .. } => { return 1 } }
+    0
+}
+
+priv fn show(mut state: State, mut live: LiveDb, mut watch: obelisk.store.IndexWatch) -> u8 needs { obelisk.store.Sqlite, std.os.KqueueSys, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
     let job: Option<obelisk.store.BuildJob> = .None
     let app = ui.app.Runner.open<ui.app.Main, Msg>()
     defer app.close()
@@ -14,7 +321,7 @@ priv fn show(mut state: State, mut watch: obelisk.store.IndexWatch) -> u8 needs 
         { _id, s, mut v => draw(s, mut v) },
         { mut s, move msg, mut cmds => {
             if msg is .Changed { let _ = watch.sync() }
-            update(mut s, move msg, mut cmds)
+            update_with_db(mut s, mut live, move msg, mut cmds)
         } },
     ) {
         if app.open_error_count() > 0 { break }
@@ -37,17 +344,41 @@ priv fn show(mut state: State, mut watch: obelisk.store.IndexWatch) -> u8 needs 
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, obelisk.store.Sqlite, std.os.KqueueSys, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
-        let paths = obelisk.store.default_paths() catch { e => {
-            std.sys.Stdio.eprintln(e.message())
-            return 1
-        } }
-        let state = State { db_path: paths.db_path.clone(), warning: paths.legacy_warning() ?? "", paths: paths.clone() }
-        let watch = obelisk.store.IndexWatch.open(paths.db_path)
-        let start: ui.Cmds<Msg> = ui.Cmds.new()
-        update(mut state, .Start, mut start)
-        let status = show(mut state, mut watch)
-        watch.close()
-        status
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let cli = match parse_cli_args(std.os.args()) {
+            .Ok(parsed) => parsed
+            .Err(err) => {
+                std.sys.Stdio.eprintln(err)
+                return 2
+            }
+        }
+        if cli.mode is .Version { return write_stdout("$APP_VERSION\n") }
+        if cli.mode is .Help { return write_stdout("$APP_USAGE\n") }
+        let paths = match resolve_cli_paths(cli.db_path) {
+            .Ok(resolved) => resolved
+            .Err(err) => {
+                std.sys.Stdio.eprintln(err)
+                return 1
+            }
+        }
+        if cli.mode is .Diagnostics {
+            let info = load_diagnostics(paths)
+            return write_stdout(diagnostics_info_json(info))
+        }
+        if cli.mode is .Measure {
+            let report = collect_measure(paths)
+            return write_stdout(measure_report_json(report))
+        }
+        provide { std.os.KqueueSys, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+            let state = State { db_path: paths.db_path.clone(), warning: paths.legacy_warning() ?? "", paths: paths.clone() }
+            let live = LiveDb.empty()
+            defer live.close()
+            let watch = obelisk.store.IndexWatch.open(paths.db_path)
+            let start: ui.Cmds<Msg> = ui.Cmds.new()
+            update_with_db(mut state, mut live, .Start, mut start)
+            let status = show(mut state, mut live, mut watch)
+            watch.close()
+            status
+        }
     }
 }
