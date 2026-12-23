@@ -1,5 +1,679 @@
 namespace obelisk.ffi
 
-pub fn version_code() -> u32 {
+priv fn put_json_str(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    let n = raw.len()
+    out.reserve(n + 2)
+    out.push_byte('"')
+    let run_start: u64 = 0
+    let i: u64 = 0
+    let hex: [u8] = "0123456789abcdef"
+    while i < n {
+        let b = raw[i]
+        if b < 0x20u8 || b == '"' || b == '\\' {
+            if i > run_start {
+                out.push_bytes(raw[run_start..i])
+            }
+            if b == '"' {
+                out.push_str("\\\"")
+            } else if b == '\\' {
+                out.push_str("\\\\")
+            } else if b == 0x08u8 {
+                out.push_str("\\b")
+            } else if b == 0x0cu8 {
+                out.push_str("\\f")
+            } else if b == '\n' {
+                out.push_str("\\n")
+            } else if b == '\r' {
+                out.push_str("\\r")
+            } else if b == '\t' {
+                out.push_str("\\t")
+            } else {
+                out.push_str("\\u00")
+                out.push_byte(hex[(b >> 4u8).to_u64()])
+                out.push_byte(hex[(b & 0x0fu8).to_u64()])
+            }
+            run_start = i + 1
+        }
+        i += 1
+    }
+    if n > run_start {
+        out.push_bytes(raw[run_start..n])
+    }
+    out.push_byte('"')
+}
+
+priv fn put_opt_str(mut out: std.bytes.Bytes, v: Option<str>) {
+    if v is .Some(s) { put_json_str(mut out, s) } else { out.push_str("null") }
+}
+
+priv fn put_opt_i64(mut out: std.bytes.Bytes, v: Option<i64>) {
+    if v is .Some(n) { out.push_i64(n) } else { out.push_str("null") }
+}
+
+priv fn put_bool(mut out: std.bytes.Bytes, v: bool) {
+    out.push_str(if v { "true" } else { "false" })
+}
+
+priv fn put_f64(mut out: std.bytes.Bytes, v: f64) {
+    if !std.f64.is_finite(v) {
+        out.push_str("null")
+        return
+    }
+    let clean = if v == 0.0 { 0.0 } else { v }
+    out.push_str(std.text.show(clean))
+}
+
+priv fn put_key(mut out: std.bytes.Bytes, key: str, first: bool) {
+    if !first { out.push_byte(',') }
+    out.push_byte('"')
+    out.push_str(key)
+    out.push_str("\":")
+}
+
+priv fn put_session(mut out: std.bytes.Bytes, s: obelisk.store.Session) {
+    out.push_byte('{')
+    put_key(mut out, "id", true)
+    put_json_str(mut out, s.id)
+    put_key(mut out, "title", false)
+    put_opt_str(mut out, s.title)
+    put_key(mut out, "project", false)
+    put_opt_str(mut out, s.project)
+    put_key(mut out, "project_path", false)
+    put_opt_str(mut out, s.project_path)
+    put_key(mut out, "started_at", false)
+    put_opt_str(mut out, s.started_at)
+    put_key(mut out, "ended_at", false)
+    put_opt_str(mut out, s.ended_at)
+    put_key(mut out, "git_branch", false)
+    put_opt_str(mut out, s.git_branch)
+    put_key(mut out, "version", false)
+    put_opt_str(mut out, s.version)
+    put_key(mut out, "message_count", false)
+    out.push_i64(s.message_count)
+    put_key(mut out, "jsonl_path", false)
+    put_opt_str(mut out, s.jsonl_path)
+    put_key(mut out, "source", false)
+    put_json_str(mut out, s.source)
+    out.push_byte('}')
+}
+
+priv fn put_search_hits(mut out: std.bytes.Bytes, hits: [obelisk.store.CliSearchHit]) {
+    out.push_byte('[')
+    for i in 0..hits.len() {
+        if i > 0 { out.push_byte(',') }
+        let h = hits[i]
+        out.push_str("{\"message\":{")
+        put_key(mut out, "uuid", true)
+        put_json_str(mut out, h.uuid)
+        put_key(mut out, "text", false)
+        put_opt_str(mut out, h.text)
+        if h.is_snippet {
+            if h.text_length is .Some(n) {
+                put_key(mut out, "textLength", false)
+                out.push_i64(n)
+            }
+            put_key(mut out, "isSnippet", false)
+            put_bool(mut out, true)
+        }
+        put_key(mut out, "content_type", false)
+        put_opt_str(mut out, h.content_type)
+        put_key(mut out, "is_meta", false)
+        out.push_i64(h.is_meta)
+        put_key(mut out, "role", false)
+        put_opt_str(mut out, h.role)
+        put_key(mut out, "timestamp", false)
+        put_opt_str(mut out, h.timestamp)
+        put_key(mut out, "model", false)
+        put_opt_str(mut out, h.model)
+        put_key(mut out, "cwd", false)
+        put_opt_str(mut out, h.cwd)
+        put_key(mut out, "visibility", false)
+        put_json_str(mut out, h.visibility)
+        put_key(mut out, "source", false)
+        put_json_str(mut out, h.source)
+        out.push_str("},\"session\":{")
+        put_key(mut out, "id", true)
+        put_opt_str(mut out, h.s_id)
+        put_key(mut out, "title", false)
+        put_opt_str(mut out, h.s_title)
+        put_key(mut out, "project", false)
+        put_opt_str(mut out, h.s_project)
+        put_key(mut out, "started_at", false)
+        put_opt_str(mut out, h.s_started_at)
+        put_key(mut out, "source", false)
+        put_json_str(mut out, h.s_source)
+        if h.is_invoking {
+            put_key(mut out, "is_invoking", false)
+            put_bool(mut out, true)
+        }
+        out.push_str("},\"rank\":")
+        put_f64(mut out, h.rank)
+        out.push_str(",\"context\":[")
+        for j in 0..h.context.len() {
+            if j > 0 { out.push_byte(',') }
+            let c = h.context[j]
+            out.push_byte('{')
+            put_key(mut out, "uuid", true)
+            put_json_str(mut out, c.uuid)
+            put_key(mut out, "text", false)
+            put_opt_str(mut out, c.text)
+            put_key(mut out, "content_type", false)
+            put_opt_str(mut out, c.content_type)
+            put_key(mut out, "is_meta", false)
+            out.push_i64(c.is_meta)
+            put_key(mut out, "role", false)
+            put_opt_str(mut out, c.role)
+            put_key(mut out, "timestamp", false)
+            put_opt_str(mut out, c.timestamp)
+            put_key(mut out, "model", false)
+            put_opt_str(mut out, c.model)
+            put_key(mut out, "visibility", false)
+            put_json_str(mut out, c.visibility)
+            put_key(mut out, "source", false)
+            put_json_str(mut out, c.source)
+            out.push_byte('}')
+        }
+        out.push_str("]}")
+    }
+    out.push_byte(']')
+}
+
+priv fn put_catalogue(mut out: std.bytes.Bytes, page: obelisk.store.CataloguePage) {
+    out.push_str("{\"total\":")
+    out.push_u64(page.total)
+    out.push_str(",\"rows\":[")
+    for i in 0..page.rows.len() {
+        if i > 0 { out.push_byte(',') }
+        put_session(mut out, page.rows[i])
+    }
+    out.push_str("]}")
+}
+
+priv fn put_workflow(mut out: std.bytes.Bytes, wf: obelisk.store.Workflow) {
+    out.push_byte('{')
+    put_key(mut out, "run_id", true)
+    put_json_str(mut out, wf.run_id)
+    put_key(mut out, "parent_tool_use_id", false)
+    put_opt_str(mut out, wf.parent_call_id)
+    put_key(mut out, "workflow_name", false)
+    put_opt_str(mut out, wf.name)
+    put_key(mut out, "status", false)
+    put_opt_str(mut out, wf.status)
+    put_key(mut out, "duration_ms", false)
+    put_opt_i64(mut out, wf.duration_ms)
+    put_key(mut out, "total_tokens", false)
+    put_opt_i64(mut out, wf.total_tokens)
+    put_key(mut out, "agent_count", false)
+    out.push_i64(wf.agent_count)
+    put_key(mut out, "agents", false)
+    out.push_byte('[')
+    for i in 0..wf.agents.len() {
+        if i > 0 { out.push_byte(',') }
+        let a = wf.agents[i]
+        out.push_byte('{')
+        put_key(mut out, "agent_id", true)
+        put_json_str(mut out, a.agent_id)
+        put_key(mut out, "phase", false)
+        put_opt_str(mut out, a.phase)
+        put_key(mut out, "label", false)
+        put_opt_str(mut out, a.label)
+        put_key(mut out, "state", false)
+        put_opt_str(mut out, a.state)
+        put_key(mut out, "tokens", false)
+        put_opt_i64(mut out, a.tokens)
+        put_key(mut out, "duration_ms", false)
+        put_opt_i64(mut out, a.duration_ms)
+        out.push_byte('}')
+    }
+    out.push_str("]}")
+}
+
+priv fn put_session_detail(mut out: std.bytes.Bytes, d: obelisk.store.SessionDetail) {
+    out.push_str("{\"session\":")
+    if d.session is .Some(s) { put_session(mut out, s) } else { out.push_str("null") }
+    out.push_str(",\"messages\":[")
+    for i in 0..d.messages.len() {
+        if i > 0 { out.push_byte(',') }
+        let m = d.messages[i]
+        out.push_byte('{')
+        put_key(mut out, "uuid", true)
+        put_json_str(mut out, m.uuid)
+        put_key(mut out, "type", false)
+        if m.kind.is_empty() { out.push_str("null") } else { put_json_str(mut out, m.kind) }
+        put_key(mut out, "timestamp", false)
+        put_opt_str(mut out, m.timestamp)
+        put_key(mut out, "text", false)
+        put_opt_str(mut out, m.text)
+        put_key(mut out, "content_type", false)
+        put_json_str(mut out, m.content_type)
+        put_key(mut out, "parent_uuid", false)
+        put_opt_str(mut out, m.parent_uuid)
+        put_key(mut out, "is_meta", false)
+        put_bool(mut out, m.is_meta)
+        put_key(mut out, "session_id", false)
+        put_json_str(mut out, m.session_id)
+        put_key(mut out, "cwd", false)
+        put_opt_str(mut out, m.cwd)
+        put_key(mut out, "model", false)
+        put_opt_str(mut out, m.model)
+        put_key(mut out, "input_tokens", false)
+        put_opt_i64(mut out, m.input_tokens)
+        put_key(mut out, "output_tokens", false)
+        put_opt_i64(mut out, m.output_tokens)
+        put_key(mut out, "turn_duration_ms", false)
+        put_opt_i64(mut out, m.turn_duration_ms)
+        put_key(mut out, "thinking", false)
+        put_opt_str(mut out, m.thinking)
+        put_key(mut out, "skill_md", false)
+        put_opt_str(mut out, m.skill_md)
+        put_key(mut out, "tool_calls", false)
+        out.push_byte('[')
+        for j in 0..m.tool_calls.len() {
+            if j > 0 { out.push_byte(',') }
+            let tc = m.tool_calls[j]
+            out.push_byte('{')
+            put_key(mut out, "id", true)
+            put_json_str(mut out, tc.id)
+            put_key(mut out, "message_uuid", false)
+            put_json_str(mut out, tc.message_uuid)
+            put_key(mut out, "name", false)
+            put_json_str(mut out, tc.name)
+            put_key(mut out, "presentation", false)
+            put_json_str(mut out, if tc.is_skill { "skill" } else { "default" })
+            put_key(mut out, "is_skill", false)
+            put_bool(mut out, tc.is_skill)
+            put_key(mut out, "input_json", false)
+            put_json_str(mut out, tc.input_json)
+            put_key(mut out, "result", false)
+            if tc.result is .Some(tr) {
+                out.push_byte('{')
+                put_key(mut out, "tool_use_id", true)
+                put_json_str(mut out, tr.tool_use_id)
+                put_key(mut out, "message_uuid", false)
+                put_json_str(mut out, tr.message_uuid)
+                put_key(mut out, "session_id", false)
+                put_json_str(mut out, tr.session_id)
+                put_key(mut out, "content", false)
+                put_json_str(mut out, tr.content)
+                put_key(mut out, "file_path", false)
+                put_opt_str(mut out, tr.file_path)
+                put_key(mut out, "is_error", false)
+                put_bool(mut out, tr.is_error)
+                out.push_byte('}')
+            } else {
+                out.push_str("null")
+            }
+            put_key(mut out, "subagent", false)
+            if tc.subagent is .Some(sa) {
+                out.push_byte('{')
+                put_key(mut out, "agent_id", true)
+                put_json_str(mut out, sa.agent_id)
+                put_key(mut out, "parent_tool_use_id", false)
+                put_json_str(mut out, sa.parent_call_id)
+                put_key(mut out, "agent_type", false)
+                put_opt_str(mut out, sa.agent_type)
+                put_key(mut out, "description", false)
+                put_opt_str(mut out, sa.description)
+                put_key(mut out, "duration_ms", false)
+                put_opt_i64(mut out, sa.duration_ms)
+                put_key(mut out, "total_tokens", false)
+                put_opt_i64(mut out, sa.total_tokens)
+                out.push_byte('}')
+            } else {
+                out.push_str("null")
+            }
+            put_key(mut out, "workflow", false)
+            if tc.workflow is .Some(wf) { put_workflow(mut out, wf) } else { out.push_str("null") }
+            out.push_byte('}')
+        }
+        out.push_str("]}")
+    }
+    out.push_str("],\"workflows\":[")
+    for i in 0..d.workflows.len() {
+        if i > 0 { out.push_byte(',') }
+        put_workflow(mut out, d.workflows[i])
+    }
+    out.push_str("],\"summaries\":[")
+    for i in 0..d.summaries.len() {
+        if i > 0 { out.push_byte(',') }
+        let s = d.summaries[i]
+        out.push_byte('{')
+        put_key(mut out, "id", true)
+        put_json_str(mut out, s.id)
+        put_key(mut out, "session_id", false)
+        put_json_str(mut out, s.session_id)
+        put_key(mut out, "timestamp", false)
+        put_opt_str(mut out, s.timestamp)
+        put_key(mut out, "source", false)
+        put_json_str(mut out, s.source)
+        put_key(mut out, "content", false)
+        put_json_str(mut out, s.content)
+        put_key(mut out, "input_tokens", false)
+        put_opt_i64(mut out, s.input_tokens)
+        put_key(mut out, "output_tokens", false)
+        put_opt_i64(mut out, s.output_tokens)
+        out.push_byte('}')
+    }
+    out.push_str("]}")
+}
+
+priv fn put_diagnostics(mut out: std.bytes.Bytes, info: obelisk.store.DiagnosticsInfo) {
+    let layout = match info.paths.layout {
+        .Custom => "custom"
+        .Legacy => "legacy"
+        .Xdg => "xdg"
+    }
+    out.push_byte('{')
+    put_key(mut out, "layout", true)
+    put_json_str(mut out, layout)
+    put_key(mut out, "config_dir", false)
+    put_json_str(mut out, info.paths.config_dir)
+    put_key(mut out, "data_dir", false)
+    put_json_str(mut out, info.paths.data_dir)
+    put_key(mut out, "settings_path", false)
+    put_json_str(mut out, info.paths.settings_path)
+    put_key(mut out, "db_path", false)
+    put_json_str(mut out, info.paths.db_path)
+    put_key(mut out, "writer_lock_path", false)
+    put_json_str(mut out, info.paths.writer_lock_path)
+    put_key(mut out, "metadata_never_index_path", false)
+    put_json_str(mut out, info.metadata_never_index_path)
+    put_key(mut out, "db_exists", false)
+    put_bool(mut out, info.db_exists)
+    put_key(mut out, "db_size_bytes", false)
+    out.push_u64(info.db_bytes)
+    put_key(mut out, "wal_size_bytes", false)
+    out.push_u64(info.wal_bytes)
+    put_key(mut out, "journal_mode", false)
+    put_json_str(mut out, info.pragmas.journal_mode)
+    put_key(mut out, "busy_timeout_ms", false)
+    out.push_i64(info.pragmas.busy_timeout_ms)
+    put_key(mut out, "cache_size_kib", false)
+    out.push_i64(info.pragmas.cache_size)
+    put_key(mut out, "temp_store", false)
+    out.push_i64(info.pragmas.temp_store)
+    put_key(mut out, "mmap_size_bytes", false)
+    out.push_i64(info.pragmas.mmap_size)
+    put_key(mut out, "page_size_bytes", false)
+    out.push_i64(info.page_size_bytes)
+    put_key(mut out, "read_only", false)
+    put_bool(mut out, info.pragmas.read_only)
+    put_key(mut out, "metadata_never_index_present", false)
+    put_bool(mut out, info.metadata_never_index_present)
+    put_key(mut out, "session_count", false)
+    out.push_u64(info.stats.total_sessions)
+    put_key(mut out, "titled_session_count", false)
+    out.push_u64(info.stats.titled_sessions)
+    put_key(mut out, "quiet_session_count", false)
+    out.push_u64(info.stats.quiet_sessions)
+    put_key(mut out, "active_memory_count", false)
+    out.push_u64(info.stats.active_memories)
+    put_key(mut out, "archived_memory_count", false)
+    out.push_u64(info.stats.archived_memories)
+    put_key(mut out, "sources", false)
+    out.push_byte('[')
+    for i in 0..info.stats.sources.len() {
+        if i > 0 { out.push_byte(',') }
+        let s = info.stats.sources[i]
+        out.push_byte('{')
+        put_key(mut out, "source", true)
+        put_json_str(mut out, s.source)
+        put_key(mut out, "sessions", false)
+        out.push_u64(s.sessions)
+        put_key(mut out, "last_indexed", false)
+        put_opt_str(mut out, s.last_indexed)
+        out.push_byte('}')
+    }
+    out.push_str("]}")
+}
+
+priv fn copy_to_out(buf: std.bytes.Bytes, mut out: [u8]) -> i64 {
+    let n = buf.len()
+    if n > out.len() {
+        if n <= 1 { return -2 }
+        return -(n.to_i64())
+    }
+    for i in 0..n {
+        out[i] = buf.byte(i)
+    }
+    n.to_i64()
+}
+
+priv fn resolve_ffi_paths(raw_db: [u8]) -> Option<obelisk.store.Paths> needs { std.sys.Env, std.sys.Fs } {
+    let .Ok(s) = try std.text.from_utf8_slice(raw_db) else { return .None }
+    if s.is_empty() {
+        let def = try obelisk.store.default_paths()
+        return def.ok()
+    }
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let clean_home = if home.trim().is_empty() { "/" } else { std.path.normalize(home) }
+    let expanded = if s == "~" {
+        clean_home.clone()
+    } else if s.starts_with("~/") {
+        std.path.join(clean_home, s[2..].clone())
+    } else {
+        s
+    }
+    let db_path = std.path.normalize(expanded)
+    let dir = std.path.parent(db_path) ?? "."
+    .Some(obelisk.store.Paths {
+        layout: .Custom,
+        config_dir: dir.clone(),
+        data_dir: dir.clone(),
+        settings_path: std.path.join(dir, "settings.json"),
+        db_path,
+        writer_lock_path: std.path.join(dir, "writer.lock.sqlite"),
+        recap_dir: std.path.join(dir, "recap"),
+        legacy_dir: std.path.join(clean_home, ".obelisk"),
+        legacy_db_path: std.path.join(clean_home, ".claude/obelisk.sqlite"),
+    })
+}
+
+@export("obelisk_blood_version")
+pub fn ffi_version() -> u32 {
     200u32
+}
+
+@export("obelisk_blood_search_json")
+pub fn ffi_search_json(
+    db_path: [u8],
+    query: [u8],
+    limit: u64,
+    snippet_tokens: i64,
+    context_limit: u64,
+    mut out: [u8],
+) -> i64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        if context_limit > 6 || snippet_tokens > 64 { return -1 }
+        let .Some(paths) = resolve_ffi_paths(db_path) else { return -1 }
+        let .Ok(q_str) = try std.text.from_utf8_slice(query) else { return -1 }
+        let buf = std.bytes.Bytes.with_capacity(1024)
+        let opened = try obelisk.store.Db.open(paths.db_path)
+        let db = match move opened {
+            .Ok(d) => d
+            .Err(e) => {
+                if e is .NotFound { .. } {
+                    buf.push_str("[]")
+                    return copy_to_out(buf, mut out)
+                }
+                return -1
+            }
+        }
+        defer db.close()
+        let q = obelisk.store.CliSearchQuery {
+            text: q_str,
+            limit,
+            context_limit,
+            snippet_tokens: if snippet_tokens <= 0 { .None } else { .Some(snippet_tokens) },
+        }
+        let res = try db.cli_search(q)
+        match move res {
+            .Ok(hits) => {
+                put_search_hits(mut buf, hits.view_of())
+                copy_to_out(buf, mut out)
+            }
+            .Err(_) => -1
+        }
+    }
+}
+
+@export("obelisk_blood_catalogue_json")
+pub fn ffi_catalogue_json(
+    db_path: [u8],
+    source: [u8],
+    project: [u8],
+    text: [u8],
+    limit: u64,
+    offset: u64,
+    mut out: [u8],
+) -> i64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let .Some(paths) = resolve_ffi_paths(db_path) else { return -1 }
+        let .Ok(src_str) = try std.text.from_utf8_slice(source) else { return -1 }
+        let .Ok(proj_str) = try std.text.from_utf8_slice(project) else { return -1 }
+        let .Ok(text_str) = try std.text.from_utf8_slice(text) else { return -1 }
+        let buf = std.bytes.Bytes.with_capacity(1024)
+        let opened = try obelisk.store.Db.open(paths.db_path)
+        let db = match move opened {
+            .Ok(d) => d
+            .Err(e) => {
+                if e is .NotFound { .. } {
+                    put_catalogue(mut buf, obelisk.store.CataloguePage.default())
+                    return copy_to_out(buf, mut out)
+                }
+                return -1
+            }
+        }
+        defer db.close()
+        let src_filter: obelisk.store.SourceFilter = if src_str.is_empty() || src_str == "all" {
+            .All
+        } else {
+            .Only(src_str)
+        }
+        let q = obelisk.store.CatalogueQuery {
+            source: src_filter,
+            project: proj_str,
+            text: text_str,
+            limit,
+            offset,
+        }
+        let res = try db.catalogue(q)
+        match move res {
+            .Ok(page) => {
+                put_catalogue(mut buf, page)
+                copy_to_out(buf, mut out)
+            }
+            .Err(_) => -1
+        }
+    }
+}
+
+@export("obelisk_blood_session_detail_json")
+pub fn ffi_session_detail_json(
+    db_path: [u8],
+    session_id: [u8],
+    mut out: [u8],
+) -> i64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let .Some(paths) = resolve_ffi_paths(db_path) else { return -1 }
+        let .Ok(sid) = try std.text.from_utf8_slice(session_id) else { return -1 }
+        if sid.is_empty() { return -1 }
+        let buf = std.bytes.Bytes.with_capacity(2048)
+        let opened = try obelisk.store.Db.open(paths.db_path)
+        let db = match move opened {
+            .Ok(d) => d
+            .Err(e) => {
+                if e is .NotFound { .. } {
+                    put_session_detail(mut buf, obelisk.store.SessionDetail.default())
+                    return copy_to_out(buf, mut out)
+                }
+                return -1
+            }
+        }
+        defer db.close()
+        let res = try db.session_detail(sid)
+        match move res {
+            .Ok(detail) => {
+                put_session_detail(mut buf, detail)
+                copy_to_out(buf, mut out)
+            }
+            .Err(_) => -1
+        }
+    }
+}
+
+@export("obelisk_blood_diagnostics_json")
+pub fn ffi_diagnostics_json(
+    db_path: [u8],
+    mut out: [u8],
+) -> i64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let .Some(paths) = resolve_ffi_paths(db_path) else { return -1 }
+        let buf = std.bytes.Bytes.with_capacity(1024)
+        let opened = try obelisk.store.Db.open(paths.db_path)
+        let db = match move opened {
+            .Ok(d) => d
+            .Err(e) => {
+                if e is .NotFound { .. } {
+                    let marker = obelisk.store.metadata_never_index_path(paths)
+                    let present = std.sys.Fs.exists(marker) ?? false
+                    let missing = obelisk.store.DiagnosticsInfo {
+                        paths: paths.clone(),
+                        metadata_never_index_path: marker,
+                        metadata_never_index_present: present,
+                        db_exists: false,
+                        db_bytes: 0,
+                        wal_bytes: 0,
+                        page_size_bytes: 0,
+                        pragmas: obelisk.store.Pragmas {
+                            read_only: true,
+                            journal_mode: "none",
+                            busy_timeout_ms: 0,
+                            cache_size: 0,
+                            temp_store: 0,
+                            mmap_size: 0,
+                        },
+                        stats: obelisk.store.Stats.default(),
+                    }
+                    put_diagnostics(mut buf, missing)
+                    return copy_to_out(buf, mut out)
+                }
+                return -1
+            }
+        }
+        defer db.close()
+        let res = try db.diagnostics_info(paths)
+        match move res {
+            .Ok(info) => {
+                put_diagnostics(mut buf, info)
+                copy_to_out(buf, mut out)
+            }
+            .Err(_) => -1
+        }
+    }
+}
+
+@export("obelisk_blood_scan_jsonl")
+pub fn ffi_scan_jsonl(
+    file_path: [u8],
+    mut out_stats: [u64],
+) -> i32 {
+    provide { std.sys.Host } {
+        if out_stats.len() < 5 { return -1 }
+        let .Ok(path) = try std.text.from_utf8_slice(file_path) else { return -1 }
+        if path.is_empty() { return -1 }
+        let res = try obelisk.store.scan_jsonl_file(path)
+        match res {
+            .Ok(st) => {
+                out_stats[0] = st.bytes
+                out_stats[1] = st.lines
+                out_stats[2] = st.user_records
+                out_stats[3] = st.assistant_records
+                out_stats[4] = st.tool_records
+                0
+            }
+            .Err(_) => -1
+        }
+    }
 }
