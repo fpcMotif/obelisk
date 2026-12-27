@@ -29,3 +29,19 @@ The cost is that helper shapes can no longer be reshaped casually mid-migration.
 global. It exposes helper contracts and allowlisted SQLite table metadata;
 attune remains unchanged. Recognized query errors may append repair guidance
 while retaining the original error and stack and the existing envelope.
+
+**Amendment (fpcMotif/obelisk issue 11).** `state` is an intentional additive
+query-only global, and attune remains unchanged. It is a plain object, not a
+helper, so it stays out of the helper contract. It starts empty unless a
+long-lived caller passes a state slot to `executeQuery()`. Without a slot nothing
+is saved or validated, so existing scripts that declare or assign their own
+`state` keep working. With a slot, state is stored as JSON after the script
+succeeds. Storing text instead of live objects is what gives rollback and
+isolation between keys, and values that would read back differently are rejected.
+
+`--eval` is a second way to pass code to `query(code)`, not a fifth verb. It keeps
+the same output, error envelope and exit codes, and golden tests compare it with
+`--query`. Its `--no-refresh` option answers from the existing index and runs no
+index build, including the nonce recovery build of ADR 0008. A separate in-process
+debounce was rejected because the index already skips rebuilds for 30 seconds after
+the last one.

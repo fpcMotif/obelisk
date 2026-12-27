@@ -1,7 +1,7 @@
 # Obelisk -- Helper API Reference
 
-Detailed reference for globals available inside `obelisk --query` and
-`obelisk --attune` scripts.
+Detailed reference for globals available inside `obelisk --query`,
+`obelisk --eval` and `obelisk --attune` scripts.
 
 - Use `references/schema.md` for raw SQL table/field/join checks.
 - Use `references/query-patterns.md` for copyable retrieval plans.
@@ -9,9 +9,24 @@ Detailed reference for globals available inside `obelisk --query` and
 - Use `references/pitfalls.md` after runtime errors or confusing row shapes.
 
 Query scripts run inside an async IIFE with a 30-second timeout. Use `return` to
-emit JSON. The `--query` helper API is read-only, but the script itself runs
-with the privileges of the CLI process — see the security note in `SKILL.md`.
-`--attune` scripts expose only memory mutation helpers.
+emit JSON. The `--query` and `--eval` helper API is read-only, but the script
+itself runs with the privileges of the CLI process — see the security note in
+`SKILL.md`. `--attune` scripts expose only memory mutation helpers.
+
+## Inline Scripts
+
+`obelisk --eval "<code>"` runs a query script passed as one argument, and
+`obelisk --eval -` reads it from standard input. Both need a CLI newer than
+0.5.0. They use the same `query(code)` verb as `--query`, so the helpers, JSON
+output, error envelope and exit codes match.
+
+- `--nonce <token>` identifies the invoking session, as it does for `--search`.
+- `--no-refresh` skips indexing for this call and answers from the existing
+  index, so recent sessions may be missing. It fails when no index exists yet.
+  It can still upgrade an outdated schema when no other process owns index
+  writes. Do not use it to get past a failed refresh.
+
+Quote the whole script: extra arguments and unknown options are errors.
 
 ## Invocation Identity
 
@@ -29,6 +44,9 @@ session appears in results. The CLI carries an invocation nonce to identify it:
   When the path is not recorded literally, script content of at least 40
   characters is a fallback candidate; it must uniquely identify a recent
   CLI-invoking session.
+- `obelisk --eval` tries `--nonce <token>` first, then script content under the
+  same 40-character and uniqueness rules. Escaping quotes inside a double-quoted
+  script changes the recorded text, so pass a nonce or use standard input there.
 
 Resolution is newest-wins within a ~15-minute recency window (both the
 message-text and tool-call legs are bounded to it, which keeps weeks-old
@@ -50,7 +68,8 @@ fast incremental build, whether or not the app daemon owns the index. Only when
 the recovery build loses the lease to a concurrent writer does the runtime fall
 back to polling freshly published snapshots, about every 300ms up to a ~4s cap.
 This latency applies only to nonce-carrying queries whose first lookup misses;
-other queries are unaffected. When nothing matches after the cap — or the
+other queries are unaffected. With `--no-refresh` the runtime checks the existing
+index once and never runs the recovery build. When nothing matches after the cap — or the
 newest records collide within the ~10s epsilon — nothing is marked and
 `current.session_id` is null: invocation identity is honestly unknown, with no
 further fallback.
@@ -79,7 +98,7 @@ rows. The CLI may refresh the index before running the script. The full contract
 below remain authoritative; discovery does not replace JavaScript queries.
 
 The default retrieval surface in CLI 0.3.0+ is available only in
-`obelisk --query` scripts:
+`obelisk --query` and `obelisk --eval` scripts:
 
 ```js
 overview, sessions, search, messages, memories, summaries, sql
@@ -122,6 +141,29 @@ whose message names the helper and the offending value.
 | `memories` | `memories(optsOrSessionIdOrLimit?)` | `sessionId`, `sessions`, `project`, `after`, `before`, `branch`, `source`, `limit`, `query` |
 | `overview` | `overview(optsOrProjectOrLimit?)` | `project`, `limit`, `projectLimit`, `memoryLimit` |
 <!-- query-help-options:end -->
+
+### `state`
+
+`state` is a plain object available in query scripts. It is data, not a helper,
+and nothing in it reaches the agent unless the script returns it.
+
+Each CLI call is its own process, so `state` starts empty on every `--query` or
+`--eval` call. It carries over only when a long-lived caller passes a state slot
+to the core `executeQuery()`. No shipped command does that yet.
+
+When a caller passes a slot:
+
+- State is saved after the script succeeds. A script that throws leaves the saved
+  state unchanged.
+- Saved values must read back the same: plain objects, arrays, strings, finite
+  numbers, booleans and `null`. Anything else, such as a `Map`, a `Date`, `NaN`,
+  a function or a circular reference, throws a `TypeError` that names its path.
+  Properties set to `undefined` are dropped.
+- One key holds up to 64 MiB; a larger state throws a `RangeError`. A store holds
+  up to 32 keys and 256 MiB in total and drops the least recently used keys
+  first. A key expires 30 minutes after its last use.
+- Overlapping queries on one key are not merged. The last one to finish wins, so
+  the caller must run them one at a time.
 
 ### Mutation Helpers
 
