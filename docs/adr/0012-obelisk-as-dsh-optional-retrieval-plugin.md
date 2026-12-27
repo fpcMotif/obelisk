@@ -74,3 +74,9 @@ changes to DSH-facing guidance are reviewed as plugin changes instead of being
 picked up implicitly. The checked-in skill tree is an intentional owned
 artifact. A later standalone repository can be a release mirror without
 changing runtime paths or package contents.
+
+**Amendment: plugin removed in this fork.** This fork no longer ships the DSH
+plugin, its publish workflow, its tests or its context-window evaluation script.
+Nobody here runs DeepSeek Harness, and the plugin cost a build step on every CI
+runner. The decision above stays as history, and other documents may still name
+the removed tests. Obelisk still indexes DeepSeek Harness sessions (ADR 0014).

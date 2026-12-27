@@ -63,7 +63,7 @@
 // v0/v2 system prompts never were either. `surfaceOp` replace semantics are
 // deliberately NOT applied: Obelisk indexes the append-only log verbatim so
 // pre-compaction history stays searchable (guarded by
-// tests/dsh-context-window-plugin.test.mjs); the replacement row simply
+// tests/deepseek-tree.test.mjs); the replacement row simply
 // appends like any other event.
 //
 // Format v4 notes (ADR-0014 amendment): v4 lifts the released tool/result

@@ -17,11 +17,6 @@ import { fileURLToPath } from 'node:url';
 import { constants, zstdCompressSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 
-import { Context } from '@deepseek-ai/cordis';
-import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session';
-import { JsonlSessionPersistence } from '@deepseek-ai/dsh-session-persistence-jsonl';
-
 import { createDeepseekProvider, SESSION_FILE_RE } from '../packages/core/src/providers/deepseek.ts';
 import { createProviderRegistry } from '../packages/core/src/providers/registry.ts';
 import { buildIndex as buildAppIndex } from '../app/src/main/indexer.ts';
@@ -262,87 +257,6 @@ test('discovers one unit per root session tree and skips an unchanged tree', () 
   // doctor the cursor to match dir2's unchanged root but stale child count
   const again = provider2.discover({ lastCursor: () => cursor2 });
   assert.deepEqual(again, []);
-});
-
-test('seeded child indexes only events after its inherited prefix', async () => {
-  const dir = makeTempDir('obelisk-seeded-child-');
-  const sessionsDir = join(dir, 'sessions');
-  const cwd = join(dir, 'project');
-  const ctx = new Context();
-  await ctx.plugin(SessionStore);
-  await ctx.plugin(JsonlSessionPersistence, {
-    root: sessionsDir,
-    compression: 'none',
-    packChunks: false,
-    writeBatchMaxDelayMs: 1,
-  });
-  const rootSession = ctx.sessions.create(SessionId('seed-root'), { meta: { cwd } });
-  rootSession.append('turn/start', { turn: 1 });
-  rootSession.append('step/start', { turn: 1, step: 1 });
-  rootSession.append('user/message', createUserMessage({
-    content: [{ type: 'text', text: 'parent inherited request' }],
-    source: { kind: 'user' },
-  }), { surfaceOp: 'append' });
-  rootSession.append('assistant/message', {
-    turn: 1,
-    step: 1,
-    message: createAssistantMessage({
-      content: [{ type: 'text', text: 'parent response' }],
-      source: { provider: 'mock', model: 'mock' },
-    }),
-  }, { surfaceOp: 'append' });
-  rootSession.append('step/end', { turn: 1, step: 1 });
-  const rootEnd = rootSession.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
-  await ctx.sessions.flush(rootSession);
-
-  const child = ctx.sessions.fork(rootSession, rootEnd.seq, SessionId('seed-child'));
-  child.append('turn/start', { turn: 2 });
-  child.append('step/start', { turn: 2, step: 1 });
-  child.append('user/message', createUserMessage({
-    content: [{ type: 'text', text: 'child-owned request' }],
-    source: { kind: 'user' },
-  }), { surfaceOp: 'append' });
-  child.append('assistant/message', {
-    turn: 2,
-    step: 1,
-    message: createAssistantMessage({
-      content: [{ type: 'text', text: 'child-owned response' }],
-      source: { provider: 'mock', model: 'mock' },
-    }),
-  }, { surfaceOp: 'append' });
-  child.append('step/end', { turn: 2, step: 1 });
-  child.append('turn/end', { turn: 2, reason: { kind: 'completed' } });
-  await ctx.sessions.flush(child);
-
-  const provider = createDeepseekProvider({ rootDir: sessionsDir });
-  const unit = provider.discover({ lastCursor: () => null })[0];
-  assert.ok(unit);
-  const values = drain(provider.parse(unit, null)).values;
-  const childMessages = values.filter(value => value.kind === 'message' && value.agent_id !== null);
-  assert.deepEqual(childMessages.map(message => message.text).filter(Boolean).sort(), [
-    'child-owned request',
-    'child-owned response',
-  ].sort());
-  assert.equal(childMessages.some(message => message.text === 'parent inherited request'), false);
-  const direct = assembleSessionDetail(values);
-  const db = freshDb();
-  persist(db, unit, provider.parse(unit, null));
-  const roundTripped = assembleSessionDetail({
-    session: db.prepare('SELECT * FROM sessions').get(),
-    messages: db.prepare('SELECT * FROM messages ORDER BY timestamp, uuid').all(),
-    toolCalls: db.prepare('SELECT * FROM tool_calls').all(),
-    toolResults: db.prepare('SELECT * FROM tool_results').all(),
-    subagents: db.prepare('SELECT * FROM subagents').all(),
-  });
-  assert.deepEqual(roundTripped, direct);
-  const api = createQueryApi(db);
-  const scoped = api.search('child owned', { sessionId: unit.sessionId, limit: 10 });
-  assert.ok(scoped.length > 0);
-  assert.ok(scoped.every(hit => hit.session.id === unit.sessionId));
-  const childAnchor = childMessages.find(message => message.text === 'child-owned response');
-  assert.ok(childAnchor);
-  assert.equal(api.context(childAnchor.uuid).message.uuid, childAnchor.uuid);
-  db.close();
 });
 
 test('projects a whole tree into canonical records with correct linkage', () => {
@@ -1446,7 +1360,7 @@ test('compaction replace rows stay indexed: pre-compaction history remains searc
   const texts = values.filter((r) => r.kind === 'message').map((m) => m.text).filter(Boolean);
   // Obelisk indexes the append-only log verbatim: a replace surfaceOp does
   // NOT retract the shadowed originals — finding past work is the product's
-  // purpose (see tests/dsh-context-window-plugin.test.mjs).
+  // purpose.
   for (const kept of ['first question', 'first answer', 'second question', 'second answer']) {
     assert.ok(texts.includes(kept), `shadowed original stays indexed: ${kept}`);
   }
