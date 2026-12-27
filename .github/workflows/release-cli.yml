@@ -26,7 +26,7 @@ jobs:
       - name: Record tarball hash
         run: |
           cd "$RUNNER_TEMP/cli-package"
-          sha256sum *.tgz > SHA256SUMS
+          sha256sum -- *.tgz > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: cli-package

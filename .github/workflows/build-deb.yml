@@ -20,6 +20,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-deb-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -49,9 +53,13 @@ jobs:
           NODE
       - run: npm ci
       - run: npm --prefix app ci
-      - run: npm test
-      - run: npm run typecheck
-      - run: npm run lint
+      - run: npm run build:core
+      - name: Repeat repository checks outside pull requests
+        if: github.event_name != 'pull_request'
+        run: |
+          npm test
+          npm run typecheck
+          npm run lint
       - name: Rebuild native dependencies for Electron
         working-directory: app
         run: npx --no-install electron-builder install-app-deps
