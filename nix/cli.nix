@@ -48,6 +48,7 @@ buildNpmPackage {
     test "$("$out/bin/obelisk" --version)" = "$version"
     echo "return sql('SELECT COUNT(*) AS count FROM sessions')[0].count" > "$TMPDIR/query.mjs"
     test "$("$out/bin/obelisk" --query "$TMPDIR/query.mjs")" = 0
+    test "$("$out/bin/obelisk" --eval "return 2 + 2" --no-refresh)" = 4
     skillDir="$out/share/skills/obelisk/obelisk"
     cmp ${../packaging/skill-package.json} "$skillDir/package.json"
     cmp ${../skill-doc/SKILL.md} "$skillDir/SKILL.md"

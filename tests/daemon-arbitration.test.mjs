@@ -73,6 +73,14 @@ test('a passive query reports when a daemon blocks its schema upgrade', () => {
 
   assert.equal(result.status, 1);
   assert.match(JSON.parse(result.stdout).error, /schema upgrade is blocked by daemon_active/i);
+
+  const unrefreshed = script => runCli(['--eval', script, '--no-refresh'], { home });
+  assert.equal(unrefreshed('return sessions().length;').stdout, '1\n');
+  assert.match(
+    JSON.parse(unrefreshed("return summaries('daemon-legacy');").stdout).error,
+    /schema upgrade is blocked by daemon_active/i,
+  );
+
   const check = new DatabaseSync(dbPath, { readOnly: true });
   assert.equal(check.prepare('PRAGMA table_info(index_state)').all().some(row => row.name === 'cursor'), false);
   assert.equal(check.prepare('PRAGMA table_info(summaries)').all().some(row => row.name === 'visibility'), false);

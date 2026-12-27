@@ -17,8 +17,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { runCli as runRuntime } from './cli-test-helpers.mjs';
 import { makeTempDir } from './temp-dirs.mjs';
@@ -251,6 +252,110 @@ test('--query surfaces an invalid messages mode through the existing error envel
   assert.equal(typeof payload.stack, 'string');
 });
 
+test('--eval prints the same output, errors and exit code as --query', async t => {
+  const { home } = populatedSearchHome();
+  const scriptPath = join(home, 'same-script.mjs');
+
+  for (const [script, status] of [
+    ['return { answer: 42 };', 0],
+    ["return search('needle', { sessionId: 'target-session' });", 0],
+    ['const unused = 1;', 0],
+    ['return 1; // trailing note', 0],
+    ["throw new Error('boom-envelope');", 1],
+    ["throw 'plain text';", 1],
+    ['return serch("needle");', 1],
+    ['return (;', 1],
+  ]) {
+    await t.test(script, () => {
+      writeFileSync(scriptPath, script);
+      const query = runRuntime(['--query', scriptPath], { home });
+      const inline = runRuntime(['--eval', script], { home });
+      const piped = runRuntime(['--eval', '-'], { home, input: script });
+
+      assert.equal(query.status, status, query.stderr || query.stdout);
+      for (const result of [inline, piped]) {
+        assert.equal(result.status, status);
+        if (status === 0) assert.equal(result.stdout, query.stdout);
+        else {
+          const { error, stack } = JSON.parse(result.stdout);
+          assert.equal(error, JSON.parse(query.stdout).error);
+          assert.equal(typeof stack, 'string');
+        }
+      }
+    });
+  }
+});
+
+test('--eval gives each process an empty state', () => {
+  const home = tempHome();
+  const first = runRuntime(['--eval', 'state.x = 7; return state.x;'], { home });
+  const second = runRuntime(['--eval', 'return state;'], { home });
+
+  assert.equal(first.stdout, '7\n', first.stderr);
+  assert.deepEqual(JSON.parse(second.stdout), {});
+});
+
+test('--query scripts may still declare their own state variable', () => {
+  const home = tempHome();
+  const scriptPath = join(home, 'own-state.mjs');
+  writeFileSync(scriptPath, "const state = new Map([['a', 1]]); return state.get('a');");
+  const declared = runRuntime(['--query', scriptPath], { home });
+  assert.equal(declared.stdout, '1\n', declared.stderr);
+
+  writeFileSync(scriptPath, "state = new Map([['a', 1]]); return state.get('a');");
+  const assigned = runRuntime(['--query', scriptPath], { home });
+  assert.equal(assigned.stdout, '1\n', assigned.stderr);
+});
+
+test('--eval --no-refresh answers from the existing index without indexing new sessions', () => {
+  const { home } = populatedSearchHome();
+  const count = ['--eval', 'return sessions().length;'];
+  const dbPath = join(home, '.obelisk', 'obelisk.sqlite');
+  assert.equal(runRuntime(count, { home }).stdout, '2\n');
+
+  const source = join(home, '.claude', 'projects', 'target', 'target-session.jsonl');
+  writeFileSync(
+    join(home, '.claude', 'projects', 'target', 'later-session.jsonl'),
+    readFileSync(source, 'utf8').replaceAll('target-', 'later-'),
+  );
+  const db = new DatabaseSync(dbPath);
+  db.prepare("UPDATE index_state SET mtime=? WHERE jsonl_path='__last_build__'").run(Date.now() - 31000);
+  db.close();
+
+  const nonce = ['--nonce', 'nonce-that-is-not-indexed-yet'];
+  assert.equal(runRuntime([...count, '--no-refresh', ...nonce], { home }).stdout, '2\n');
+  assert.equal(runRuntime(count, { home }).stdout, '3\n');
+});
+
+test('--eval --no-refresh reports a missing index instead of returning empty results', () => {
+  const home = tempHome();
+  const result = runRuntime(['--eval', 'return sessions();', '--no-refresh'], { home });
+
+  assert.equal(result.status, 1);
+  assert.match(JSON.parse(result.stdout).error, /^No Obelisk index at .*obelisk\.sqlite; run once with index refresh enabled to build it$/);
+  assert.equal(existsSync(join(home, '.obelisk', 'obelisk.sqlite')), false);
+});
+
+test('--eval rejects arguments it would otherwise ignore', async t => {
+  const home = tempHome();
+  for (const [args, error, input] of [
+    [['return 1;', '--typo'], 'Unknown --eval option: --typo'],
+    [['--no-refresh'], '--eval requires a script'],
+    [['return 1;', '--nonce'], '--nonce requires a value'],
+    [['return', '1;'], '--eval takes one script; quote the whole script as a single argument'],
+    [['   '], '--eval requires a script'],
+    [[''], '--eval requires a script'],
+    [[], '--eval requires a script'],
+    [['-'], '--eval requires a script', ''],
+  ]) {
+    await t.test(args.join(' '), () => {
+      const result = runRuntime(['--eval', ...args], { home, input });
+      assert.equal(result.status, 1);
+      assert.equal(JSON.parse(result.stdout).error, error);
+    });
+  }
+});
+
 test('--attune surfaces a throw as { error, stack } and exits 1', () => {
   const home = tempHome();
   // Attune requires an initialized index; bring one up so the script's own
@@ -278,6 +383,7 @@ test('unknown verb prints usage to stderr and exits non-zero', () => {
   assert.equal(result.stdout, '');
   assert.match(result.stderr, /Usage:/);
   assert.match(result.stderr, /--build/);
+  assert.match(result.stderr, /--eval/);
 });
 
 test('--search tolerates FTS-special input via safe tokenization', () => {
