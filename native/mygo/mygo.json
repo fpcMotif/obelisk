@@ -1,0 +1,10 @@
+{
+  "name": "Obelisk",
+  "slug": "obelisk",
+  "identifier": "dev.obelisk.mygo",
+  "version": "0.1.0",
+  "copyright": "Copyright (C) 2026 tommy0103 and contributors.",
+  "license": "AGPL-3.0-only",
+  "main": "./cmd/obelisk-mygo",
+  "out": "dist"
+}
