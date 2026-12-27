@@ -8,13 +8,7 @@ import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { types as utilTypes } from 'node:util';
 
-import {
-  DB_PATH,
-  buildIndex,
-  searchText,
-  executeQuery,
-  executeAttune,
-} from '../../core/src/core.ts';
+const loadCore = () => import('../../core/src/core.ts');
 
 async function main() {
   const args = process.argv.slice(2);
@@ -37,6 +31,7 @@ async function main() {
   }
   if (args[0] === '--build') {
     try {
+      const { DB_PATH, buildIndex } = await loadCore();
       const result = buildIndex({ force: true });
       if (!('complete' in result) || result.complete !== true) {
         const reason = 'reason' in result && typeof result.reason === 'string'
@@ -69,6 +64,7 @@ async function main() {
   }
   if (args[0] === '--search' && args[1]) {
     try {
+      const { searchText } = await loadCore();
       // --nonce <token> marks this invocation in the transcript so the query
       // layer can identify the invoking session; it is not part of the FTS text.
       let nonce: string | undefined;
@@ -107,6 +103,7 @@ async function main() {
   }
   if (args[0] === '--query' && args[1]) {
     try {
+      const { executeQuery } = await loadCore();
       const script = readFileSync(resolve(args[1]), 'utf8');
       // Nonce candidates, tried in order: the file path as typed (not
       // resolved), then the script content itself. The transcript records the
@@ -126,7 +123,10 @@ async function main() {
     return;
   }
   if (args[0] === '--attune' && args[1]) {
-    try { emit(await executeAttune(readFileSync(resolve(args[1]), 'utf8'))); } catch (error) { fail(error); }
+    try {
+      const { executeAttune } = await loadCore();
+      emit(await executeAttune(readFileSync(resolve(args[1]), 'utf8')));
+    } catch (error) { fail(error); }
     return;
   }
   if (args[0] === 'install') {
