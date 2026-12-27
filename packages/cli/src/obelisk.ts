@@ -16,10 +16,17 @@ import {
   executeAttune,
 } from '../../core/src/core.ts';
 
+const CONTENT_NONCE_MIN_CHARS = 40;
+
+function contentNonce(script: string): { value: string; strict: true }[] {
+  const value = script.trim();
+  return value.length >= CONTENT_NONCE_MIN_CHARS ? [{ value, strict: true }] : [];
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const fail = (value: unknown): void => {
-    const error = value instanceof Error || (args[0] === '--query' && utilTypes.isNativeError(value))
+    const error = value instanceof Error || (['--query', '--eval'].includes(args[0]) && utilTypes.isNativeError(value))
       ? value : new Error(String(value));
     process.stdout.write(JSON.stringify({ error: error.message, stack: error.stack }) + '\n');
     process.exitCode = 1;
@@ -116,12 +123,29 @@ async function main() {
       // to safely identify a session, so the path stands alone there. Content
       // is not unique by construction, so it resolves in strict mode: exactly
       // one recent matching session that itself invoked the CLI, else null.
-      const CONTENT_NONCE_MIN_CHARS = 40;
-      const trimmed = script.trim();
-      const nonceCandidates = trimmed.length >= CONTENT_NONCE_MIN_CHARS
-        ? [args[1], { value: trimmed, strict: true }]
-        : [args[1]];
-      emit(await executeQuery(script, { invocationNonce: nonceCandidates }));
+      emit(await executeQuery(script, { invocationNonce: [args[1], ...contentNonce(script)] }));
+    } catch (error) { fail(error); }
+    return;
+  }
+  if (args[0] === '--eval') {
+    try {
+      let source: string | undefined;
+      let nonce: string | undefined;
+      let refresh = true;
+      for (let i = 1; i < args.length; i++) {
+        const arg = args[i];
+        if (arg === '--no-refresh') refresh = false;
+        else if (arg === '--nonce') {
+          nonce = args[++i];
+          if (!nonce) throw new Error('--nonce requires a value');
+        } else if (arg.startsWith('--')) throw new Error(`Unknown --eval option: ${arg}`);
+        else if (source === undefined) source = arg;
+        else throw new Error('--eval takes one script; quote the whole script as a single argument');
+      }
+      const script = source === '-' ? readFileSync(0, 'utf8') : source;
+      if (!script?.trim()) throw new Error('--eval requires a script');
+      const invocationNonce = [...(nonce ? [nonce] : []), ...contentNonce(script)];
+      emit(await executeQuery(script, { invocationNonce, refresh }));
     } catch (error) { fail(error); }
     return;
   }
@@ -144,7 +168,7 @@ async function main() {
     }
     return;
   }
-  process.stderr.write('Usage:\n  obelisk install [skills options]\n  obelisk --build\n  obelisk --search "text" [--limit N] [--project-path PATH] [--session-id ID] [--snippet-tokens N] [--context-limit 0..6] [--after ISO] [--before ISO] [--source ID] [--nonce TOKEN] [-- literal text...]\n  obelisk --query <file.js>\n  obelisk --attune <file.js>\n');
+  process.stderr.write('Usage:\n  obelisk install [skills options]\n  obelisk --build\n  obelisk --search "text" [--limit N] [--project-path PATH] [--session-id ID] [--snippet-tokens N] [--context-limit 0..6] [--after ISO] [--before ISO] [--source ID] [--nonce TOKEN] [-- literal text...]\n  obelisk --query <file.js>\n  obelisk --eval "code" | - [--nonce TOKEN] [--no-refresh]\n  obelisk --attune <file.js>\n');
   process.exitCode = 1;
 }
 

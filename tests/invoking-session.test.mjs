@@ -427,6 +427,35 @@ test('cli --query marks the invoking session via script content when the path is
   assert.ok(hits.every(h => h.id === 'content-invoking-session' && h.invoking === true));
 });
 
+test('cli --eval marks the invoking session via --nonce or the inline script', () => {
+  const home = tempHome('obelisk-invoking-eval-');
+  const projectDir = join(home, '.claude', 'projects', '-tmp-eval');
+  mkdirSync(projectDir, { recursive: true });
+  const nonce = 'obq-eval-77d1-live-invocation';
+  const short = 'return overview().current.session_id;';
+  const long = "const current = overview().current; return current.session_id;";
+  const now = new Date().toISOString();
+  for (const [session, command] of [
+    ['eval-nonce-session', `obelisk --eval "${short}" --nonce ${nonce}`],
+    ['eval-content-session', `obelisk --eval "${long}"`],
+  ]) {
+    writeFileSync(join(projectDir, `${session}.jsonl`), `${JSON.stringify({
+      uuid: `${session}-call`, type: 'assistant', timestamp: now, cwd: '/tmp/eval',
+      message: { role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${session}`, name: 'Bash', input: { command } }] },
+    })}\n`);
+  }
+
+  for (const [args, expected] of [
+    [[short, '--nonce', nonce], 'eval-nonce-session'],
+    [[long], 'eval-content-session'],
+    [[short], null],
+  ]) {
+    const result = runCli(['--eval', ...args], { home });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(JSON.parse(result.stdout), expected);
+  }
+});
+
 test('cli --query does not treat short script content as a nonce candidate', () => {
   // `return overview().current.session_id;` is under the distinctiveness
   // floor: only the path remains, a hidden path resolves nothing, and the

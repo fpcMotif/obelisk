@@ -19,7 +19,23 @@ npm install --global @obelisk-apps/cli
 obelisk --version
 obelisk install
 obelisk --query /tmp/query.mjs
+obelisk --eval "return overview({ limit: 6 })"
 ```
+
+### Inline scripts
+
+`--eval` runs a query script without a file. Pass the script as one argument, or
+pass `-` to read it from standard input:
+
+```bash
+obelisk --eval - --no-refresh <<'JS'
+return sessions({ limit: 5 }).map(s => s.title);
+JS
+```
+
+Output, errors and exit codes match `--query`. `--no-refresh` skips indexing for
+that call and answers from the existing index. `--nonce TOKEN` identifies the
+invoking session, as it does for `--search`.
 
 ### Multiple Claude Code roots
 

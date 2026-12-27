@@ -56,8 +56,19 @@ JS
 obelisk --query "$qfile"
 ```
 
-The CLI runs the file in an async wrapper; `return` emits JSON. The helper
-API is read-only, but `--query` evaluates JavaScript with the privileges of
+For a short script, or when the shell cannot write files, pipe it to `--eval -`:
+
+```bash
+obelisk --eval - <<'JS'
+const hits = search('auth fix', { limit: 5 });
+return hits.map(h => ({ session_id: h.session.id, uuid: h.message.uuid }));
+JS
+```
+
+CLI 0.5.0 and earlier print their usage text instead; use a query file there.
+
+The CLI runs the script in an async wrapper; `return` emits JSON. The helper
+API is read-only, but `--query` and `--eval` evaluate JavaScript with the privileges of
 the CLI process — it is not an isolated sandbox. Only run trusted scripts. For broad
 history, adapt the first-pass recipe in query patterns instead of this tiny
 keyword example.
@@ -70,11 +81,14 @@ obelisk --search "keyword" --nonce "obq-<unique-token-you-invent>"
 
 Type a unique literal nonce: shell substitutions cannot identify the invocation in the transcript.
 Query-file identity resolves through its recorded path or script content.
+`--eval` identity resolves through `--nonce` or script content of at least 40 characters.
 
 ## Fresh index and permissions
 
 A successful CLI invocation is required: it refreshes `~/.obelisk/obelisk.sqlite`
 before retrieval. Never degrade to a stale, read-only index when refresh fails.
+`--eval --no-refresh` skips the refresh. Use it only after a successful call in the
+same task, never to get past a failed one.
 
 If the command fails with a write-permission error for `~/.obelisk` (such as
 `SQLITE_READONLY`, `EACCES`, or `EPERM`), rerun the same command with

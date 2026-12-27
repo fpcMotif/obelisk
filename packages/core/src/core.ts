@@ -11,6 +11,7 @@
 // via type stripping in development, while the CLI package ships readable,
 // non-bundled tsc output. Core source lives in the @obelisk/core workspace.
 
+import { existsSync } from 'node:fs';
 import { createContext, runInNewContext } from 'node:vm';
 import { types as utilTypes } from 'node:util';
 import { QUERY_CONTRACT } from './query-contract.ts';
@@ -26,12 +27,14 @@ import type { ProviderRegistry } from './providers/registry.ts';
 import { openCopilotChronicleWithNodeSqlite } from './providers/copilot-node.ts';
 import { createQueryApi, createAttuneApi } from './query.ts';
 import type { SqliteDb } from './sqlite-types.ts';
+import type { StateSlot } from './state-store.ts';
 import { nodeSqliteTransactionAdapter } from './tx.ts';
 import { runRetryableWriteTransaction } from './write-coordinator.ts';
 import { openHermesStoreWithNodeSqlite } from './providers/hermes-node.ts';
 import { openOpencodeDatabaseWithNodeSqlite } from './providers/opencode-node.ts';
 
 export { buildIndex, DB_PATH };
+export { StateStore } from './state-store.ts';
 
 type SandboxApi = Record<string, unknown>;
 
@@ -45,6 +48,11 @@ interface InvocationOptions {
   // when exactly one recent session matches and that session itself holds a
   // recent CLI invocation record; anything else is honest null.
   invocationNonce?: string | readonly (string | { value: string; strict?: boolean })[];
+}
+
+interface QueryOptions extends InvocationOptions {
+  refresh?: boolean;
+  state?: StateSlot;
 }
 
 interface IndexIssue {
@@ -75,7 +83,7 @@ function reportIndexIssues(build: unknown): void {
   }
 }
 
-function refreshQueryIndex(): { providerRegistry: ProviderRegistry; invocationWaitOptions?: InvocationWaitOptions } {
+function refreshQueryIndex(refresh = true): { providerRegistry: ProviderRegistry; invocationWaitOptions?: InvocationWaitOptions } {
   const settings = readPersistedProviderSettings();
   const providerRegistry = createConfiguredBuiltinProviderRuntime(settings.settings, {
     openCopilotChronicle: openCopilotChronicleWithNodeSqlite,
@@ -97,6 +105,15 @@ function refreshQueryIndex(): { providerRegistry: ProviderRegistry; invocationWa
       invocationWaitOptions: { build: () => undefined, pollCapMs: 0 },
     };
   }
+  if (!refresh) {
+    if (!existsSync(DB_PATH)) {
+      throw new Error(`No Obelisk index at ${DB_PATH}; run once with index refresh enabled to build it`);
+    }
+    // A blocked schema upgrade is not an error here. The script may not touch the
+    // changed columns, and executeQuery reports the block if it fails.
+    ensureReadableSchema();
+    return { providerRegistry, invocationWaitOptions: { build: () => undefined, pollCapMs: 0 } };
+  }
   // The pre-query refresh is a full-inventory pass, and for a CLI-only user
   // it is their reconciliation: there is no watcher to reconcile against.
   // It therefore verifies prefixes (strict) instead of trusting cooperative
@@ -113,17 +130,20 @@ function rethrowUnlessSchemaBlocked(error: unknown): never {
   throw error;
 }
 
+function createSandbox(api: SandboxApi): SandboxApi {
+  return {
+    ...api, JSON, Math, Array, Object, Set, Map, Date, RegExp,
+    parseInt, parseFloat, String, Number, Boolean, Error, Promise, console, setTimeout,
+  };
+}
+
 // Run a user-supplied CodeAct script. The script body runs as an async IIFE
 // with a 30s timeout; its `return` value is resolved. This uses node:vm for
 // convenience scoping, not as a security boundary — see
 // https://nodejs.org/api/vm.html#vm-executing-javascript
-function runCodeActScript(api: SandboxApi, scriptContent: string): Promise<unknown> {
-  const sandbox = {
-    ...api, JSON, Math, Array, Object, Set, Map, Date, RegExp,
-    parseInt, parseFloat, String, Number, Boolean, Error, Promise, console, setTimeout,
-  };
+function runCodeActScript(sandbox: SandboxApi, scriptContent: string): Promise<unknown> {
   const ctx = createContext(sandbox);
-  return runInNewContext(`(async()=>{${scriptContent}})()`, ctx, { timeout: 30000 });
+  return runInNewContext(`(async()=>{${scriptContent}\n})()`, ctx, { timeout: 30000 });
 }
 
 // Recency bound for the tool_calls leg below: `input_json LIKE '%nonce%'` is
@@ -276,7 +296,7 @@ export const RECENT_CLI_INVOKER_MESSAGES_SQL = `
     `;
 
 // Sessions holding a recent record of an actual CLI invocation (`obelisk
-// --query ...` / `obelisk --search ...` in a tool-call command line or message
+// --query ...`, `--eval ...` or `--search ...` in a tool-call command line or message
 // text). Bounded to the same recency window as the nonce legs.
 function recentCliInvokerSessions(
   db: SqliteDb,
@@ -437,13 +457,22 @@ export function searchText(text: string, opts?: Record<string, unknown>, invocat
 }
 
 // Execute a read-only CodeAct query script and resolve its returned value.
-export async function executeQuery(scriptContent: string, invocation?: InvocationOptions): Promise<unknown> {
-  const { providerRegistry, invocationWaitOptions } = refreshQueryIndex();
-  const invokingSessionId = resolveInvokingSessionIdWithWait(invocation?.invocationNonce, providerRegistry, invocationWaitOptions);
+export async function executeQuery(
+  scriptContent: string,
+  { invocationNonce, refresh, state }: QueryOptions = {},
+): Promise<unknown> {
+  const { providerRegistry, invocationWaitOptions } = refreshQueryIndex(refresh);
+  const invokingSessionId = resolveInvokingSessionIdWithWait(invocationNonce, providerRegistry, invocationWaitOptions);
   const db = openReadDb();
   try {
     try {
-      return await runCodeActScript(createQueryApi(db, { providerRegistry, invokingSessionId }), scriptContent);
+      const sandbox = createSandbox({
+        ...createQueryApi(db, { providerRegistry, invokingSessionId }),
+        state: state?.load() ?? {},
+      });
+      const result = await runCodeActScript(sandbox, scriptContent);
+      state?.save(sandbox.state);
+      return result;
     } catch (error) {
       // Restrict classification to scripts whose first executable operation is
       // resolving the call target. Arbitrary scripts can forge VM error stacks.
@@ -500,7 +529,7 @@ export async function executeAttune(scriptContent: string): Promise<unknown> {
     // retryable transaction wrapper, so lock contention is waited out by the
     // same budget instead of failing the open with a misleading error.
     runMutation(() => probeAttuneMemoryLayer(db));
-    return await runCodeActScript(createAttuneApi(db, runMutation), scriptContent);
+    return await runCodeActScript(createSandbox(createAttuneApi(db, runMutation)), scriptContent);
   } finally {
     db.close();
   }
