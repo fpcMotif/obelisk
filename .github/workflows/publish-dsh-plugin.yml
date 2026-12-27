@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   publish:
+    if: github.repository == 'tommy0103/obelisk'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

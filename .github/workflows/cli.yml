@@ -8,7 +8,31 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: cli-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  lint:
+    name: Lint and types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
+      - run: npm ci
+      - run: npm --prefix app ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm run build:core
+      - run: npm run typecheck
+      - run: npm run lint
+
   package:
     name: Node 22 / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -98,8 +122,6 @@ jobs:
       - run: npm ci
       - run: npm --prefix app ci
       - run: npm run build:core
-      - run: npm run typecheck
-      - run: npm run lint
       - name: Rebuild native modules for Electron
         working-directory: app
         run: npx --no-install electron-builder install-app-deps

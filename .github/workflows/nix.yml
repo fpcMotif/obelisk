@@ -3,6 +3,7 @@ name: Nix packages
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths: &package-paths
       - '.github/workflows/nix.yml'
       - 'flake.*'
@@ -19,6 +20,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: nix-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   packages:
