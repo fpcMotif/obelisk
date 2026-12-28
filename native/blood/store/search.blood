@@ -1,34 +1,5 @@
 namespace obelisk.store
 
-pub struct SearchQuery {
-    pub text: str = "",
-    pub source: SourceFilter = .All,
-    pub project: str = "",
-    pub session_id: str = "",
-    pub include_meta: bool = false,
-    pub fallback_or: bool = true,
-    pub snippet_tokens: i64 = 24,
-    pub limit: u64 = 50,
-}
-
-@derive(Eq, Show)
-pub struct SearchHit {
-    pub uuid: str,
-    pub session_id: str,
-    pub snippet: str,
-    pub text_length: u64,
-    pub role: Option<str>,
-    pub content_type: Option<str>,
-    pub is_meta: bool,
-    pub timestamp: Option<str>,
-    pub model: Option<str>,
-    pub cwd: Option<str>,
-    pub source: str,
-    pub session_title: Option<str>,
-    pub session_project: Option<str>,
-    pub session_started_at: Option<str>,
-}
-
 priv fn Db.search_with(db: Db, q: SearchQuery, fts: str) -> Vec<SearchHit> needs { Sqlite } fails { DbError } {
     let clauses: Vec<str> = ["mf.text MATCH ?", "COALESCE(m.visibility, 'visible') = 'visible'"]
     let binds: Vec<Bind> = [.Int(std.num.clamp(q.snippet_tokens, 1, 64)), .Text(fts.clone())]

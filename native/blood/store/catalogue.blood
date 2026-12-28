@@ -1,54 +1,5 @@
 namespace obelisk.store
 
-@derive(Eq, Show)
-pub enum SourceFilter { All, DefaultClaude, Only(str) }
-
-@derive(Eq, Show, Default)
-pub struct Session {
-    pub id: str,
-    pub title: Option<str>,
-    pub project: Option<str>,
-    pub project_path: Option<str>,
-    pub started_at: Option<str>,
-    pub ended_at: Option<str>,
-    pub git_branch: Option<str>,
-    pub version: Option<str>,
-    pub message_count: i64,
-    pub jsonl_path: Option<str>,
-    pub source: str,
-}
-
-pub struct CatalogueQuery {
-    pub source: SourceFilter = .All,
-    pub project: str = "",
-    pub quiet: bool = false,
-    pub text: str = "",
-    pub descending: bool = true,
-    pub limit: u64 = 100,
-    pub offset: u64 = 0,
-}
-
-@derive(Eq, Show, Default)
-pub struct CataloguePage {
-    pub rows: Vec<Session>,
-    pub total: u64,
-}
-
-@derive(Eq, Show)
-pub struct ProjectFacet {
-    pub project: str,
-    pub project_path: Option<str>,
-    pub sessions: u64,
-    pub last_active: Option<str>,
-}
-
-@derive(Eq, Show)
-pub struct SourceStat {
-    pub source: str,
-    pub sessions: u64,
-    pub last_indexed: Option<str>,
-}
-
 const SESSION_COLUMNS: str = "s.id, s.title, s.project, s.project_path, s.started_at, s.ended_at, s.git_branch, s.version, COALESCE(s.message_count, 0), s.jsonl_path, COALESCE(s.source, 'claude')"
 
 priv fn session_of(r: Row) -> Session needs { Sqlite } {

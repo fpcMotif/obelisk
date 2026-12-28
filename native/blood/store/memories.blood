@@ -1,28 +1,5 @@
 namespace obelisk.store
 
-@derive(Copy, Eq, Show)
-pub enum BodySource { Column, File, Summary }
-
-@derive(Eq, Show)
-pub struct Memory {
-    pub id: str,
-    pub body: str,
-    pub body_source: BodySource,
-    pub updated_at: str,
-    pub deleted_at: Option<str>,
-    pub deleted_reason: Option<str>,
-    pub content_hash: str,
-    pub session_id: Option<str>,
-    pub session_title: Option<str>,
-    pub project: Option<str>,
-    pub message_start: Option<str>,
-    pub message_end: Option<str>,
-    pub path: Option<str>,
-    pub anchors: Option<str>,
-    pub summary: Option<str>,
-    pub created_at: Option<str>,
-}
-
 pub fn Memory.is_archived(m: Memory) -> bool { m.deleted_at.is_some() }
 
 priv fn fnv1a_hex(text: str) -> str {

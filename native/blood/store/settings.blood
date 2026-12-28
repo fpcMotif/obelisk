@@ -1,27 +1,5 @@
 namespace obelisk.store
 
-@derive(Eq, Show)
-pub struct Pragmas {
-    pub read_only: bool,
-    pub journal_mode: str,
-    pub busy_timeout_ms: i64,
-    pub cache_size: i64,
-    pub temp_store: i64,
-    pub mmap_size: i64,
-}
-
-@derive(Eq, Show, Default)
-pub struct Stats {
-    pub total_sessions: u64,
-    pub titled_sessions: u64,
-    pub quiet_sessions: u64,
-    pub active_memories: u64,
-    pub archived_memories: u64,
-    pub sources: Vec<SourceStat>,
-    pub db_bytes: u64,
-    pub wal_bytes: u64,
-}
-
 pub fn file_bytes(path: str) -> u64 needs { std.sys.Fs } {
     let read = try {
         let real = std.sys.Fs.resolve(path)?
