@@ -53,8 +53,6 @@ fn call(name: str, input: str, output: str) -> obelisk.store.ToolCall {
     c
 }
 
-fn kinds(rows: Vec<Row>) -> str { std.text.join(rows.map { r => std.text.show(r.kind) }, " ") }
-
 fn texts(rows: Vec<Row>) -> Vec<str> { rows.map { r => r.text.clone() } }
 
 fn body(c: obelisk.store.ToolCall, all: bool) -> Vec<Row> {
