@@ -23,6 +23,17 @@ fn run_build() -> BuildResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, 
     }
 }
 
+fn wait_for_file(path: str) -> bool needs { std.os.KqueueSys, std.sys.Fs } {
+    let w = IndexWatch.open(path)
+    defer w.close()
+    loop {
+        if std.sys.Fs.exists(path) ?? false { return true }
+        let batch = std.os.KeventBatch64 { items: [std.os.Kevent64.zero(); 64] }
+        let got = try std.os.KqueueSys.kevent64_64(w.fd(), .None, 0, mut batch, 64, 0, .Some(std.os.Timespec { sec: 3, nsec: 0 }))
+        if !(got is .Ok(n) && n > 0) { return false }
+    }
+}
+
 test "a rebuild runs obelisk --build and keeps its output" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
@@ -53,7 +64,7 @@ test "a failing rebuild reports its exit code, and a missing command says so" {
 }
 
 test "leaving a running build lets it finish" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.KqueueSys } {
         let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
         defer dir.close_quiet()
         let done = dir.join("done")?
@@ -65,11 +76,7 @@ test "leaving a running build lets it finish" {
             }
         }
         assert !(std.sys.Fs.exists(done)?)
-        for _ in 0..300 {
-            if std.sys.Fs.exists(done)? { break }
-            std.sys.Clock.sleep(std.time.millis(10))
-        }
-        assert std.sys.Fs.exists(done)?
+        assert wait_for_file(done)
     }
 }
 
