@@ -1,6 +1,5 @@
 namespace obelisk.app
 
-pub const ROW_H: f32 = 62.0
 const WINDOW: u64 = 200
 const HIT_LIMIT: u64 = 50
 const TYPING_PAUSE_MS: i64 = 150
@@ -76,6 +75,7 @@ pub struct State {
     pub moves: u64 = 0,
     pub wheel: f32 = 0.0,
     pub look: Look = Look.of(true),
+    pub glow: bool = false,
 }
 
 pub fn State.row(s: State, ix: u64) -> Option<view obelisk.store.Session> {

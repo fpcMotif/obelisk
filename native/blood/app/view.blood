@@ -1,5 +1,6 @@
 namespace obelisk.app
 
+pub const ROW_H: f32 = 62.0
 const SIDEBAR_W: f32 = 370.0
 const PAD: f32 = 10.0
 const TITLE_BAR_H: f32 = 30.0
@@ -86,6 +87,7 @@ priv fn draw_row(mut v: ui.View<Msg>, s: State, ix: u64) {
     let title = if row.title is .Some(t) { t.trim() } else { "" }
     v.col_ix(ix, ui.Box { h: .Fixed { pt: ROW_H }, style: back }) { mut v =>
         v.on_click(Msg.Pick(ix))
+        if on && s.glow { let _ = v.paint_rect(glow_mark(SIDEBAR_W - 1.0, ROW_H, ix.to_f32(), k.theme.is_dark())) }
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             v.rect("age", ui.Box { w: .Fixed { pt: 3.5 }, h: .Fill, style: v.style(surface(k.age(age_of(when, s.now)))) })
             v.col("text", ui.Box { h: .Fill, gap: 5.0, justify: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>

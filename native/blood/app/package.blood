@@ -12,7 +12,7 @@ Package {
         Dep { name: "hero", source: .Git { url: "https://github.com/Porabuild/BloodHeroUI.git", tag: "v0.2.0", path: "packages/components" } }
     ]
     ffi: Ffi {
-        symbols: ["obelisk_dark", "obelisk_watch_look"]
+        symbols: ["obelisk_dark", "obelisk_watch_look", "blood_mac_register_material"]
         macos: Link {
             c_sources: ["native/look_mac.c"]
             frameworks: ["CoreFoundation"]

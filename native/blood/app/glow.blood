@@ -1,0 +1,85 @@
+namespace obelisk.app
+
+pub const GLOW: u32 = 1
+pub const GLOW_REACH: f32 = 10.0
+
+extern service Shade {
+    @target(os: "macos") fn register(host: u64, slot: u32, source: [u8], entry: [u8]) -> u32 = "blood_mac_register_material"
+}
+
+pub fn load_glow(sh: ui.Window) -> bool needs { Shade } {
+    if !(std.os.target() is .MacOs) { return false }
+    Shade.register(sh.core.host_handle(), GLOW, GLOW_SHADER, "glow_row_fs") == GLOW
+}
+
+pub fn glow_mark(w: f32, h: f32, flow: f32, dark: bool) -> ui.PaintRect {
+    ui.PaintRect {
+        at: ui.Rect.new(-GLOW_REACH, -GLOW_REACH, w + 2.0 * GLOW_REACH, h + 2.0 * GLOW_REACH), material: GLOW
+        fill: ui.Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }
+        border_w: 1.0
+        border_color: ui.Color { r: flow, g: if dark { 0.0 } else { 1.0 }, b: 0.0, a: 1.0 }
+    }
+}
+
+priv const GLOW_SHADER: str = """
+static float glow_hash(float2 p) { return fract(sin(dot(p, float2(41.3f, 289.1f))) * 45758.547f); }
+static float glow_noise(float2 p) {
+    float2 i = floor(p), f = fract(p);
+    f = f * f * f * (f * (f * 6.0f - 15.0f) + 10.0f);
+    return mix(mix(glow_hash(i), glow_hash(i + float2(1, 0)), f.x), mix(glow_hash(i + float2(0, 1)), glow_hash(i + float2(1, 1)), f.x), f.y);
+}
+static float glow_cloud(float2 p) {
+    float2 q = float2(0.8f * p.x + 0.6f * p.y, 0.8f * p.y - 0.6f * p.x);
+    return 0.65f * glow_noise(p) + 0.35f * glow_noise(q * 2.3f + 7.1f);
+}
+
+fragment QuadFOut glow_row_fs(
+    QuadVOut in [[stage_in]], device const QuadInst *quads [[buffer(0)]], constant FrameUniforms &u [[buffer(1)]],
+    device const ClipRect *clips [[buffer(2)]], constant float2 &target_px [[buffer(4)]]
+) {
+    device const QuadInst &q = quads[in.iid];
+    float2 pt = frag_pt(in.pos, u.viewport_pt, target_px, u.scale);
+    float aa = 0.5f / max(u.scale, 1.0f);
+    float cover = 1.0f;
+    if ((q.flags & 32u) != 0u) { uint slot = q.flags >> 16u; if (slot >= 16384u) discard_fragment(); cover = clip_coverage(clips[slot], pt, aa); }
+    else if (clip_reject(q.clip, pt)) discard_fragment();
+
+    float reach = 10.0f;
+    float2 size = q.rect.zw - 2.0f * reach;
+    float2 p = pt - q.rect.xy - reach;
+    float d = sdf_rrect(p - size * 0.5f, size * 0.5f, 10.0f, true);
+    float inside = clamp(0.5f - d / (2.0f * aa), 0.0f, 1.0f);
+    float inset = max(-d, 0.0f), out = max(d, 0.0f);
+
+    float fall = (0.55f * exp(-out / 2.6f) + 0.45f * exp(-out / 6.0f)) * smoothstep(reach, 0.0f, out);
+    float3 halo = float3(0.34f, 0.008f, 0.018f) * fall * 0.50f;
+
+    float across = p.x / size.x, down = p.y / size.y;
+    float flow = float(q.second_ink.x);
+    float2 g = float2(p.x * 0.013f + flow * 0.35f, p.y * 0.034f + flow * 0.8f);
+    float2 bend = float2(glow_cloud(g + 3.7f), glow_cloud(g + 11.9f));
+    float n = glow_cloud(g * 1.35f + 1.5f * bend);
+    float vein = exp(-abs(n - 0.5f) * 34.0f);
+    float quiet = 0.16f + 0.84f * smoothstep(0.22f, 0.58f, across) * smoothstep(size.x - 80.0f, size.x - 190.0f, p.x);
+
+    float3 glass = mix(float3(0.092f, 0.0060f, 0.0125f), float3(0.036f, 0.0026f, 0.0060f), smoothstep(0.0f, 1.0f, down));
+    glass *= 0.72f + 0.56f * bend.x;
+    glass += float3(0.105f, 0.0070f, 0.0120f) * vein * quiet;
+    glass += float3(0.105f, 0.0070f, 0.0110f) * exp(-inset / 3.4f);
+    glass += float3(0.300f, 0.0900f, 0.0800f) * exp(-inset / 0.8f) * smoothstep(0.55f, 0.0f, down);
+
+    if (q.second_ink.y > 0.5f) {
+        halo = float3(0.62f, 0.10f, 0.13f) * fall * 0.30f;
+        glass = mix(float3(0.955f, 0.700f, 0.690f), float3(0.905f, 0.560f, 0.555f), smoothstep(0.0f, 1.0f, down));
+        glass *= 0.96f + 0.08f * bend.x;
+        glass -= float3(0.030f, 0.150f, 0.145f) * vein * quiet;
+        glass -= float3(0.050f, 0.200f, 0.190f) * exp(-inset / 2.4f);
+        glass += float3(0.110f, 0.260f, 0.260f) * exp(-inset / 0.8f) * smoothstep(0.55f, 0.0f, down);
+    }
+
+    float solid = inside * 0.93f;
+    float3 c = glass * solid + halo * (1.0f - inside);
+    float a = solid + fall * 0.30f * (1.0f - inside);
+    return quad_over(float4(c * cover, a * cover));
+}
+"""

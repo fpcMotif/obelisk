@@ -307,13 +307,14 @@ priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
     0
 }
 
-priv fn show(mut state: State, mut live: LiveDb, mut watch: obelisk.store.IndexWatch) -> u8 needs { obelisk.store.Sqlite, std.os.KqueueSys, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, ui.WindowHost, ui.desktop.Host, Appearance } {
+priv fn show(mut state: State, mut live: LiveDb, mut watch: obelisk.store.IndexWatch) -> u8 needs { obelisk.store.Sqlite, std.os.KqueueSys, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, ui.WindowHost, ui.desktop.Host, Appearance, Shade } {
     let job: Option<obelisk.store.BuildJob> = .None
     let app = ui.app.Runner.open<ui.app.Main, Msg>()
     defer app.close()
     let fd = watch.fd()
     let look_fd = watch_system_look()
     state.look = Look.of(system_dark())
+    let shaded = false
     while app.next(
         mut state,
         { s, mut sh => {
@@ -335,6 +336,11 @@ priv fn show(mut state: State, mut live: LiveDb, mut watch: obelisk.store.IndexW
             let taken = app.take_slot(slot)
             if move taken is .Some(w) {
                 redraw = state.settle(w.session.scene)
+                if !shaded {
+                    shaded = true
+                    state.glow = load_glow(w.sh)
+                    redraw = redraw || state.glow
+                }
                 app.restore_slot(slot, move w)
             }
         }
@@ -373,7 +379,7 @@ pub fn main() -> u8 {
             let report = collect_measure(paths)
             return write_stdout(measure_report_json(report))
         }
-        provide { std.os.KqueueSys, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, Appearance } {
+        provide { std.os.KqueueSys, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, Appearance, Shade } {
             let state = State { db_path: paths.db_path.clone(), warning: paths.legacy_warning() ?? "", paths: paths.clone() }
             let live = LiveDb.empty()
             defer live.close()
