@@ -1,18 +1,5 @@
 namespace obelisk.app
 
-extern service Appearance {
-    @target(os: "macos") fn dark() -> u32 = "obelisk_dark"
-    @target(os: "macos") fn watch() -> i32 = "obelisk_watch_look"
-}
-
-fn system_dark() -> bool needs { Appearance } {
-    if std.os.target() is .MacOs { Appearance.dark() != 0 } else { true }
-}
-
-fn watch_system_look() -> i32 needs { Appearance } {
-    if std.os.target() is .MacOs { Appearance.watch() } else { -1 }
-}
-
 @derive(Copy, Eq, Show)
 pub enum Age { Fresh, Recent, Older, Old }
 

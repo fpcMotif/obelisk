@@ -128,14 +128,20 @@ priv fn Db.workflows_where(db: Db, filter: str, id: str) -> Vec<Workflow> needs 
     rows
 }
 
-pub fn Db.session_detail(db: Db, session_id: str) -> SessionDetail needs { Sqlite } fails { DbError } {
+pub fn Db.session_detail(db: Db, session_id: str, limit: u64 = 0) -> SessionDetail needs { Sqlite } fails { DbError } {
     let id: Vec<Bind> = [.Text(session_id.clone())]
+    let part = id.clone()
+    let scope = MAIN_MESSAGES.clone()
+    if limit > 0 {
+        part.push(.Int(limit.to_i64()))
+        scope = "m.rowid IN (SELECT m.rowid FROM messages m WHERE $MAIN_MESSAGES ORDER BY m.timestamp, m.uuid LIMIT ?2)"
+    }
     let session = db.session(session_id)?
     let workflows = db.workflows_where("session_id = ?1", session_id)?
     let rows = TimelineRows {
-        messages: db.query("read messages", "SELECT $MESSAGE_COLUMNS FROM messages m WHERE $MAIN_MESSAGES ORDER BY m.timestamp, m.uuid", id) { r => message_of(r) }?,
-        calls: db.query("read tool calls", "SELECT $CALL_COLUMNS FROM messages m CROSS JOIN tool_calls tc ON tc.message_uuid = m.uuid WHERE $MAIN_MESSAGES AND tc.session_id = ?1 ORDER BY tc.rowid", id) { r => call_of(r) }?,
-        results: db.query("read tool results", "SELECT $RESULT_COLUMNS FROM messages m CROSS JOIN tool_results tr ON tr.message_uuid = m.uuid WHERE $MAIN_MESSAGES AND tr.session_id = ?1 ORDER BY tr.rowid", id) { r => result_of(r) }?,
+        messages: db.query("read messages", "SELECT $MESSAGE_COLUMNS FROM messages m WHERE $scope ORDER BY m.timestamp, m.uuid", part) { r => message_of(r) }?,
+        calls: db.query("read tool calls", "SELECT $CALL_COLUMNS FROM messages m CROSS JOIN tool_calls tc ON tc.message_uuid = m.uuid WHERE $scope AND tc.session_id = ?1 ORDER BY tc.rowid", part) { r => call_of(r) }?,
+        results: db.query("read tool results", "SELECT $RESULT_COLUMNS FROM messages m CROSS JOIN tool_results tr ON tr.message_uuid = m.uuid WHERE $scope AND tr.session_id = ?1 ORDER BY tr.rowid", part) { r => result_of(r) }?,
         subagents: db.subagents_where("session_id = ?1", session_id)?,
         workflows: workflows.clone(),
     }
