@@ -307,21 +307,25 @@ priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
     0
 }
 
-priv fn show(mut state: State, mut live: LiveDb, mut watch: obelisk.store.IndexWatch) -> u8 needs { obelisk.store.Sqlite, std.os.KqueueSys, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+priv fn show(mut state: State, mut live: LiveDb, mut watch: obelisk.store.IndexWatch) -> u8 needs { obelisk.store.Sqlite, std.os.KqueueSys, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, ui.WindowHost, ui.desktop.Host, Appearance } {
     let job: Option<obelisk.store.BuildJob> = .None
     let app = ui.app.Runner.open<ui.app.Main, Msg>()
     defer app.close()
     let fd = watch.fd()
+    let look_fd = watch_system_look()
+    state.look = Look.of(system_dark())
     while app.next(
         mut state,
         { s, mut sh => {
-            sh.window(ui.app.MAIN, "Obelisk", 1120.0, 760.0)
+            sh.window_with(ui.app.MAIN, "Obelisk", ui.app.WindowSpec { theme: hero.kit(s.look.theme), ..ui.app.WindowSpec.standard(1120.0, 760.0) })
             if fd >= 0 && !s.due { sh.fd(fd, Msg.Changed) }
+            if look_fd >= 0 { sh.fd(look_fd, Msg.Look(true)) }
         } },
         { _id, s, mut v => draw(s, mut v) },
         { mut s, move msg, mut cmds => {
             if msg is .Changed { let _ = watch.sync() }
-            update_with_db(mut s, mut live, move msg, mut cmds)
+            let news = if msg is .Look(_) { Msg.Look(system_dark()) } else { msg }
+            update_with_db(mut s, mut live, move news, mut cmds)
         } },
     ) {
         if app.open_error_count() > 0 { break }
@@ -369,7 +373,7 @@ pub fn main() -> u8 {
             let report = collect_measure(paths)
             return write_stdout(measure_report_json(report))
         }
-        provide { std.os.KqueueSys, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+        provide { std.os.KqueueSys, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, Appearance } {
             let state = State { db_path: paths.db_path.clone(), warning: paths.legacy_warning() ?? "", paths: paths.clone() }
             let live = LiveDb.empty()
             defer live.close()

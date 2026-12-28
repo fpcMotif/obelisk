@@ -44,10 +44,10 @@ pub fn age_label(raw: str, now: i64) -> str {
     "${d / (365 * DAY)}y ago"
 }
 
-pub fn age_color(raw: str, now: i64) -> u32 {
-    let .Some(at) = epoch_seconds(raw) else { return 0x475569 }
+pub fn age_of(raw: str, now: i64) -> Age {
+    let .Some(at) = epoch_seconds(raw) else { return .Old }
     let d = std.num.max(now - at, 0)
-    if d < 7 * DAY { 0xa855f7 } else if d < 30 * DAY { 0x6366f1 } else if d < 90 * DAY { 0x64748b } else { 0x475569 }
+    if d < 7 * DAY { .Fresh } else if d < 30 * DAY { .Recent } else if d < 90 * DAY { .Older } else { .Old }
 }
 
 pub fn short_time(raw: str) -> str {

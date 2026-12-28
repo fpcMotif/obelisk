@@ -16,10 +16,10 @@ test "ages and age colors follow the session list" {
     assert age_label("2026-12-17T11:00:00Z", now) == "1h ago"
     assert age_label("2026-12-15T12:00:00Z", now) == "2d ago"
     assert age_label("bad", now) == "—"
-    assert age_color("2026-12-15T12:00:00Z", now) == 0xa855f7
-    assert age_color("2026-12-01T12:00:00Z", now) == 0x6366f1
-    assert age_color("2026-10-15T12:00:00Z", now) == 0x64748b
-    assert age_color("2026-06-01T12:00:00Z", now) == 0x475569
+    assert age_of("2026-12-15T12:00:00Z", now) == .Fresh
+    assert age_of("2026-12-01T12:00:00Z", now) == .Recent
+    assert age_of("2026-10-15T12:00:00Z", now) == .Older
+    assert age_of("2026-06-01T12:00:00Z", now) == .Old
 }
 
 test "short times survive text that is not a timestamp" {

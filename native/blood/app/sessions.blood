@@ -39,6 +39,7 @@ pub enum Msg {
     Agent(u64),
     Back,
     Reveal,
+    Look(bool),
 }
 
 pub struct State {
@@ -74,6 +75,7 @@ pub struct State {
     pub stamp: str = "",
     pub moves: u64 = 0,
     pub wheel: f32 = 0.0,
+    pub look: Look = Look.of(true),
 }
 
 pub fn State.row(s: State, ix: u64) -> Option<view obelisk.store.Session> {
@@ -432,7 +434,7 @@ priv fn State.configure(mut s: State, msg: ConfigMsg, mut cmds: ui.Cmds<Msg>) ->
 
 pub fn update_with_db(mut s: State, mut live: LiveDb, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
     s.now = std.sys.Clock.wall().ns / 1000000000
-    if !(msg is .Config(.Tick) | .Changed | .Refresh) { s.notice = "" }
+    if !(msg is .Config(.Tick) | .Changed | .Refresh | .Look(_)) { s.notice = "" }
     let load = true
     let top = s.trail.len()
     match msg {
@@ -527,6 +529,10 @@ pub fn update_with_db(mut s: State, mut live: LiveDb, move msg: Msg, mut cmds: u
         }
         .ToggleHits => {
             s.hits_open = !s.hits_open
+            load = false
+        }
+        .Look(dark) => {
+            if s.look.theme.is_dark() != dark { s.look = Look.of(dark) }
             load = false
         }
         _ => {}

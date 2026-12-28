@@ -1,28 +1,29 @@
 namespace obelisk.app
 
-priv fn draw_memory_row(mut v: ui.View<Msg>, l: MemoryList, ix: u64, now: i64) {
+priv fn draw_memory_row(mut v: ui.View<Msg>, k: Look, l: MemoryList, ix: u64, now: i64) {
     let m = l.all[l.shown[ix]]
     let on = m.id == l.picked
-    let back = v.style(ui.Style { bg: .Some(rgb(if on { BG_SELECTED } else { BG_PANEL })), hover_bg: .Some(rgb(if on { BG_SELECTED } else { BG_HOVER })) })
+    let back = v.style(ui.Style { bg: .Some(if on { k.picked } else { k.panel }), hover_bg: .Some(if on { k.picked } else { k.hover }) })
     v.col_ix(ix, ui.Box { h: .Fixed { pt: ROW_H }, style: back }) { mut v =>
         v.on_click(Msg.Memory(.Pick(ix)))
         v.col("text", ui.Box { h: .Fill, gap: 5.0, justify: .Center, pad: ui.Insets.xy(13.0, 0.0) }) { mut v =>
             v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                words(mut v, "title", ui.tokens.fit(memory_title(m), 42, .Right), 12.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, FG_PRIMARY)
+                words(mut v, "title", ui.tokens.fit(memory_title(m), 42, .Right), 12.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, k.ink)
                 v.space()
-                words(mut v, "age", age_label(m.updated_at, now), 10.5, 0, FG_SUBTLE)
+                words(mut v, "age", age_label(m.updated_at, now), 10.5, 0, k.faint)
             }
             v.row("meta", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                words(mut v, "project", ui.tokens.fit(or_text(m.project, "unscoped"), 24, .Right), 11.0, 0, FG_MUTED)
+                words(mut v, "project", ui.tokens.fit(or_text(m.project, "unscoped"), 24, .Right), 11.0, 0, k.muted)
                 v.space()
-                words(mut v, "from", body_source_label(m.body_source), 10.5, 0, if m.body_source == .Summary { WARNING } else { FG_SUBTLE })
+                words(mut v, "from", body_source_label(m.body_source), 10.5, 0, if m.body_source == .Summary { k.warn } else { k.faint })
             }
         }
-        v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(surface(HAIRLINE)) })
+        v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(surface(k.line)) })
     }
 }
 
 pub fn draw_memory_list(mut v: ui.View<Msg>, s: State) {
+    let k: view Look = s.look
     let l = s.memories
     let facets = l.projects()
     let pills: Vec<Pill> = []
@@ -35,24 +36,24 @@ pub fn draw_memory_list(mut v: ui.View<Msg>, s: State) {
     let head_h = FIELD_H + GAP + MODE_H + GAP + block_h(ends.len())
     let view = std.num.max(v.height() - TABS_H - head_h - 1.0, ROW_H)
     v.col("head", ui.Box { h: .Fixed { pt: head_h }, gap: GAP, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
-        v.field("recall", "Search memories", l.text, field_spec(mut v)) { move text => Msg.Memory(.Typed(move text)) }
+        v.field("recall", "Search memories", l.text, field_spec(mut v, k)) { move text => Msg.Memory(.Typed(move text)) }
         v.row("mode", ui.Box { h: .Fixed { pt: MODE_H }, gap: 4.0, align: .Center }) { mut v =>
-            draw_mode(mut v, "active", "Active ${s.stats.active_memories}", !l.archived, Msg.Memory(.Archived(false)))
-            draw_mode(mut v, "archived", "Archived ${s.stats.archived_memories}", l.archived, Msg.Memory(.Archived(true)))
+            draw_mode(mut v, k, "active", "Active ${s.stats.active_memories}", !l.archived, Msg.Memory(.Archived(false)))
+            draw_mode(mut v, k, "archived", "Archived ${s.stats.archived_memories}", l.archived, Msg.Memory(.Archived(true)))
             v.space()
-            words(mut v, "shown", "${l.shown.len()} shown", 11.0, 0, FG_SUBTLE)
+            words(mut v, "shown", "${l.shown.len()} shown", 11.0, 0, k.faint)
         }
-        draw_pills(mut v, "projects", pills, ends)
+        draw_pills(mut v, k, "projects", pills, ends)
     }
-    v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(surface(HAIRLINE)) })
+    v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(surface(k.line)) })
     if l.shown.is_empty() {
         let why = if !l.text.trim().is_empty() || !l.project.is_empty() { "No memories match." } else if l.archived { "No archived memories." } else { "No memories saved yet." }
-        v.col("none", ui.Box { h: .Fixed { pt: view }, align: .Center, justify: .Center }) { mut v => words(mut v, "none", why, 12.0, 0, FG_SUBTLE) }
+        v.col("none", ui.Box { h: .Fixed { pt: view }, align: .Center, justify: .Center }) { mut v => words(mut v, "none", why, 12.0, 0, k.faint) }
         return
     }
     let at = list_at(l.top, l.shown.len(), view)
     v.list("memories", ui.Box { h: .Fixed { pt: view } }, at) { mut v =>
-        for ix in at.first..at.end { draw_memory_row(mut v, l, ix, s.now) }
+        for ix in at.first..at.end { draw_memory_row(mut v, k, l, ix, s.now) }
     }
     v.on_input() { move e =>
         match e.kind {
@@ -65,22 +66,23 @@ pub fn draw_memory_list(mut v: ui.View<Msg>, s: State) {
 }
 
 pub fn draw_memory(mut v: ui.View<Msg>, s: State) {
+    let k: view Look = s.look
     let picked = s.memories.current()
     let .Some(m) = picked else {
-        draw_center(mut v, "Select a memory")
+        draw_center(mut v, k, "Select a memory")
         return
     }
     let cells = (pane_width(mut v) / 7.6).to_u64()
-    v.col("top", ui.Box { gap: 7.0, pad: ui.Insets { left: 20.0, top: 16.0, right: 20.0, bottom: 12.0 }, style: v.style(surface(BG_PANEL)) }) { mut v =>
-        words(mut v, "title", ui.tokens.fit(memory_title(m), if cells > 20 { cells - 8 } else { 12 }, .Right), 15.0, ui.FACE_SEMIBOLD, FG_PRIMARY)
+    v.col("top", ui.Box { gap: 7.0, pad: ui.Insets { left: 20.0, top: 16.0, right: 20.0, bottom: 12.0 }, style: v.style(surface(k.panel)) }) { mut v =>
+        words(mut v, "title", ui.tokens.fit(memory_title(m), if cells > 20 { cells - 8 } else { 12 }, .Right), 15.0, ui.FACE_SEMIBOLD, k.ink)
         v.row("facts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            words(mut v, "state", if m.is_archived() { "Archived" } else { "Active" }, 11.0, ui.FACE_MEDIUM, if m.is_archived() { DEL_FG } else { ADD_FG })
-            words(mut v, "facts", ui.tokens.fit(joined([or_text(m.project, ""), "updated ${short_time(m.updated_at)}"]), if cells > 60 { cells - 44 } else { 16 }, .Right), 11.0, 0, FG_MUTED)
+            words(mut v, "state", if m.is_archived() { "Archived" } else { "Active" }, 11.0, ui.FACE_MEDIUM, if m.is_archived() { k.bad } else { k.good })
+            words(mut v, "facts", ui.tokens.fit(joined([or_text(m.project, ""), "updated ${short_time(m.updated_at)}"]), if cells > 60 { cells - 44 } else { 16 }, .Right), 11.0, 0, k.muted)
             v.space()
-            if !or_text(m.session_id, "").is_empty() { link(mut v, "source", "Open session", Msg.Memory(.Source)) }
-            if !or_text(m.path, "").is_empty() { link(mut v, "reveal", "Show in Finder", Msg.Memory(.Reveal)) }
+            if !or_text(m.session_id, "").is_empty() { link(mut v, k, "source", "Open session", Msg.Memory(.Source)) }
+            if !or_text(m.path, "").is_empty() { link(mut v, k, "reveal", "Show in Finder", Msg.Memory(.Reveal)) }
         }
     }
-    v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(surface(HAIRLINE)) })
-    draw_sheet(mut v, s.memories.sheet, .None)
+    v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(surface(k.line)) })
+    draw_sheet(mut v, k, s.memories.sheet, .None)
 }
