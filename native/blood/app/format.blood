@@ -2,24 +2,15 @@ namespace obelisk.app
 
 const DAY: i64 = 86400
 
-priv fn all_digits(s: str) -> bool {
-    let b: [u8] = s
-    for i in 0..b.len() {
-        let c = b[i]
-        if c < '0' || c > '9' { return false }
-    }
-    !b.is_empty()
-}
-
 pub fn epoch_seconds(raw: str) -> Option<i64> {
     let s = raw.trim()
-    if all_digits(s) {
+    if !s.is_empty() && std.text.skip_bytes(s, 0, |c| c >= '0' && c <= '9') == s.len() {
         let n: Option<i64> = try s.parse_i64()
         return n.map { move v => if v > 10000000000 { v / 1000 } else { v } }
     }
     let full = if s.len() == 10 { "${s}T00:00:00Z" } else { s.replace(" ", "T") }
     if full.len() == 16 { full.push(":00") }
-    let zoned = full.ends_with("Z") || full.ends_with("z") || (full.len() > 19 && (full[19..].contains("+") || full[19..].contains("-")))
+    let zoned = full.ends_with("Z") || full.ends_with("z") || std.text.find_byte_from(full, 19, |c| c == '+' || c == '-').is_some()
     if !zoned { full.push("Z") }
     let t: Option<std.time.Timestamp> = try std.time.parse_rfc3339(full)
     t.map { move v => v.ns / 1000000000 }
@@ -30,12 +21,15 @@ pub fn or_text(value: Option<str>, fallback: str) -> str {
 }
 
 pub fn session_time(s: obelisk.store.Session) -> str {
-    if s.ended_at is .Some(t) { t.clone() } else if s.started_at is .Some(t) { t.clone() } else { "" }
+    if s.ended_at is .Some(t) { t.clone() } else { or_text(s.started_at, "") }
+}
+
+priv fn seconds_since(raw: str, now: i64) -> Option<i64> {
+    epoch_seconds(raw).map { move at => std.num.max(now - at, 0) }
 }
 
 pub fn age_label(raw: str, now: i64) -> str {
-    let .Some(at) = epoch_seconds(raw) else { return "—" }
-    let d = std.num.max(now - at, 0)
+    let .Some(d) = seconds_since(raw, now) else { return "—" }
     if d < 60 { return "just now" }
     if d < 3600 { return "${d / 60}m ago" }
     if d < DAY { return "${d / 3600}h ago" }
@@ -45,8 +39,7 @@ pub fn age_label(raw: str, now: i64) -> str {
 }
 
 pub fn age_of(raw: str, now: i64) -> Age {
-    let .Some(at) = epoch_seconds(raw) else { return .Old }
-    let d = std.num.max(now - at, 0)
+    let .Some(d) = seconds_since(raw, now) else { return .Old }
     if d < 7 * DAY { .Fresh } else if d < 30 * DAY { .Recent } else if d < 90 * DAY { .Older } else { .Old }
 }
 
@@ -111,49 +104,23 @@ pub fn snippet_line(snippet: str, width: u64) -> Vec<Segment> {
     out
 }
 
-priv fn clean_snippet(snippet: str) -> Option<str> {
-    let raw: [u8] = snippet
-    let dirty = for i in 0..raw.len() {
-        let c = raw[i]
-        if c == '\n' || c == '\r' || c == '\t' { break true }
-    } else {
-        false
-    }
-    if !dirty { return .None }
-    let buf = std.bytes.Bytes.with_capacity(raw.len())
-    let from: u64 = 0
-    for i in 0..raw.len() {
-        let c = raw[i]
-        if c == '\n' || c == '\r' || c == '\t' {
-            if i > from { buf.push_bytes(raw[from..i]) }
-            buf.push_byte(' ')
-            from = i + 1
-        }
-    }
-    if from < raw.len() { buf.push_bytes(raw[from..raw.len()]) }
-    .Some(buf.to_str() ?? "")
-}
-
-priv fn scan_snippet_segments(rest: str) -> Vec<Segment> {
-    let len = rest.len()
-    let out: Vec<Segment> = []
-    let hit = false
-    let at: u64 = 0
-    while at < len {
-        let mark = if hit { "»" } else { "«" }
-        let next = rest.find_from(mark, at) ?? len
-        if next > at {
-            out.push(Segment { text: rest[at..next].clone(), hit })
-        }
-        at = if next < len { next + mark.len() } else { len }
-        hit = !hit
-    }
+priv fn one_line(text: view str) -> str {
+    if !(text.contains("\n") || text.contains("\r") || text.contains("\t")) { return text.to_owned() }
+    let out = std.text.with_capacity(text.len())
+    for c in text.chars() { out.push_scalar(if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }) }
     out
 }
 
 pub fn snippet_segments(snippet: str) -> Vec<Segment> {
-    match clean_snippet(snippet) {
-        .Some(clean) => scan_snippet_segments(clean)
-        .None => scan_snippet_segments(snippet)
+    let out: Vec<Segment> = []
+    let hit = false
+    let at: u64 = 0
+    while at < snippet.len() {
+        let mark = if hit { "»" } else { "«" }
+        let next = snippet.find_from(mark, at) ?? snippet.len()
+        if next > at { out.push(Segment { text: one_line(snippet[at..next]), hit }) }
+        at = next + mark.len()
+        hit = !hit
     }
+    out
 }

@@ -38,32 +38,26 @@ pub fn Row.make(base: Row, kind: RowKind, text: str) -> Row {
 
 priv fn Row.guess(r: Row) -> f32 {
     match r.kind {
-        .Gap => { return 12.0 }
-        .Foot => { return 8.0 }
-        .Rule => { return 13.0 }
-        .Head => { return 34.0 }
-        .Toggle => { return 30.0 }
-        _ => {}
-    }
-    let b: [u8] = r.text
-    let lines: u64 = 1 + b.len() / GUESS_COLUMNS
-    for i in 0..b.len() { if b[i] == '\n' { lines += 1 } }
-    match r.kind {
-        .Line => lines.to_f32() * 17.0
-        .Code => lines.to_f32() * 17.0 + 8.0
-        _ => lines.to_f32() * 19.0 + 8.0
+        .Gap => 12.0
+        .Foot => 8.0
+        .Rule => 13.0
+        .Head => 34.0
+        .Toggle => 30.0
+        .Line => wrapped_lines(r.text) * 17.0
+        .Code => wrapped_lines(r.text) * 17.0 + 8.0
+        _ => wrapped_lines(r.text) * 19.0 + 8.0
     }
 }
 
+priv fn wrapped_lines(text: str) -> f32 { (1 + text.len() / GUESS_COLUMNS + std.text.count(text, "\n")).to_f32() }
+
 pub fn chunks(text: str, max_lines: u64, max_bytes: u64) -> Vec<str> {
-    let b: [u8] = text
-    let len = b.len()
     let out: Vec<str> = []
     let from: u64 = 0
     let at: u64 = 0
     let lines: u64 = 0
-    while at < len {
-        let ends = b[at] == '\n'
+    while at < text.len() {
+        let ends = text.byte(at) == '\n'
         at += 1
         if ends { lines += 1 }
         if lines == max_lines {
@@ -80,15 +74,11 @@ pub fn chunks(text: str, max_lines: u64, max_bytes: u64) -> Vec<str> {
             }
         }
     }
-    if from < len || out.is_empty() { out.push(text[from..].clone()) }
+    if from < text.len() || out.is_empty() { out.push(text[from..].clone()) }
     out
 }
 
-pub fn push_text(mut out: Vec<Row>, base: Row, kind: RowKind, text: str) {
-    for part in chunks(text, CHUNK_LINES, CHUNK_BYTES) { out.push(Row.make(base, kind, part)) }
-}
-
-pub fn push_line(mut out: Vec<Row>, base: Row, lead: str, text: str, tone: Tone) {
+fn push_line(mut out: Vec<Row>, base: Row, lead: str, text: str, tone: Tone) {
     let parts = chunks(text, CHUNK_LINES, CHUNK_BYTES)
     for i in 0..parts.len() {
         let row = Row.make(base, .Line, parts[i])
@@ -98,77 +88,67 @@ pub fn push_line(mut out: Vec<Row>, base: Row, lead: str, text: str, tone: Tone)
     }
 }
 
-priv fn flush(mut out: Vec<Row>, base: Row, kind: RowKind, mut lines: Vec<str>) {
-    if lines.is_empty() { return }
-    push_text(mut out, base, kind, std.text.join(lines, "\n"))
-    lines.clear()
+priv fn flush(mut out: Vec<Row>, base: Row, kind: RowKind, mut block: Vec<str>) {
+    if block.is_empty() { return }
+    for part in chunks(std.text.join(block, "\n"), CHUNK_LINES, CHUNK_BYTES) { out.push(Row.make(base, kind, part)) }
+    block.clear()
 }
 
 priv fn heading_level(t: str) -> u8 {
-    let b: [u8] = t
-    let n: u64 = 0
-    while n < b.len() && b[n] == '#' { n += 1 }
-    if n >= 1 && n <= 6 && n < b.len() && b[n] == ' ' { n.to_u8() } else { 0 }
+    let n = std.text.skip_bytes(t, 0, |c| c == '#')
+    if n >= 1 && n <= 6 && n < t.len() && t.byte(n) == ' ' { n.to_u8() } else { 0 }
 }
 
 priv fn marker_len(t: str) -> u64 {
-    let b: [u8] = t
-    if b.len() >= 2 && (b[0] == '-' || b[0] == '*' || b[0] == '+') && b[1] == ' ' { return 2 }
-    let n: u64 = 0
-    while n < b.len() && b[n] >= '0' && b[n] <= '9' { n += 1 }
-    if n > 0 && n < 10 && n + 1 < b.len() && b[n] == '.' && b[n + 1] == ' ' { n + 2 } else { 0 }
+    if t.len() >= 2 && (t.byte(0) == '-' || t.byte(0) == '*' || t.byte(0) == '+') && t.byte(1) == ' ' { return 2 }
+    let n = std.text.skip_bytes(t, 0, |c| c >= '0' && c <= '9')
+    if n > 0 && n < 10 && n + 1 < t.len() && t.byte(n) == '.' && t.byte(n + 1) == ' ' { n + 2 } else { 0 }
+}
+
+priv fn marked_row(line: str, t: str, base: Row) -> Option<Row> {
+    if t == "---" || t == "***" || t == "___" { return .Some(Row.make(base, .Rule, "")) }
+    let level = heading_level(t)
+    if level > 0 { return .Some(Row.make(base, .Heading(level), t[level.to_u64()..].trim())) }
+    if t.starts_with(">") { return .Some(Row.make(base, .Quote, t[1..].trim())) }
+    let mark = marker_len(t)
+    if mark == 0 { return .None }
+    let row = Row.make(base, .Bullet, t[mark..].trim())
+    row.lead = " ".repeat(std.num.min(line.find(t) ?? 0, 12))
+    row.lead.push(if mark == 2 { "•" } else { t[0..mark - 1] })
+    .Some(move row)
 }
 
 pub fn markdown_rows(raw: str, base: Row, mut out: Vec<Row>) {
-    let para: Vec<str> = []
-    let table: Vec<str> = []
-    let code: Vec<str> = []
+    let block: Vec<str> = []
+    let kind = RowKind.Para
     let fenced = false
     for line in raw.lines() {
-        let t = line.trim()
+        let t = line.trim_view()
         if t.starts_with("```") {
-            flush(mut out, base, .Para, mut para)
-            flush(mut out, base, .Code, mut table)
-            flush(mut out, base, .Code, mut code)
+            flush(mut out, base, kind, mut block)
             let lang = t[3..].trim()
             if !fenced && !lang.is_empty() { out.push(Row.make(base, .Lang, lang)) }
             fenced = !fenced
             continue
         }
-        if fenced {
-            code.push(line.clone())
-            continue
+        let table = !fenced && t.starts_with("|")
+        if !fenced && !table {
+            if marked_row(line, t, base) is .Some(row) {
+                flush(mut out, base, kind, mut block)
+                out.push(move row)
+                continue
+            }
+            if t.is_empty() {
+                flush(mut out, base, kind, mut block)
+                continue
+            }
         }
-        if t.starts_with("|") {
-            flush(mut out, base, .Para, mut para)
-            table.push(t.clone())
-            continue
+        let next: RowKind = if fenced || table { .Code } else { .Para }
+        if next != kind {
+            flush(mut out, base, kind, mut block)
+            kind = next
         }
-        flush(mut out, base, .Code, mut table)
-        let level = heading_level(t)
-        let mark = marker_len(t)
-        let rule = t == "---" || t == "***" || t == "___"
-        let quote = t.starts_with(">")
-        if !t.is_empty() && level == 0 && mark == 0 && !rule && !quote {
-            para.push(line.clone())
-            continue
-        }
-        flush(mut out, base, .Para, mut para)
-        if rule {
-            out.push(Row.make(base, .Rule, ""))
-        } else if level > 0 {
-            out.push(Row.make(base, .Heading(level), t[level.to_u64()..].trim()))
-        } else if quote {
-            out.push(Row.make(base, .Quote, t[1..].trim()))
-        } else if mark > 0 {
-            let row = Row.make(base, .Bullet, t[mark..].trim())
-            let depth = line.find(t) ?? 0
-            for _ in 0..std.num.min(depth, 12) { row.lead.push(" ") }
-            row.lead.push(if mark == 2 { "•" } else { t[0..mark - 1] })
-            out.push(move row)
-        }
+        block.push(if table { t.to_owned() } else { line.clone() })
     }
-    flush(mut out, base, .Para, mut para)
-    flush(mut out, base, .Code, mut table)
-    flush(mut out, base, .Code, mut code)
+    flush(mut out, base, kind, mut block)
 }

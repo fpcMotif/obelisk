@@ -8,6 +8,7 @@ test "timestamps read as RFC 3339, SQLite text, dates and epoch numbers" {
     assert epoch_seconds("2026-12-17") == .Some(1797465600)
     assert epoch_seconds("1797508800000") == .Some(1797508800)
     assert epoch_seconds("").is_none() && epoch_seconds("not a time").is_none()
+    assert epoch_seconds("日本語日本語日本語").is_none() && epoch_seconds("2026-12-17T12:00:0日").is_none()
 }
 
 test "ages and age colors follow the session list" {
