@@ -125,30 +125,17 @@ priv fn resolve_cli_paths(override_db: Option<str>) -> Result<obelisk.store.Path
     }
 }
 
-priv fn layout_name(layout: obelisk.store.Layout) -> str {
-    match layout {
-        .Custom => "custom"
-        .Legacy => "legacy"
-        .Xdg => "xdg"
-    }
-}
-
 priv fn missing_diagnostics_info(paths: obelisk.store.Paths, exists: bool) -> obelisk.store.DiagnosticsInfo needs { std.sys.Fs } {
-    let marker = obelisk.store.metadata_never_index_path(paths)
-    let present = std.sys.Fs.exists(marker) ?? false
-    let db_bytes = if exists { obelisk.store.file_bytes(paths.db_path) } else { 0 }
-    let wal_bytes = if exists { obelisk.store.file_bytes("${paths.db_path}-wal") } else { 0 }
-    obelisk.store.DiagnosticsInfo {
-        paths: paths.clone(),
-        metadata_never_index_path: marker,
-        metadata_never_index_present: present,
-        db_exists: exists,
-        db_bytes,
-        wal_bytes,
-        page_size_bytes: 0,
-        pragmas: obelisk.store.Pragmas { read_only: true, journal_mode: "", busy_timeout_ms: 0, cache_size: 0, temp_store: 0, mmap_size: 0 },
-        stats: obelisk.store.Stats { total_sessions: 0, titled_sessions: 0, quiet_sessions: 0, active_memories: 0, archived_memories: 0, sources: [], db_bytes, wal_bytes },
+    let info = obelisk.store.missing_diagnostics(paths)
+    info.pragmas.journal_mode = ""
+    if exists {
+        info.db_exists = true
+        info.db_bytes = obelisk.store.file_bytes(paths.db_path)
+        info.wal_bytes = obelisk.store.file_bytes("${paths.db_path}-wal")
+        info.stats.db_bytes = info.db_bytes
+        info.stats.wal_bytes = info.wal_bytes
     }
+    info
 }
 
 priv fn load_diagnostics(paths: obelisk.store.Paths) -> obelisk.store.DiagnosticsInfo needs { obelisk.store.Sqlite, std.sys.Fs } {
@@ -166,62 +153,8 @@ priv fn load_diagnostics(paths: obelisk.store.Paths) -> obelisk.store.Diagnostic
 }
 
 priv fn diagnostics_info_json(info: obelisk.store.DiagnosticsInfo) -> str {
-    let w = std.json.Writer.with_capacity(1024)
-    w.begin_object()
-    w.field_bool("db_exists", info.db_exists)
-    w.field_u64("db_bytes", info.db_bytes)
-    w.field_u64("wal_bytes", info.wal_bytes)
-    w.field_i64("page_size_bytes", info.page_size_bytes)
-    w.field_str("metadata_never_index_path", info.metadata_never_index_path)
-    w.field_bool("metadata_never_index_present", info.metadata_never_index_present)
-    w.key("paths")
-    w.begin_object()
-    w.field_str("layout", layout_name(info.paths.layout))
-    w.field_str("config_dir", info.paths.config_dir)
-    w.field_str("data_dir", info.paths.data_dir)
-    w.field_str("settings_path", info.paths.settings_path)
-    w.field_str("db_path", info.paths.db_path)
-    w.field_str("writer_lock_path", info.paths.writer_lock_path)
-    w.field_str("recap_dir", info.paths.recap_dir)
-    w.field_str("legacy_dir", info.paths.legacy_dir)
-    w.field_str("legacy_db_path", info.paths.legacy_db_path)
-    w.end_object()
-    w.key("pragmas")
-    w.begin_object()
-    w.field_bool("read_only", info.pragmas.read_only)
-    w.field_str("journal_mode", info.pragmas.journal_mode)
-    w.field_i64("busy_timeout_ms", info.pragmas.busy_timeout_ms)
-    w.field_i64("cache_size", info.pragmas.cache_size)
-    w.field_i64("temp_store", info.pragmas.temp_store)
-    w.field_i64("mmap_size", info.pragmas.mmap_size)
-    w.end_object()
-    w.key("stats")
-    w.begin_object()
-    w.field_u64("total_sessions", info.stats.total_sessions)
-    w.field_u64("titled_sessions", info.stats.titled_sessions)
-    w.field_u64("quiet_sessions", info.stats.quiet_sessions)
-    w.field_u64("active_memories", info.stats.active_memories)
-    w.field_u64("archived_memories", info.stats.archived_memories)
-    w.field_u64("db_bytes", info.stats.db_bytes)
-    w.field_u64("wal_bytes", info.stats.wal_bytes)
-    w.key("sources")
-    w.begin_array()
-    for src in info.stats.sources {
-        w.begin_object()
-        w.field_str("source", src.source)
-        w.field_u64("sessions", src.sessions)
-        match src.last_indexed {
-            .Some(ts) => { w.field_str("last_indexed", ts) }
-            .None => { w.field_null("last_indexed") }
-        }
-        w.end_object()
-    }
-    w.end_array()
-    w.end_object()
-    w.end_object()
-    let compact = w.finish()
-    let pretty = (try std.json.format_pretty(compact)).ok() ?? compact
-    "$pretty\n"
+    let compact = std.json.encode(info)
+    "${(try std.json.format_pretty(compact)).ok() ?? compact}\n"
 }
 
 priv fn elapsed_ns(from: u64, to: u64) -> u64 {

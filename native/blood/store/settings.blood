@@ -54,3 +54,18 @@ pub fn Db.stats(db: Db, path: str) -> Stats needs { Sqlite, std.sys.Fs } fails {
         wal_bytes: file_bytes("$path-wal"),
     }
 }
+
+pub fn missing_diagnostics(paths: Paths) -> DiagnosticsInfo needs { std.sys.Fs } {
+    let marker = metadata_never_index_path(paths)
+    DiagnosticsInfo {
+        db_exists: false,
+        db_bytes: 0,
+        wal_bytes: 0,
+        page_size_bytes: 0,
+        metadata_never_index_present: std.sys.Fs.exists(marker) ?? false,
+        metadata_never_index_path: marker,
+        paths: paths.clone(),
+        pragmas: Pragmas { read_only: true, journal_mode: "none", busy_timeout_ms: 0, cache_size: 0, temp_store: 0, mmap_size: 0 },
+        stats: Stats.default(),
+    }
+}

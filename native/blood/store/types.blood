@@ -42,7 +42,7 @@ pub struct ProjectFacet {
     pub last_active: Option<str>,
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct SourceStat {
     pub source: str,
     pub sessions: u64,
@@ -265,15 +265,15 @@ pub struct MemoryFootprint {
     pub footprint_bytes: u64,
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct DiagnosticsInfo {
-    pub paths: Paths,
-    pub metadata_never_index_path: str,
-    pub metadata_never_index_present: bool,
     pub db_exists: bool,
     pub db_bytes: u64,
     pub wal_bytes: u64,
     pub page_size_bytes: i64,
+    pub metadata_never_index_path: str,
+    pub metadata_never_index_present: bool,
+    pub paths: Paths,
     pub pragmas: Pragmas,
     pub stats: Stats,
 }
@@ -292,7 +292,7 @@ pub struct SqlTableResult {
     pub rows: Vec<Vec<SqlCell>>,
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Pragmas {
     pub read_only: bool,
     pub journal_mode: str,
@@ -302,14 +302,14 @@ pub struct Pragmas {
     pub mmap_size: i64,
 }
 
-@derive(Eq, Show, Default)
+@derive(Eq, Show, Default, std.Json)
 pub struct Stats {
     pub total_sessions: u64,
     pub titled_sessions: u64,
     pub quiet_sessions: u64,
     pub active_memories: u64,
     pub archived_memories: u64,
-    pub sources: Vec<SourceStat>,
     pub db_bytes: u64,
     pub wal_bytes: u64,
+    pub sources: Vec<SourceStat>,
 }

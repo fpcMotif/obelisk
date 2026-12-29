@@ -1,62 +1,13 @@
 namespace obelisk.cli
 
-priv fn paths_for_explicit_db(raw_db: str) -> obelisk.store.Paths needs { std.sys.Env } {
-    let home = std.sys.Env.var("HOME") ?? "/"
-    let clean_home = if home.trim().is_empty() { "/" } else { std.path.normalize(home) }
-    let expanded = if raw_db == "~" {
-        clean_home.clone()
-    } else if raw_db.starts_with("~/") {
-        std.path.join(clean_home, raw_db[2..].clone())
-    } else {
-        raw_db.clone()
-    }
-    let db_path = std.path.normalize(expanded)
-    let dir = std.path.parent(db_path) ?? "."
-    let legacy_dir = std.path.join(clean_home, ".obelisk")
-    obelisk.store.Paths {
-        layout: .Custom,
-        config_dir: dir.clone(),
-        data_dir: dir.clone(),
-        settings_path: std.path.join(dir, "settings.json"),
-        db_path,
-        writer_lock_path: std.path.join(dir, "writer.lock.sqlite"),
-        recap_dir: std.path.join(dir, "recap"),
-        legacy_dir,
-        legacy_db_path: std.path.join(clean_home, ".claude/obelisk.sqlite"),
-    }
-}
-
 priv fn resolve_cli_paths(override_db: Option<str>) -> Result<obelisk.store.Paths, str> needs { std.sys.Env, std.sys.Fs } {
     if override_db is .Some(raw) {
-        return .Ok(paths_for_explicit_db(raw))
+        return .Ok(obelisk.store.explicit_paths(raw))
     }
     let resolved = try obelisk.store.default_paths()
     match resolved {
         .Ok(p) => .Ok(p)
         .Err(e) => .Err(e.message())
-    }
-}
-
-priv fn missing_diagnostics(paths: obelisk.store.Paths) -> obelisk.store.DiagnosticsInfo needs { std.sys.Fs } {
-    let marker = obelisk.store.metadata_never_index_path(paths)
-    let present = std.sys.Fs.exists(marker) ?? false
-    obelisk.store.DiagnosticsInfo {
-        paths: paths.clone(),
-        metadata_never_index_path: marker,
-        metadata_never_index_present: present,
-        db_exists: false,
-        db_bytes: 0,
-        wal_bytes: 0,
-        page_size_bytes: 0,
-        pragmas: obelisk.store.Pragmas {
-            read_only: true,
-            journal_mode: "none",
-            busy_timeout_ms: 0,
-            cache_size: 0,
-            temp_store: 0,
-            mmap_size: 0,
-        },
-        stats: obelisk.store.Stats.default(),
     }
 }
 
@@ -433,7 +384,7 @@ priv fn exec_diagnostics(a: DbOutArgs, mut out: std.bytes.Bytes) -> u8 needs { s
         .Ok(d) => d
         .Err(e) => {
             if e is .NotFound { .. } {
-                let info = missing_diagnostics(paths)
+                let info = obelisk.store.missing_diagnostics(paths)
                 write_diagnostics(mut out, info, !a.compact)
                 out.push_byte('\n')
                 return 0

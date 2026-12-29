@@ -1,12 +1,13 @@
 namespace obelisk.store
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
 pub enum Layout { Custom, Legacy, Xdg }
 
 @derive(Copy, Eq, Show)
 pub enum PathError { MissingHome, RelativeHome }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Paths {
     pub layout: Layout,
     pub config_dir: str,
@@ -94,4 +95,23 @@ pub fn Paths.legacy_warning(p: Paths) -> Option<str> needs { std.sys.Fs } {
     let there = std.sys.Fs.exists(p.legacy_db_path) ?? false
     if !there { return .None }
     .Some("Obelisk legacy database at ${p.legacy_db_path} was not copied to the selected layout. Move it manually if needed; see $LEGACY_URL")
+}
+
+pub fn explicit_paths(raw_db: str) -> Paths needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let clean_home = if home.trim().is_empty() { "/" } else { std.path.normalize(home) }
+    let expanded = if raw_db == "~" { clean_home.clone() } else if raw_db.starts_with("~/") { std.path.join(clean_home, raw_db[2..].clone()) } else { raw_db.clone() }
+    let db_path = std.path.normalize(expanded)
+    let dir = std.path.parent(db_path) ?? "."
+    Paths {
+        layout: .Custom,
+        config_dir: dir.clone(),
+        data_dir: dir.clone(),
+        settings_path: std.path.join(dir, "settings.json"),
+        db_path,
+        writer_lock_path: std.path.join(dir, "writer.lock.sqlite"),
+        recap_dir: std.path.join(dir, "recap"),
+        legacy_dir: std.path.join(clean_home, ".obelisk"),
+        legacy_db_path: std.path.join(clean_home, ".claude/obelisk.sqlite"),
+    }
 }
