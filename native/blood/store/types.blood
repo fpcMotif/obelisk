@@ -3,7 +3,7 @@ namespace obelisk.store
 @derive(Eq, Show)
 pub enum SourceFilter { All, DefaultClaude, Only(str) }
 
-@derive(Eq, Show, Default)
+@derive(Eq, Show, Default, std.Json)
 pub struct Session {
     pub id: str,
     pub title: Option<str>,
@@ -28,13 +28,13 @@ pub struct CatalogueQuery {
     pub offset: u64 = 0,
 }
 
-@derive(Eq, Show, Default)
+@derive(Eq, Show, Default, std.Json)
 pub struct CataloguePage {
-    pub rows: Vec<Session>,
     pub total: u64,
+    pub rows: Vec<Session>,
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct ProjectFacet {
     pub project: str,
     pub project_path: Option<str>,
@@ -49,7 +49,7 @@ pub struct SourceStat {
     pub last_indexed: Option<str>,
 }
 
-@derive(Eq, Show, Default)
+@derive(Eq, Show, Default, std.Json)
 pub struct ToolResult {
     pub tool_use_id: str,
     pub message_uuid: str,
@@ -59,17 +59,17 @@ pub struct ToolResult {
     pub is_error: bool,
 }
 
-@derive(Eq, Show, Default)
+@derive(Eq, Show, Default, std.Json)
 pub struct Subagent {
     pub agent_id: str,
-    pub parent_call_id: str,
+    @std.Json(rename: "parent_tool_use_id") pub parent_call_id: str,
     pub agent_type: Option<str>,
     pub description: Option<str>,
     pub duration_ms: Option<i64>,
     pub total_tokens: Option<i64>,
 }
 
-@derive(Eq, Show, Default)
+@derive(Eq, Show, Default, std.Json)
 pub struct WorkflowAgent {
     pub agent_id: str,
     pub phase: Option<str>,
@@ -79,11 +79,11 @@ pub struct WorkflowAgent {
     pub duration_ms: Option<i64>,
 }
 
-@derive(Eq, Show, Default)
+@derive(Eq, Show, Default, std.Json)
 pub struct Workflow {
     pub run_id: str,
-    pub parent_call_id: Option<str>,
-    pub name: Option<str>,
+    @std.Json(rename: "parent_tool_use_id") pub parent_call_id: Option<str>,
+    @std.Json(rename: "workflow_name") pub name: Option<str>,
     pub status: Option<str>,
     pub duration_ms: Option<i64>,
     pub total_tokens: Option<i64>,
@@ -123,7 +123,7 @@ pub struct Message {
     pub skill_md: Option<str>,
 }
 
-@derive(Eq, Show, Default)
+@derive(Eq, Show, Default, std.Json)
 pub struct Summary {
     pub id: str,
     pub session_id: str,
@@ -171,18 +171,13 @@ pub struct SearchHit {
     pub session_started_at: Option<str>,
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
 pub enum BodySource { Column, File, Summary }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Memory {
     pub id: str,
-    pub body: str,
-    pub body_source: BodySource,
-    pub updated_at: str,
-    pub deleted_at: Option<str>,
-    pub deleted_reason: Option<str>,
-    pub content_hash: str,
     pub session_id: Option<str>,
     pub session_title: Option<str>,
     pub project: Option<str>,
@@ -191,7 +186,13 @@ pub struct Memory {
     pub path: Option<str>,
     pub anchors: Option<str>,
     pub summary: Option<str>,
+    pub body: str,
+    pub body_source: BodySource,
+    pub content_hash: str,
     pub created_at: Option<str>,
+    pub updated_at: str,
+    pub deleted_at: Option<str>,
+    pub deleted_reason: Option<str>,
 }
 
 pub struct CliSearchQuery {
@@ -212,7 +213,7 @@ pub struct CliSearchQuery {
     pub nonce: str = "",
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct ContextMsg {
     pub uuid: str,
     pub text: Option<str>,
@@ -250,7 +251,7 @@ pub struct CliSearchHit {
     pub context: Vec<ContextMsg>,
 }
 
-@derive(Copy, Eq, Show, Default)
+@derive(Copy, Eq, Show, Default, std.Json)
 pub struct JsonlScanStats {
     pub bytes: u64,
     pub lines: u64,

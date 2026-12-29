@@ -6,61 +6,13 @@ priv struct SearchArgs {
     pub compact: bool,
 }
 
-priv struct SessionsArgs {
-    pub query: obelisk.store.CatalogueQuery,
-    pub db_path: Option<str>,
-    pub compact: bool,
-}
-
-priv struct SessionDetailArgs {
-    pub id: str,
-    pub db_path: Option<str>,
-    pub compact: bool,
-}
-
-priv struct MemoriesArgs {
-    pub search: str,
-    pub include_archived: bool,
-    pub db_path: Option<str>,
-    pub compact: bool,
-}
-
-priv struct ProjectsArgs {
-    pub source: obelisk.store.SourceFilter,
-    pub db_path: Option<str>,
-    pub compact: bool,
-}
-
-priv struct DbOutArgs {
-    pub db_path: Option<str>,
-    pub compact: bool,
-}
-
-priv struct SqlArgs {
-    pub sql: str,
-    pub db_path: Option<str>,
-    pub compact: bool,
-}
-
-priv struct ScanArgs {
-    pub path: str,
-    pub compact: bool,
-}
-
 priv enum CliAction {
     Version,
     Help,
     Search(SearchArgs),
-    Sessions(SessionsArgs),
-    Session(SessionDetailArgs),
-    Memories(MemoriesArgs),
-    Projects(ProjectsArgs),
-    Sources(DbOutArgs),
-    Stats(DbOutArgs),
-    Sql(SqlArgs),
-    Scan(ScanArgs),
-    Diagnostics(DbOutArgs),
-    Measure(DbOutArgs),
+    Read(obelisk.store.Request, Option<str>, bool),
+    Scan(str, bool),
+    Measure(Option<str>, bool),
     JsonError(str),
     UsageError,
 }
@@ -69,381 +21,166 @@ priv fn usage_text() -> str {
     "Usage:\n  obelisk install [skills options]\n  obelisk --build\n  obelisk --search \"text\" [--limit N] [--project-path PATH] [--project LIKE] [--session-id ID] [--snippet-tokens 1..64] [--context-limit 0..6] [--after ISO] [--before ISO] [--cwd LIKE] [--source ID] [--nonce TOKEN] [--or] [--include-meta] [--include-inactive] [--compact] [--db PATH] [-- literal text...]\n  obelisk --query <file.js>\n  obelisk --attune <file.js>\n  obelisk --sessions [--limit N] [--offset N] [--source ID] [--project NAME] [--quiet] [--text Q] [--asc] [--compact] [--db PATH]\n  obelisk --session <id> [--compact] [--db PATH]\n  obelisk --memories [--search Q] [--include-archived] [--compact] [--db PATH]\n  obelisk --projects [--source ID] [--compact] [--db PATH]\n  obelisk --sources [--compact] [--db PATH]\n  obelisk --stats [--compact] [--db PATH]\n  obelisk --sql <query> [--compact] [--db PATH]\n  obelisk --scan <path> [--compact]\n  obelisk --diagnostics [--compact] [--db PATH]\n  obelisk --check-db [--compact] [--db PATH]\n  obelisk --measure [--compact] [--db PATH]\n  obelisk --version | -v\n  obelisk --help | -h\n"
 }
 
+priv struct Syntax {
+    pub switches: str = "--compact",
+    pub valued: str = "--db",
+    pub missing_operand: str = "",
+}
+
+priv fn syntax_of(verb: str) -> Option<Syntax> {
+    match verb {
+        "--search" => .Some(Syntax {
+            switches: "--or --include-meta --include-inactive --compact",
+            valued: "--limit --context-limit --snippet-tokens --project-path --project --session-id --after --before --cwd --source --nonce --db",
+        })
+        "--sessions" => .Some(Syntax { switches: "--quiet --asc --compact", valued: "--limit --offset --source --project --text --db" })
+        "--session" => .Some(Syntax { missing_operand: "--session requires a session id" })
+        "--memories" => .Some(Syntax { switches: "--include-archived --compact", valued: "--search --db" })
+        "--projects" => .Some(Syntax { valued: "--source --db" })
+        "--sql" => .Some(Syntax { missing_operand: "--sql requires a query" })
+        "--scan" => .Some(Syntax { valued: "", missing_operand: "--scan requires a path" })
+        "--sources" | "--stats" | "--diagnostics" | "--check-db" | "--measure" => .Some(Syntax {})
+        _ => .None
+    }
+}
+
+priv fn listed(names: str, name: str) -> bool {
+    !name.is_empty() && names.split(" ").any { n => n == name }
+}
+
 priv fn parse_nonneg_u64(raw: str) -> Option<u64> {
-    if raw.is_empty() { return .None }
-    let bytes: [u8] = raw
-    for i in 0..bytes.len() {
-        let b = bytes[i]
-        if b < '0' || b > '9' { return .None }
+    let digits: [u8] = raw
+    for i in 0..digits.len() {
+        if digits[i] < '0' || digits[i] > '9' { return .None }
     }
     let parsed: Option<u64> = try std.num.parse_u64(raw)
     parsed
 }
 
-priv fn source_filter_of(raw: str) -> obelisk.store.SourceFilter {
-    if raw.is_empty() || raw == "all" {
-        .All
-    } else {
-        .Only(raw.clone())
-    }
+priv struct Options {
+    pub switches: Vec<str> = [],
+    pub values: Vec<(str, str)> = [],
+    pub words: Vec<str> = [],
 }
 
-priv fn next_val(args: [str], idx: u64, flag: str) -> Result<str, str> {
-    let next = idx + 1
-    if next >= args.len() || args[next].is_empty() {
-        return .Err("$flag requires a value")
+priv fn Options.has(o: Options, name: str) -> bool { o.switches.any { s => s == name } }
+
+priv fn Options.value(o: Options, name: str) -> str {
+    let found = ""
+    for (flag, value) in o.values {
+        if flag == name { found = value.clone() }
     }
-    .Ok(args[next].clone())
+    found
 }
 
-priv fn parse_search_args(rest: [str]) -> CliAction {
-    let q = obelisk.store.CliSearchQuery {}
-    let db_path: Option<str> = .None
-    let compact = false
-    let text_parts: Vec<str> = []
-    let has_context_limit = false
-    let raw_context_limit: u64 = 6
-    let has_snippet_tokens = false
-    let raw_snippet_tokens: u64 = 0
+priv fn Options.number(o: Options, name: str) -> Option<u64> { parse_nonneg_u64(o.value(name)) }
 
+priv fn Options.db_path(o: Options) -> Option<str> {
+    let path = o.value("--db")
+    if path.is_empty() { .None } else { .Some(path) }
+}
+
+priv fn scan_options(verb: str, syntax: Syntax, rest: [str]) -> Result<Options, str> {
+    let found = Options {}
+    let searching = verb == "--search"
+    let operand = !syntax.missing_operand.is_empty()
     let i: u64 = 0
     while i < rest.len() {
         let arg = rest[i]
-        if arg == "--" {
-            for j in (i + 1)..rest.len() {
-                text_parts.push(rest[j].clone())
-            }
+        if searching && arg == "--" {
+            for j in (i + 1)..rest.len() { found.words.push(rest[j].clone()) }
             break
         }
-        if i == 0 {
-            text_parts.push(arg.clone())
-            i += 1
-            continue
-        }
-        if arg == "--or" {
-            q.fallback_or = true
-            i += 1
-        } else if arg == "--include-meta" {
-            q.include_meta = true
-            i += 1
-        } else if arg == "--include-inactive" {
-            q.include_inactive = true
-            i += 1
-        } else if arg == "--compact" {
-            compact = true
-            i += 1
-        } else if arg == "--limit" || arg == "--context-limit" || arg == "--snippet-tokens" {
-            let val = match next_val(rest, i, arg) {
-                .Ok(v) => v
-                .Err(msg) => { return .JsonError(msg) }
+        if searching && i == 0 {
+            found.words.push(arg.clone())
+        } else if listed(syntax.switches, arg) {
+            found.switches.push(arg.clone())
+        } else if listed(syntax.valued, arg) {
+            if i + 1 >= rest.len() || rest[i + 1].is_empty() { return .Err("$arg requires a value") }
+            if listed("--limit --offset --context-limit --snippet-tokens", arg) && parse_nonneg_u64(rest[i + 1]).is_none() {
+                return .Err("$arg requires a non-negative integer")
             }
-            let .Some(n) = parse_nonneg_u64(val) else {
-                return .JsonError("$arg requires a non-negative integer")
-            }
-            if arg == "--limit" {
-                q.limit = n
-            } else if arg == "--context-limit" {
-                has_context_limit = true
-                raw_context_limit = n
-            } else {
-                has_snippet_tokens = true
-                raw_snippet_tokens = n
-            }
-            i += 2
-        } else if arg == "--project-path" || arg == "--project" || arg == "--session-id" || arg == "--after" || arg == "--before" || arg == "--cwd" || arg == "--source" || arg == "--nonce" || arg == "--db" {
-            let val = match next_val(rest, i, arg) {
-                .Ok(v) => v
-                .Err(msg) => { return .JsonError(msg) }
-            }
-            if arg == "--project-path" {
-                q.project_path = val
-            } else if arg == "--project" {
-                q.project = val
-            } else if arg == "--session-id" {
-                q.session_id = val
-            } else if arg == "--after" {
-                q.after = val
-            } else if arg == "--before" {
-                q.before = val
-            } else if arg == "--cwd" {
-                q.cwd = val
-            } else if arg == "--source" {
-                q.source = val
-            } else if arg == "--nonce" {
-                q.nonce = val
-            } else {
-                db_path = .Some(val)
-            }
-            i += 2
-        } else if arg.starts_with("--") {
-            return .JsonError("Unknown --search option: $arg")
-        } else {
-            text_parts.push(arg.clone())
+            found.values.push((arg.clone(), rest[i + 1].clone()))
             i += 1
-        }
-    }
-
-    if text_parts.is_empty() {
-        return .JsonError("--search requires text")
-    }
-    if has_context_limit {
-        if raw_context_limit > 6 {
-            return .JsonError("search() contextLimit must be an integer from 0 to 6")
-        }
-        q.context_limit = raw_context_limit
-    }
-    if has_snippet_tokens {
-        if raw_snippet_tokens < 1 || raw_snippet_tokens > 64 {
-            return .JsonError("search() snippetTokens must be an integer from 1 to 64")
-        }
-        q.snippet_tokens = .Some(raw_snippet_tokens.to_i64())
-    }
-    q.text = std.text.join(text_parts, " ")
-    .Search(SearchArgs { query: q, db_path, compact })
-}
-
-priv fn parse_sessions_args(rest: [str]) -> CliAction {
-    let q = obelisk.store.CatalogueQuery {}
-    let db_path: Option<str> = .None
-    let compact = false
-    let i: u64 = 0
-    while i < rest.len() {
-        let arg = rest[i]
-        if arg == "--quiet" {
-            q.quiet = true
-            i += 1
-        } else if arg == "--asc" {
-            q.descending = false
-            i += 1
-        } else if arg == "--compact" {
-            compact = true
-            i += 1
-        } else if arg == "--limit" || arg == "--offset" {
-            let val = match next_val(rest, i, arg) {
-                .Ok(v) => v
-                .Err(msg) => { return .JsonError(msg) }
-            }
-            let .Some(n) = parse_nonneg_u64(val) else {
-                return .JsonError("$arg requires a non-negative integer")
-            }
-            if arg == "--limit" { q.limit = n } else { q.offset = n }
-            i += 2
-        } else if arg == "--source" || arg == "--project" || arg == "--text" || arg == "--db" {
-            let val = match next_val(rest, i, arg) {
-                .Ok(v) => v
-                .Err(msg) => { return .JsonError(msg) }
-            }
-            if arg == "--source" {
-                q.source = source_filter_of(val)
-            } else if arg == "--project" {
-                q.project = val
-            } else if arg == "--text" {
-                q.text = val
-            } else {
-                db_path = .Some(val)
-            }
-            i += 2
-        } else {
-            return .JsonError("Unknown --sessions option: $arg")
-        }
-    }
-    .Sessions(SessionsArgs { query: q, db_path, compact })
-}
-
-priv fn parse_single_operand_db(verb: str, missing_msg: str, rest: [str]) -> Result<(str, Option<str>, bool), str> {
-    let operand: Option<str> = .None
-    let db_path: Option<str> = .None
-    let compact = false
-    let i: u64 = 0
-    while i < rest.len() {
-        let arg = rest[i]
-        if arg == "--compact" {
-            compact = true
-            i += 1
-        } else if arg == "--db" {
-            let val = match next_val(rest, i, arg) {
-                .Ok(v) => v
-                .Err(msg) => { return .Err(msg) }
-            }
-            db_path = .Some(val)
-            i += 2
-        } else if arg.starts_with("--") {
+        } else if arg.starts_with("--") || (!searching && !operand) {
             return .Err("Unknown $verb option: $arg")
-        } else if operand.is_none() {
-            if arg.is_empty() { return .Err(missing_msg.clone()) }
-            operand = .Some(arg.clone())
-            i += 1
-        } else {
+        } else if operand && !found.words.is_empty() {
             return .Err("Unexpected argument for $verb: $arg")
+        } else if operand && arg.is_empty() {
+            return .Err(syntax.missing_operand.clone())
+        } else {
+            found.words.push(arg.clone())
         }
+        i += 1
     }
-    let .Some(target) = operand else { return .Err(missing_msg.clone()) }
-    .Ok((target, db_path, compact))
+    if operand && found.words.is_empty() { return .Err(syntax.missing_operand.clone()) }
+    .Ok(found)
 }
 
-priv fn parse_memories_args(rest: [str]) -> CliAction {
-    let search = ""
-    let include_archived = false
-    let db_path: Option<str> = .None
-    let compact = false
-    let i: u64 = 0
-    while i < rest.len() {
-        let arg = rest[i]
-        if arg == "--include-archived" {
-            include_archived = true
-            i += 1
-        } else if arg == "--compact" {
-            compact = true
-            i += 1
-        } else if arg == "--search" || arg == "--db" {
-            let val = match next_val(rest, i, arg) {
-                .Ok(v) => v
-                .Err(msg) => { return .JsonError(msg) }
-            }
-            if arg == "--search" { search = val } else { db_path = .Some(val) }
-            i += 2
-        } else {
-            return .JsonError("Unknown --memories option: $arg")
-        }
+priv fn search_action(o: Options) -> CliAction {
+    if o.words.is_empty() { return .JsonError("--search requires text") }
+    let q = obelisk.store.CliSearchQuery {
+        text: std.text.join(o.words, " "),
+        project_path: o.value("--project-path"),
+        project: o.value("--project"),
+        session_id: o.value("--session-id"),
+        after: o.value("--after"),
+        before: o.value("--before"),
+        cwd: o.value("--cwd"),
+        source: o.value("--source"),
+        nonce: o.value("--nonce"),
+        include_meta: o.has("--include-meta"),
+        include_inactive: o.has("--include-inactive"),
+        fallback_or: o.has("--or"),
     }
-    .Memories(MemoriesArgs { search, include_archived, db_path, compact })
-}
-
-priv fn parse_projects_args(rest: [str]) -> CliAction {
-    let source = obelisk.store.SourceFilter.All
-    let db_path: Option<str> = .None
-    let compact = false
-    let i: u64 = 0
-    while i < rest.len() {
-        let arg = rest[i]
-        if arg == "--compact" {
-            compact = true
-            i += 1
-        } else if arg == "--source" || arg == "--db" {
-            let val = match next_val(rest, i, arg) {
-                .Ok(v) => v
-                .Err(msg) => { return .JsonError(msg) }
-            }
-            if arg == "--source" { source = source_filter_of(val) } else { db_path = .Some(val) }
-            i += 2
-        } else {
-            return .JsonError("Unknown --projects option: $arg")
-        }
+    if o.number("--limit") is .Some(n) { q.limit = n }
+    if o.number("--context-limit") is .Some(n) {
+        if n > 6 { return .JsonError("search() contextLimit must be an integer from 0 to 6") }
+        q.context_limit = n
     }
-    .Projects(ProjectsArgs { source, db_path, compact })
-}
-
-priv fn parse_db_out_args(verb: str, rest: [str]) -> Result<DbOutArgs, str> {
-    let db_path: Option<str> = .None
-    let compact = false
-    let i: u64 = 0
-    while i < rest.len() {
-        let arg = rest[i]
-        if arg == "--compact" {
-            compact = true
-            i += 1
-        } else if arg == "--db" {
-            let val = match next_val(rest, i, arg) {
-                .Ok(v) => v
-                .Err(msg) => { return .Err(msg) }
-            }
-            db_path = .Some(val)
-            i += 2
-        } else {
-            return .Err("Unknown $verb option: $arg")
-        }
+    if o.number("--snippet-tokens") is .Some(n) {
+        if n < 1 || n > 64 { return .JsonError("search() snippetTokens must be an integer from 1 to 64") }
+        q.snippet_tokens = .Some(n.to_i64())
     }
-    .Ok(DbOutArgs { db_path, compact })
-}
-
-priv fn parse_scan_args(rest: [str]) -> CliAction {
-    let path: Option<str> = .None
-    let compact = false
-    let i: u64 = 0
-    while i < rest.len() {
-        let arg = rest[i]
-        if arg == "--compact" {
-            compact = true
-            i += 1
-        } else if arg.starts_with("--") {
-            return .JsonError("Unknown --scan option: $arg")
-        } else if path.is_none() {
-            if arg.is_empty() { return .JsonError("--scan requires a path") }
-            path = .Some(arg.clone())
-            i += 1
-        } else {
-            return .JsonError("Unexpected argument for --scan: $arg")
-        }
-    }
-    let .Some(p) = path else { return .JsonError("--scan requires a path") }
-    .Scan(ScanArgs { path: p, compact })
+    .Search(SearchArgs { query: q, db_path: o.db_path(), compact: o.has("--compact") })
 }
 
 priv fn parse_cli_args(args: [str]) -> CliAction {
-    if args.len() == 0 {
-        return .UsageError
-    }
+    if args.len() == 0 { return .UsageError }
     let verb = args[0]
     let rest = args[1..]
-    if verb == "--version" || verb == "-v" {
-        return .Version
+    if verb == "--version" || verb == "-v" { return .Version }
+    if verb == "--help" || verb == "-h" { return .Help }
+    let .Some(syntax) = syntax_of(verb) else { return .UsageError }
+    if verb == "--search" && (rest.len() == 0 || rest[0].is_empty()) { return .UsageError }
+    let o = match scan_options(verb, syntax, rest) {
+        .Ok(found) => found
+        .Err(msg) => { return .JsonError(msg) }
     }
-    if verb == "--help" || verb == "-h" {
-        return .Help
-    }
-    if verb == "--search" {
-        if rest.len() == 0 || rest[0].is_empty() {
-            return .UsageError
+    let operand = if o.words.is_empty() { "" } else { o.words[0].clone() }
+    let request: obelisk.store.Request = match verb {
+        "--search" => { return search_action(o) }
+        "--scan" => { return .Scan(operand, o.has("--compact")) }
+        "--measure" => { return .Measure(o.db_path(), o.has("--compact")) }
+        "--sessions" => {
+            let q = obelisk.store.CatalogueQuery {
+                source: obelisk.store.source_filter(o.value("--source")),
+                project: o.value("--project"),
+                quiet: o.has("--quiet"),
+                text: o.value("--text"),
+                descending: !o.has("--asc"),
+            }
+            if o.number("--limit") is .Some(n) { q.limit = n }
+            if o.number("--offset") is .Some(n) { q.offset = n }
+            .Sessions(q)
         }
-        return parse_search_args(rest)
+        "--session" => .Session(operand)
+        "--memories" => .Memories(o.value("--search"), o.has("--include-archived"))
+        "--projects" => .Projects(obelisk.store.source_filter(o.value("--source")))
+        "--sources" => .Sources
+        "--stats" => .Stats
+        "--sql" => .Sql(operand)
+        _ => .Diagnostics
     }
-    if verb == "--sessions" {
-        return parse_sessions_args(rest)
-    }
-    if verb == "--session" {
-        return match parse_single_operand_db("--session", "--session requires a session id", rest) {
-            .Ok((id, db_path, compact)) => .Session(SessionDetailArgs { id, db_path, compact })
-            .Err(msg) => .JsonError(msg)
-        }
-    }
-    if verb == "--memories" {
-        return parse_memories_args(rest)
-    }
-    if verb == "--projects" {
-        return parse_projects_args(rest)
-    }
-    if verb == "--sources" {
-        return match parse_db_out_args("--sources", rest) {
-            .Ok(a) => .Sources(a)
-            .Err(msg) => .JsonError(msg)
-        }
-    }
-    if verb == "--stats" {
-        return match parse_db_out_args("--stats", rest) {
-            .Ok(a) => .Stats(a)
-            .Err(msg) => .JsonError(msg)
-        }
-    }
-    if verb == "--sql" {
-        return match parse_single_operand_db("--sql", "--sql requires a query", rest) {
-            .Ok((sql, db_path, compact)) => .Sql(SqlArgs { sql, db_path, compact })
-            .Err(msg) => .JsonError(msg)
-        }
-    }
-    if verb == "--scan" {
-        return parse_scan_args(rest)
-    }
-    if verb == "--diagnostics" || verb == "--check-db" {
-        return match parse_db_out_args(verb, rest) {
-            .Ok(a) => .Diagnostics(a)
-            .Err(msg) => .JsonError(msg)
-        }
-    }
-    if verb == "--measure" {
-        return match parse_db_out_args("--measure", rest) {
-            .Ok(a) => .Measure(a)
-            .Err(msg) => .JsonError(msg)
-        }
-    }
-    .UsageError
+    .Read(move request, o.db_path(), o.has("--compact"))
 }
