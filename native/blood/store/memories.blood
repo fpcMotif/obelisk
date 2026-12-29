@@ -10,12 +10,6 @@ priv fn fnv1a_hex(text: str) -> str {
     std.text.from_utf8(out) ?? ""
 }
 
-priv fn first_filled(a: Option<str>, b: Option<str>, c: Option<str>) -> str {
-    if a is .Some(x) && !x.is_empty() { return x.clone() }
-    if b is .Some(x) && !x.is_empty() { return x.clone() }
-    if c is .Some(x) { x.clone() } else { "" }
-}
-
 priv fn Memory.fill_body(mut m: Memory) needs { std.sys.Fs } {
     if m.body.is_empty() {
         m.body = text_of(m.summary)
@@ -32,44 +26,9 @@ priv fn Memory.fill_body(mut m: Memory) needs { std.sys.Fs } {
     m.content_hash = fnv1a_hex(m.body)
 }
 
-priv fn str_contains_ascii_ci(hay: str, needle_lower: str) -> bool {
-    let hb: [u8] = hay
-    let nb: [u8] = needle_lower
-    let nlen = nb.len()
-    if nlen == 0 { return true }
-    let hlen = hb.len()
-    if hlen < nlen { return false }
-    let first = nb[0]
-    let limit = hlen - nlen
-    let pos: u64 = 0
-    while pos <= limit {
-        if ascii_lower_u8(hb[pos]) == first {
-            let ok = true
-            let k: u64 = 1
-            while k < nlen {
-                if ascii_lower_u8(hb[pos + k]) != nb[k] {
-                    ok = false
-                    break
-                }
-                k += 1
-            }
-            if ok { return true }
-        }
-        pos += 1
-    }
-    false
-}
-
-priv fn opt_contains_ascii_ci(hay: Option<str>, needle_lower: str) -> bool {
-    if hay is .Some(s) { str_contains_ascii_ci(s, needle_lower) } else { false }
-}
-
-priv fn opt_contains_utf8_ci(hay: Option<str>, needle_lower: str) -> bool {
-    if hay is .Some(s) {
-        !std.text.is_ascii(s) && std.text.lower(s).contains(needle_lower)
-    } else {
-        false
-    }
+priv fn mentions(text: str, needle: str) -> bool {
+    if std.text.is_ascii(needle) { return std.text.ascii_lower_str(text).contains(needle) }
+    !std.text.is_ascii(text) && std.text.lower(text).contains(needle)
 }
 
 pub fn Db.memories(db: Db, include_archived: bool) -> Vec<Memory> needs { Sqlite, std.sys.Fs } fails { DbError } {
@@ -84,16 +43,17 @@ pub fn Db.memories(db: Db, include_archived: bool) -> Vec<Memory> needs { Sqlite
     let body = if (flags & 2u64) != 0u64 { "m.body" } else { "NULL" }
     let updated = if (flags & 4u64) != 0u64 { "m.updated_at" } else { "NULL" }
     let filter = if include_archived { "" } else { "WHERE m.deleted_at IS NULL" }
-    let rows = db.query(
-        "list memories",
-        "SELECT m.id, m.session_id, s.title, m.project, m.message_start, m.message_end, m.path, m.anchors, m.summary, m.created_at, m.deleted_at, m.deleted_reason, $body, $updated FROM memories m LEFT JOIN sessions s ON s.id = m.session_id $filter ORDER BY COALESCE(m.created_at, '') DESC, m.id DESC",
-        [],
-    ) { r =>
+    let sql = """
+        SELECT m.id, m.session_id, s.title, m.project, m.message_start, m.message_end, m.path, m.anchors, m.summary, m.created_at, m.deleted_at,
+          m.deleted_reason, $body, COALESCE(NULLIF($updated, ''), NULLIF(m.deleted_at, ''), m.created_at, '')
+        FROM memories m LEFT JOIN sessions s ON s.id = m.session_id $filter ORDER BY COALESCE(m.created_at, '') DESC, m.id DESC
+        """
+    let rows = db.query("list memories", sql, []) { r =>
         Memory {
             id: r.text(0),
             body: r.text(12),
             body_source: .Column,
-            updated_at: first_filled(r.text_opt(13), r.text_opt(10), r.text_opt(9)),
+            updated_at: r.text(13),
             deleted_at: r.text_opt(10),
             deleted_reason: r.text_opt(11),
             content_hash: "",
@@ -113,39 +73,25 @@ pub fn Db.memories(db: Db, include_archived: bool) -> Vec<Memory> needs { Sqlite
 }
 
 priv fn Db.memory_ids(db: Db, fts: str) -> Set<str> needs { Sqlite } fails { DbError } {
-    let ids = db.query("search memories", "SELECT m.id FROM memories_fts mf JOIN memories m ON m.rowid = mf.rowid WHERE memories_fts MATCH ?", [.Text(fts.clone())]) { r => r.text(0) }?
-    let out: Set<str> = Set.new()
-    for id in ids { let _ = out.insert(id.clone()) }
-    out
+    let sql = "SELECT m.id FROM memories_fts mf JOIN memories m ON m.rowid = mf.rowid WHERE memories_fts MATCH ?"
+    let found = db.query("search memories", sql, [.Text(fts.clone())]) { r => r.text(0) }?
+    let ids: Set<str> = Set.new()
+    for id in move found { let _ = ids.insert(id) }
+    ids
 }
 
 pub fn Db.search_memories(db: Db, text: str, include_archived: bool) -> Vec<Memory> needs { Sqlite, std.sys.Fs } fails { DbError } {
     let all = db.memories(include_archived)?
     let q = text.trim()
     if q.is_empty() || all.is_empty() { return all }
-    let none: Set<str> = Set.new()
     let safe = safe_fts_query(q, " ")
     let first = try db.memory_ids(q)
     let ids = match move first {
         .Ok(found) => found
-        .Err(_) => if safe.is_empty() { none } else { db.memory_ids(safe) ?? Set.new() }
+        .Err(_) => db.memory_ids(safe) ?? Set.new()
     }
     if ids.is_empty() && !safe.is_empty() { ids = db.memory_ids(safe_fts_query(q, " OR ")) ?? Set.new() }
     let needle = std.text.lower(q)
-    if std.text.is_ascii(needle) {
-        all.retain { m =>
-            ids.contains(m.id)
-                || opt_contains_ascii_ci(m.path, needle)
-                || opt_contains_ascii_ci(m.summary, needle)
-                || str_contains_ascii_ci(m.body, needle)
-        }
-    } else {
-        all.retain { m =>
-            ids.contains(m.id)
-                || opt_contains_utf8_ci(m.path, needle)
-                || opt_contains_utf8_ci(m.summary, needle)
-                || (!std.text.is_ascii(m.body) && std.text.lower(m.body).contains(needle))
-        }
-    }
+    all.retain { m => ids.contains(m.id) || mentions(m.path ?? "", needle) || mentions(m.summary ?? "", needle) || mentions(m.body, needle) }
     all
 }

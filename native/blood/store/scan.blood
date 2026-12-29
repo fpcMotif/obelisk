@@ -1,233 +1,64 @@
 namespace obelisk.store
 
-const KIND_NONE: u8 = 0
-const KIND_USER: u8 = 1
-const KIND_ASSISTANT: u8 = 2
-const KIND_TOOL: u8 = 3
-
-@inline
-@overflow(wrap)
-priv fn classify_fast(data: [u8], pos: u64) -> u8 {
-    let w0 = std.bytes.load_u64_le(data, pos)
-    let low7 = w0 & 0x00ff_ffff_ffff_ffffu64
-    if low7 == 0x003a_2265_6c6f_7222u64 || low7 == 0x003a_2265_7079_7422u64 {
-        let val_at = if (w0 >> 56u64) == 0x20u64 { pos + 8u64 } else { pos + 7u64 }
-        let vw = std.bytes.load_u64_le(data, val_at)
-        if (vw & 0x0000_ffff_ffff_ffffu64) == 0x0000_2272_6573_7522u64 {
-            return KIND_USER
-        }
-        if vw == 0x6174_7369_7373_6122u64 && std.bytes.load_u32_le(data, val_at + 7u64) == 0x2274_6e61u32 {
-            return KIND_ASSISTANT
-        }
-        return KIND_NONE
-    }
-    if w0 == 0x7375_5f6c_6f6f_7422u64 && std.bytes.load_u32_le(data, pos + 6u64) == 0x2265_7375u32 {
-        return KIND_TOOL
-    }
-    if w0 == 0x6163_5f6c_6f6f_7422u64 && std.bytes.load_u32_le(data, pos + 8u64) == 0x2273_6c6cu32 {
-        return KIND_TOOL
-    }
-    if w0 == 0x6f69_7463_6e75_6622u64 && std.bytes.load_u64_le(data, pos + 7u64) == 0x226c_6c61_635f_6e6fu64 {
-        return KIND_TOOL
-    }
-    KIND_NONE
+priv fn starts(text: [u8], at: u64, prefix: str) -> bool {
+    std.bytes.starts_with(text[at..text.len()], prefix)
 }
 
-@overflow(wrap)
-priv fn slice_eq_lit(data: [u8], pos: u64, lit: str) -> bool {
-    let lb: [u8] = lit
-    if pos + lb.len() > data.len() { return false }
-    for k in 0..lb.len() {
-        if data[pos + k] != lb[k] { return false }
+priv fn record_kind(data: [u8], at: u64) -> Option<u64> {
+    if starts(data, at, "\"role\":") || starts(data, at, "\"type\":") {
+        let value = if at + 7 < data.len() && data[at + 7] == ' ' { at + 8 } else { at + 7 }
+        if starts(data, value, "\"user\"") { return .Some(0) }
+        if starts(data, value, "\"assistant\"") { return .Some(1) }
+        return .None
     }
-    true
+    if starts(data, at, "\"tool_use\"") || starts(data, at, "\"tool_calls\"") || starts(data, at, "\"function_call\"") { return .Some(2) }
+    .None
 }
 
-@overflow(wrap)
-priv fn classify_tail(data: [u8], pos: u64) -> u8 {
-    let rem = data.len() - pos
-    if rem >= 19u64 { return classify_fast(data, pos) }
-    if rem < 10u64 { return KIND_NONE }
-    if slice_eq_lit(data, pos, "\"role\":") || slice_eq_lit(data, pos, "\"type\":") {
-        let val_at = if pos + 7u64 < data.len() && data[pos + 7u64] == ' ' { pos + 8u64 } else { pos + 7u64 }
-        if slice_eq_lit(data, val_at, "\"user\"") { return KIND_USER }
-        if slice_eq_lit(data, val_at, "\"assistant\"") { return KIND_ASSISTANT }
-        return KIND_NONE
+priv fn marks(data: [u8], at: u64) -> u32 {
+    if at + 33 <= data.len() {
+        let here = std.simd.u8x32.load(data, at)
+        let next = std.simd.u8x32.load(data, at + 1)
+        let key = (here == '"') & ((next == 'r') | (next == 't') | (next == 'f'))
+        return std.simd.boolx32.bitmask(key | (here == '\n'))
     }
-    if slice_eq_lit(data, pos, "\"tool_use\"") || slice_eq_lit(data, pos, "\"tool_calls\"") || slice_eq_lit(data, pos, "\"function_call\"") {
-        return KIND_TOOL
+    let mask: u32 = 0
+    for i in 0..data.len() - at {
+        if data[at + i] == '"' || data[at + i] == '\n' { mask = mask | (1u32 << i.to_u32()) }
     }
-    KIND_NONE
+    mask
 }
 
-@inline
-@overflow(wrap)
-priv fn has_candidate_32(data: [u8], at: u64) -> bool {
-    let v0 = std.simd.u8x32.load(data, at)
-    let q = v0 == '"'
-    if !std.simd.boolx32.any(q) { return false }
-    let v1 = std.simd.u8x32.load(data, at + 1u64)
-    let c1 = (v1 == 'r') | (v1 == 't') | (v1 == 'f')
-    std.simd.boolx32.any(q & c1)
-}
-
-@overflow(wrap)
-priv fn simd_scan_jsonl_bytes(data: [u8]) -> JsonlScanStats {
+pub fn scan_jsonl_bytes(data: [u8]) -> JsonlScanStats {
     let n = data.len()
-    if n == 0u64 {
-        return JsonlScanStats { bytes: 0, lines: 0, user_records: 0, assistant_records: 0, tool_records: 0 }
-    }
-    let nl16 = std.simd.u8x16.splat('\n')
-    let ones16 = std.simd.u8x16.splat(1u8)
-    let zero_acc = std.simd.u32x4.splat(0u32)
-    let acc = zero_acc
-    let total_lines: u64 = 0
-    let user_records: u64 = 0
-    let assistant_records: u64 = 0
-    let tool_records: u64 = 0
-    let cur_user = false
-    let cur_asst = false
-    let cur_tool = false
-    let i: u64 = 0
-    let blocks_since_flush: u64 = 0
-    while i + 96u64 <= n {
-        let c0 = std.simd.u8x16.load(data, i)
-        let c1 = std.simd.u8x16.load(data, i + 16u64)
-        let c2 = std.simd.u8x16.load(data, i + 32u64)
-        let c3 = std.simd.u8x16.load(data, i + 48u64)
-        let m0 = c0 == nl16
-        let m1 = c1 == nl16
-        let m2 = c2 == nl16
-        let m3 = c3 == nl16
-        acc = std.simd.u8x16.udot(acc, std.simd.boolx16.select_u8(m0, 1u8, 0u8), ones16)
-        acc = std.simd.u8x16.udot(acc, std.simd.boolx16.select_u8(m1, 1u8, 0u8), ones16)
-        acc = std.simd.u8x16.udot(acc, std.simd.boolx16.select_u8(m2, 1u8, 0u8), ones16)
-        acc = std.simd.u8x16.udot(acc, std.simd.boolx16.select_u8(m3, 1u8, 0u8), ones16)
-        let has_nl = std.simd.boolx16.any(m0 | m1 | m2 | m3)
-        if !has_nl {
-            if !(cur_user && cur_asst && cur_tool) {
-                if has_candidate_32(data, i) {
-                    let k: u64 = 0
-                    while k < 32u64 {
-                        if data[i + k] == '"' {
-                            let kind = classify_fast(data, i + k)
-                            if kind == KIND_USER && !cur_user {
-                                cur_user = true
-                                user_records += 1u64
-                            } else if kind == KIND_ASSISTANT && !cur_asst {
-                                cur_asst = true
-                                assistant_records += 1u64
-                            } else if kind == KIND_TOOL && !cur_tool {
-                                cur_tool = true
-                                tool_records += 1u64
-                            }
-                        }
-                        k += 1u64
-                    }
-                }
-                if has_candidate_32(data, i + 32u64) {
-                    let k: u64 = 32u64
-                    while k < 64u64 {
-                        if data[i + k] == '"' {
-                            let kind = classify_fast(data, i + k)
-                            if kind == KIND_USER && !cur_user {
-                                cur_user = true
-                                user_records += 1u64
-                            } else if kind == KIND_ASSISTANT && !cur_asst {
-                                cur_asst = true
-                                assistant_records += 1u64
-                            } else if kind == KIND_TOOL && !cur_tool {
-                                cur_tool = true
-                                tool_records += 1u64
-                            }
-                        }
-                        k += 1u64
-                    }
-                }
-            }
-        } else {
-            let cand0 = has_candidate_32(data, i)
-            let cand1 = has_candidate_32(data, i + 32u64)
-            if !cand0 && !cand1 {
-                cur_user = false
-                cur_asst = false
-                cur_tool = false
-            } else {
-                let k: u64 = 0
-                while k < 64u64 {
-                    let b = data[i + k]
-                    if b == '\n' {
-                        cur_user = false
-                        cur_asst = false
-                        cur_tool = false
-                    } else if b == '"' {
-                        let kind = classify_fast(data, i + k)
-                        if kind == KIND_USER && !cur_user {
-                            cur_user = true
-                            user_records += 1u64
-                        } else if kind == KIND_ASSISTANT && !cur_asst {
-                            cur_asst = true
-                            assistant_records += 1u64
-                        } else if kind == KIND_TOOL && !cur_tool {
-                            cur_tool = true
-                            tool_records += 1u64
-                        }
-                    }
-                    k += 1u64
-                }
+    let lines: u64 = 0
+    let records: [u64; 3] = [0, 0, 0]
+    let seen: [bool; 3] = [false, false, false]
+    let block: u64 = 0
+    while block < n {
+        let mask = marks(data, block).to_u64()
+        while mask != 0 {
+            let at = block + std.u64.trailing_zeros(mask)
+            mask = mask & (mask - 1)
+            if data[at] == '\n' {
+                lines += 1
+                seen = [false, false, false]
+            } else if record_kind(data, at) is .Some(kind) && !seen[kind] {
+                seen[kind] = true
+                records[kind] += 1
             }
         }
-        i += 64u64
-        blocks_since_flush += 1u64
-        if blocks_since_flush == 1048576u64 {
-            total_lines += std.simd.u32x4.reduce_add(acc).to_u64()
-            acc = zero_acc
-            blocks_since_flush = 0u64
-        }
+        block += 32
     }
-    total_lines += std.simd.u32x4.reduce_add(acc).to_u64()
-    while i < n {
-        let b = data[i]
-        if b == '\n' {
-            total_lines += 1u64
-            cur_user = false
-            cur_asst = false
-            cur_tool = false
-        } else if b == '"' {
-            let kind = classify_tail(data, i)
-            if kind == KIND_USER && !cur_user {
-                cur_user = true
-                user_records += 1u64
-            } else if kind == KIND_ASSISTANT && !cur_asst {
-                cur_asst = true
-                assistant_records += 1u64
-            } else if kind == KIND_TOOL && !cur_tool {
-                cur_tool = true
-                tool_records += 1u64
-            }
-        }
-        i += 1u64
-    }
-    if data[n - 1u64] != '\n' {
-        total_lines += 1u64
-    }
-    JsonlScanStats {
-        bytes: n,
-        lines: total_lines,
-        user_records,
-        assistant_records,
-        tool_records,
-    }
+    if n > 0 && data[n - 1] != '\n' { lines += 1 }
+    JsonlScanStats { bytes: n, lines, user_records: records[0], assistant_records: records[1], tool_records: records[2] }
 }
 
-priv fn simd_scan_jsonl_file(path: str) -> JsonlScanStats needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn scan_jsonl_file(path: str) -> JsonlScanStats needs { std.sys.Fs } fails { std.sys.IoError } {
     let os_path = std.path.OsPath.from_str(path)
-    let st = std.sys.Fs.stat_follow_os(os_path)?
-    if st.len == 0u64 {
-        return JsonlScanStats { bytes: 0, lines: 0, user_records: 0, assistant_records: 0, tool_records: 0 }
-    }
+    if std.sys.Fs.stat_follow_os(os_path)?.len == 0 { return scan_jsonl_bytes([]) }
     let map = std.sys.Fs.mmap_ro_os(os_path)?
-    let stats = simd_scan_jsonl_bytes(map.view_of())
+    let stats = scan_jsonl_bytes(map.view_of())
     map.close() catch { std.os.Errno { code } => { fail std.sys.io_of(code, path) } }
     stats
 }
