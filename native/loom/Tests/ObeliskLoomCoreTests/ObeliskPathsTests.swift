@@ -219,7 +219,7 @@ final class ObeliskPathsTests: XCTestCase {
         XCTAssertFalse(arrayRootsRes.ok)
         XCTAssertTrue(arrayRootsRes.error?.contains("providerRoots are not an object") == true)
 
-        // Valid settings with array roots, legacy <id>Dir fallback, editorScheme, copilotEditions, recapDir.
+        // Valid settings with array roots, legacy <id>Dir fallback, editorScheme, recapDir.
         let validSettingsPath = tempDir.appendingPathComponent("settings.json")
         try """
         {
@@ -245,7 +245,7 @@ final class ObeliskPathsTests: XCTestCase {
         XCTAssertEqual(catalog.count, 8)
         XCTAssertEqual(catalog.first(where: { $0.id == "opencode" })?.defaultRoot, "/home/probe/.local/share/opencode")
 
-        // Resolve provider statuses: ok vs warn vs error + insiders selection + dsbot collision.
+        // Resolve provider statuses: ok vs warn vs error.
         let probePaths = ObeliskPaths(
             layout: .legacy,
             homeDir: "/Users/probe",

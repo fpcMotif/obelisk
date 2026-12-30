@@ -544,8 +544,8 @@ test('native events promote matching paths before delivering the invalidation', 
 });
 
 test('a directory hint is dropped from the hot set instead of being polled forever', async () => {
-  // Kimi's unit key is the session directory, so watchHints can contain
-  // directories; polling one cannot see appends to the wire file inside.
+  // A unit key can be a directory, so watchHints can contain directories;
+  // polling one cannot see appends to the files inside.
   const root = makeTempDir('obelisk-adw-dirhint-');
   const dirTarget = join(root, 'session-dir');
   const timers = fakeTimers();

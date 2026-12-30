@@ -16,8 +16,7 @@
       // imports is reported. Fixtures are read as data, not imported.
       "entry": ["tests/*.test.mjs", "scripts/*.mjs", "packaging/*.mjs", ".github/scripts/*.mjs"],
       "project": ["tests/**/*.{mjs,js}", "!tests/fixtures/**", "scripts/**/*.mjs", "packaging/**/*.mjs"],
-      // Root tests load the app's native and renderer dependencies and the DSH
-      // runtime installed for packages/dsh-plugin.
+      // Root tests load the app's native and renderer dependencies.
       "ignoreDependencies": ["better-sqlite3", "vue", "@tanstack/vue-virtual"]
     },
     "app": {

@@ -427,8 +427,8 @@ test('a tool call stands where its message is, wherever the provider yields the 
     ['human', 'agent/tool', 'agent/text'],
     ['human', 'agent/text', 'agent/tool', 'agent/text'],
   ];
-  // Providers yield the records that are not messages before the messages
-  // (DeepSeek, ZCode), after them (Kimi) or between them (Claude, Codex).
+  // Providers yield the records that are not messages before the messages,
+  // after them or between them (Claude, Codex).
   const interleaved = [messages[0], messages[1], others[0], messages[2], others[1], messages[3], messages[4], messages[5], others[2], others[3], messages[6]];
   for (const records of [[...others, ...messages], [...messages, ...others], interleaved]) {
     const { session: usf } = only([session(), ...records]);

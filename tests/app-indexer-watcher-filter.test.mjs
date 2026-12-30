@@ -3,7 +3,7 @@
 
 // Integration test for the caller-side watcher filter in indexer-service:
 // the adaptive-watcher package is domain-agnostic (ADR-0009), so the caller
-// must forward DeepSeek Harness transcripts (.jsonl.zstd) and directory-level
+// must forward compressed transcripts (.jsonl.zst) and directory-level
 // events (renames arrive as bare paths) — a provider-side filter can never
 // fix events dropped here.
 
@@ -107,7 +107,7 @@ test('caller routes provider-declared exact files regardless of suffix', async (
   }
 });
 
-// A profile can appear after watcher startup. The tree carries Hermes's exact database names,
+// A profile can appear after watcher startup. The tree carries exact database names,
 // so its files reach the indexer without a synchronous enumeration on Electron's main thread.
 test('stores in new folders reach the indexer through the declared tree file names', async () => {
   let captured = null;

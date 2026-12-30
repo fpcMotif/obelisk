@@ -23,7 +23,7 @@ export function runCli(args, { home, env = {}, cwd = repoRoot } = {}) {
   // `~/.codex`; a harness-exported CODEX_HOME would point CLI tests at the
   // real sessions root instead of the temp HOME.
   if (!Object.hasOwn(env, 'CODEX_HOME')) delete childEnv.CODEX_HOME;
-  // Keep an inherited Devin data root from pointing CLI tests at the real store.
+  // Keep an inherited XDG data root from pointing CLI tests at the real store.
   if (!Object.hasOwn(env, 'XDG_DATA_HOME')) delete childEnv.XDG_DATA_HOME;
   return spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning',

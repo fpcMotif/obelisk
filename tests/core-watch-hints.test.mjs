@@ -52,7 +52,7 @@ test('missing keys are dropped and directory keys expand to contained transcript
   const root = makeTempDir('obelisk-hints-dir-');
   const file = join(root, 'plain.jsonl');
   fs.writeFileSync(file, '{}\n');
-  // A Kimi-style unit key: a session directory with a nested wire file.
+  // A directory unit key with a nested transcript.
   const sessionDir = join(root, 'session-1');
   const wire = join(sessionDir, 'agents', 'main', 'wire.jsonl');
   fs.mkdirSync(join(sessionDir, 'agents', 'main'), { recursive: true });
@@ -74,9 +74,9 @@ test('missing keys are dropped and directory keys expand to contained transcript
 });
 
 test('directory expansion ranks wire files by mtime, not readdir order', () => {
-  // A real Kimi session dir holds several wire files; the actively appended
-  // main wire is the most recently written one. DFS order would pick stale
-  // agent wires first and never seed the main transcript.
+  // A session directory can hold several transcripts; the actively appended
+  // main one is the most recently written. DFS order would pick stale
+  // agent transcripts first and never seed the main transcript.
   const root = makeTempDir('obelisk-hints-order-');
   const sessionDir = join(root, 'session-9');
   const mainDir = join(sessionDir, 'agents', 'main');

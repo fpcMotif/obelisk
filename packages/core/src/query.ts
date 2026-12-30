@@ -190,7 +190,7 @@ function withVisibility(row: DbRow): DbRow {
 }
 
 // Subagent total tokens (ADR-0010): a provider-stored value wins; when the
-// provider did not store one (deepseek's incremental adapter cannot), derive
+// provider did not store one (OpenCode's does not), derive
 // it from the sidechain messages' usage as a presentation-layer null-fill.
 function deriveSubagentTokens(db: SqliteDb, agentId: unknown): number | null {
   // Null only means "no usage-bearing messages"; a legitimate 0 stays 0.
@@ -505,7 +505,7 @@ function createQueryApi(
     `;
     // Correctness relies on an ingest-convention invariant: every timestamp in
     // the session is canonical YYYY-MM-DDTHH:mm:ss.sssZ, so text order is
-    // chronological. pi/kimi/deepseek normalize via toISOString(); claude and
+    // chronological. pi normalizes via toISOString(); claude and
     // codex pass provider strings through, which are canonical in practice.
     // Only the hit's own format is verified (below); neighbor rows are
     // trusted. Pull at most six candidates from each side via idx_messages_ts,

@@ -8,10 +8,8 @@ import { createBuiltinProviderRegistry } from '../packages/core/src/providers/bu
 import { assertHarnessConformance, harnessContractProblems } from './harness-conformance.mjs';
 
 // The test file in which each built-in provider checks complete parses of its
-// fixtures with assertHarnessConformance(). Devin uses its real schema with
-// explicitly synthetic rows; other fixture provenance is documented locally.
-// The fixtures and the layout a
-// provider expects live with that provider's tests, so the check does too.
+// fixtures with assertHarnessConformance(). The fixtures and the
+// layout a provider expects live with that provider's tests, so the check does too.
 const CHECKED_IN = {
   antigravity: 'antigravity-provider.test.mjs',
   'antigravity-cli': 'antigravity-cli-provider.test.mjs',

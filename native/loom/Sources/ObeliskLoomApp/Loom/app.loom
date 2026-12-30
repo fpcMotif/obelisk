@@ -2006,7 +2006,7 @@ VStack(spacing: 0, alignment: .leading) {
             .frame(width: 470)
             .fillHeight()
 
-            // Right Column: Virtualized 17-Provider Diagnostics Table
+            // Right Column: Virtualized Provider Diagnostics Table
             VStack(spacing: 0, alignment: .leading) {
                 HStack(spacing: 8) {
                     Text("Built-In Agent Providers (\(count(settings.providers ?? [])))")
