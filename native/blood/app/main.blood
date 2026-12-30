@@ -202,7 +202,7 @@ priv fn show(
 ) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, ui.WindowHost, ui.desktop.Host, Appearance, Shade } {
     let app = ui.app.Runner.open<ui.app.Main, Msg>()
     defer app.close()
-    app.font(ui.FACE_USER, "/System/Library/Fonts/NewYork.ttf")
+    app.font(ui.FACE_USER, ".AppleSystemUIFontSerif-Regular")
     state.look = Look.of(system_dark())
     let changes: i32 = -1
     if (try answers.recv()) is .Ok(first) {
