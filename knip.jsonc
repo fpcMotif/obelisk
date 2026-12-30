@@ -18,7 +18,7 @@
       "project": ["tests/**/*.{mjs,js}", "!tests/fixtures/**", "scripts/**/*.mjs", "packaging/**/*.mjs"],
       // Root tests load the app's native and renderer dependencies and the DSH
       // runtime installed for packages/dsh-plugin.
-      "ignoreDependencies": ["better-sqlite3", "vue", "@tanstack/vue-virtual", "@deepseek-ai/.+"]
+      "ignoreDependencies": ["better-sqlite3", "vue", "@tanstack/vue-virtual"]
     },
     "app": {
       // Runtime entries only: the main process, the indexer worker (started by
@@ -46,12 +46,6 @@
     },
     "packages/cli": { "entry": ["src/obelisk.ts!", "scripts/*.mjs"], "project": ["src/**/*.ts!"] },
     "packages/core": { "project": ["src/**/*.ts!"] },
-    "packages/dsh-plugin": {
-      "entry": ["scripts/*.mjs"],
-      "project": ["src/**/*.ts!"],
-      // Exercised by the root DSH plugin tests, not by the plugin source.
-      "ignoreDependencies": ["@deepseek-ai/.+"]
-    },
     "packages/adaptive-watcher": { "project": ["src/**/*.ts!"] }
   }
 }

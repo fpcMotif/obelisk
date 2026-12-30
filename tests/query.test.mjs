@@ -12,15 +12,10 @@ import { codexhostAntigravitySessionId } from '../packages/core/src/providers/co
 import { hermesSessionId } from '../packages/core/src/providers/hermes.ts';
 import { createBuiltinProviderRegistry } from '../packages/core/src/providers/builtins.ts';
 import { piFamilySessionId } from '../packages/core/src/providers/pi.ts';
-import { canonicalDeepseekTreeSessionId, deepseekProjectScope } from '../packages/core/src/providers/deepseek-identity.ts';
 import { codexDbId } from '../packages/core/src/parsing.ts';
-import { namespacedSessionId as kimiSessionId } from '../packages/core/src/providers/kimi.ts';
-import { kiroSessionId } from '../packages/core/src/providers/kiro.ts';
 import { copilotSessionId } from '../packages/core/src/providers/copilot.ts';
-import { canonicalSessionId as zcodeSessionId } from '../packages/core/src/providers/zcode.ts';
 import { opencodeSessionId } from '../packages/core/src/providers/opencode-identity.ts';
 import { devinSessionId } from '../packages/core/src/providers/devin.ts';
-import { minimaxSessionId } from '../packages/core/src/providers/minimax.ts';
 import { createQueryApi, createAttuneApi } from '../packages/core/src/query.ts';
 import { makeTempDir } from './temp-dirs.mjs';
 
@@ -765,44 +760,31 @@ test('sessions resolves raw provider native ids to canonical ids', () => {
   const db = memoryDb();
   const rawPi = '11111111-2222-4333-8444-555555555551';
   const rawOmp = '22222222-2222-4333-8444-555555555552';
-  const rawKimi = '33333333-3333-4333-8444-555555555553';
   const rawCodex = '44444444-4444-4333-8444-555555555554';
-  const rawDeepseek = '55555555-5555-4333-8444-555555555555';
-  const rawDsbot = '55555555-5555-4333-8444-555555555556';
   // Shape-compatible lookup fixtures, not end-to-end provider ingestion fixtures.
   const rawClaude = '8f39c2a1-7b45-4d83-a029-61e47f903bc2';
   const rawCopilot = '6b8a4d92-0f13-4c67-95ea-2d7419b03f86';
-  const rawZcode = 'c72e83f1-594a-426d-b8c0-39f621e745ab';
   const rawOpencode = '77777777-7777-4777-8777-777777777777';
   const rawHermes = '20260101_120000_aaaaaa';
   const rawAntigravity = '88888888-8888-4888-8888-888888888888';
   const rawAntigravityCli = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const rawNativeAntigravity = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const rawDevin = 'brave-otter';
-  const rawMinimax = 'mvs_88888888888848888888888888888888';
-  const kiroHeader = JSON.parse(readFileSync(new URL('./fixtures/kiro/v3/session.json', import.meta.url), 'utf8'));
-  const rawKiro = kiroHeader.id;
   // Canonical ids in each provider's own shape: pi/omp/deepseek/kiro namespace by
   // project, kimi/codex prefix the native id, claude keeps the bare uuid.
   const piHeader = (cwd) => ({ type: 'session', id: rawPi, cwd });
   const canonicalPiA = piFamilySessionId(piHeader('/Users/me/a'), 'pi');
   const canonicalPiB = piFamilySessionId(piHeader('/Users/me/b'), 'pi');
   const canonicalOmp = piFamilySessionId({ type: 'session', id: rawOmp, cwd: '/Users/me/omp' }, 'omp');
-  const canonicalKimi = kimiSessionId(rawKimi);
   const canonicalCodex = codexDbId(rawCodex);
-  const canonicalDeepseek = canonicalDeepseekTreeSessionId(rawDeepseek, deepseekProjectScope('/Users/me/ds'));
-  const canonicalDsbot = canonicalDeepseekTreeSessionId(rawDsbot, deepseekProjectScope('/Users/me/dsbot'), 'dsbot');
   const canonicalCopilot = copilotSessionId(rawCopilot, '/Users/me/copilot');
-  const canonicalZcode = zcodeSessionId('/Users/me/zcode/db/db.sqlite', rawZcode);
   const canonicalHermes = hermesSessionId(rawHermes, 'default', '/Users/me/.hermes/state.db');
-  const canonicalKiro = kiroSessionId(rawKiro, kiroHeader.workspacePaths[0]);
   const canonicalAntigravityA = codexhostAntigravitySessionId(rawAntigravity, '/Users/me/antigravity-a');
   const canonicalAntigravityB = codexhostAntigravitySessionId(rawAntigravity, '/Users/me/antigravity-b');
   const canonicalAntigravityCli = antigravityCliSessionId(rawAntigravityCli);
   const canonicalNativeAntigravity = antigravitySessionId(rawNativeAntigravity);
   const canonicalOpencode = opencodeSessionId(rawOpencode, '/Users/me/opencode/db.sqlite');
   const canonicalDevin = devinSessionId('/Users/me/.local/share/devin/cli/sessions.db', rawDevin);
-  const canonicalMinimax = minimaxSessionId(rawMinimax);
   const insertSession = db.prepare(`
     INSERT INTO sessions (id, title, project, project_path, started_at, ended_at, git_branch, message_count, source)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -810,17 +792,11 @@ test('sessions resolves raw provider native ids to canonical ids', () => {
   insertSession.run(canonicalPiA, 'Pi session in project A', '-Users-me-a', '/Users/me/a', '2026-09-18T10:00:00Z', '2026-09-18T11:00:00Z', null, 7, 'pi');
   insertSession.run(canonicalPiB, 'Same raw uuid in project B', '-Users-me-b', '/Users/me/b', '2026-09-18T09:00:00Z', '2026-09-18T12:00:00Z', null, 3, 'pi');
   insertSession.run(canonicalOmp, 'Omp session', '-Users-me-omp', '/Users/me/omp', '2026-09-18T08:00:00Z', '2026-09-18T09:00:00Z', null, 2, 'omp');
-  insertSession.run(canonicalKimi, 'Kimi session', '-Users-me-kimi', '/Users/me/kimi', '2026-09-18T07:00:00Z', '2026-09-18T08:00:00Z', null, 4, 'kimi');
   insertSession.run(canonicalCodex, 'Codex session', '-Users-me-codex', '/Users/me/codex', '2026-09-18T06:00:00Z', '2026-09-18T07:00:00Z', null, 5, 'codex');
-  insertSession.run(canonicalDeepseek, 'Deepseek session', '-Users-me-ds', '/Users/me/ds', '2026-09-18T05:00:00Z', '2026-09-18T06:00:00Z', null, 6, 'deepseek');
   insertSession.run(rawClaude, 'Claude session', '-Users-me-claude', '/Users/me/claude', '2026-09-18T04:00:00Z', '2026-09-18T05:00:00Z', null, 1, 'claude');
   insertSession.run(canonicalCopilot, 'Copilot session', '-Users-me-copilot', '/Users/me/copilot', '2026-09-18T03:00:00Z', '2026-09-18T04:00:00Z', null, 1, 'copilot');
-  insertSession.run(canonicalZcode, 'Zcode session', '-Users-me-zcode', '/Users/me/zcode', '2026-09-18T02:00:00Z', '2026-09-18T03:00:00Z', null, 1, 'zcode');
   insertSession.run(canonicalHermes, 'Hermes session', '-Users-me-hermes', '/Users/me/hermes', '2026-09-18T01:00:00Z', '2026-09-18T02:00:00Z', null, 1, 'hermes');
-  insertSession.run(canonicalKiro, kiroHeader.title, '-workspace-demo', kiroHeader.workspacePaths[0], kiroHeader.createdAt, kiroHeader.lastModifiedAt, null, 1, 'kiro');
   insertSession.run(canonicalDevin, 'Devin session', '-Users-me-devin', '/Users/me/devin', '2026-09-18T00:35:00Z', '2026-09-18T00:40:00Z', null, 1, 'devin');
-  insertSession.run(canonicalDsbot, 'DS Bot session', '-Users-me-dsbot', '/Users/me/dsbot', '2026-09-18T04:30:00Z', '2026-09-18T05:30:00Z', null, 1, 'dsbot');
-  insertSession.run(canonicalMinimax, 'Minimax session', '-Users-me-minimax', '/Users/me/minimax', '2026-09-18T00:32:00Z', '2026-09-18T00:42:00Z', null, 1, 'minimax');
   insertSession.run(canonicalOpencode, 'Opencode session', '-Users-me-opencode', '/Users/me/opencode', '2026-09-18T00:30:00Z', '2026-09-18T00:45:00Z', null, 1, 'opencode');
   insertSession.run(canonicalAntigravityA, 'Antigravity A', '-Users-me-antigravity-a', '/Users/me/antigravity-a', '2026-09-18T00:10:00Z', '2026-09-18T00:20:00Z', null, 1, 'codexhost-antigravity');
   insertSession.run(canonicalAntigravityB, 'Antigravity B', '-Users-me-antigravity-b', '/Users/me/antigravity-b', '2026-09-18T00:10:00Z', '2026-09-18T00:21:00Z', null, 1, 'codexhost-antigravity');
@@ -845,17 +821,11 @@ test('sessions resolves raw provider native ids to canonical ids', () => {
     codex: [rawCodex, [canonicalCodex]],
     'codexhost-antigravity': [rawAntigravity, [canonicalAntigravityB, canonicalAntigravityA]],
     copilot: [rawCopilot, [canonicalCopilot]],
-    deepseek: [rawDeepseek, [canonicalDeepseek]],
     devin: [rawDevin, [canonicalDevin]],
-    dsbot: [rawDsbot, [canonicalDsbot]],
     hermes: [rawHermes, [canonicalHermes]],
-    kimi: [rawKimi, [canonicalKimi]],
-    kiro: [rawKiro, [canonicalKiro]],
-    minimax: [rawMinimax, [canonicalMinimax]],
     omp: [rawOmp, [canonicalOmp]],
     opencode: [rawOpencode, [canonicalOpencode]],
     pi: [rawPi, [canonicalPiB, canonicalPiA]],
-    zcode: [rawZcode, [canonicalZcode]],
   };
   assert.deepEqual(Object.keys(lookups).sort(), createBuiltinProviderRegistry().catalog().map(provider => provider.id).sort());
   for (const [source, [native, expected]] of Object.entries(lookups)) {
@@ -880,9 +850,9 @@ test('sessions resolves raw provider native ids to canonical ids', () => {
   assert.equal(api.sessions({ sessionId: 'sid-1' })[0].id, 'sid-1');
   assert.deepEqual(api.sessions('sid-2').map(row => row.id), ['sid-2']);
   assert.deepEqual(
-    api.sessions({ sessions: [rawKimi, 'sid-3', rawCodex] })
+    api.sessions({ sessions: [rawOmp, 'sid-3', rawCodex] })
       .map(row => row.id).sort(),
-    [canonicalKimi, 'sid-3', canonicalCodex].sort(),
+    [canonicalOmp, 'sid-3', canonicalCodex].sort(),
   );
 
   // Unknown refs and SQL wildcards stay literal: no error, no fuzzy misses.
@@ -918,17 +888,11 @@ test('every provider embeds the native session id verbatim in its canonical id',
     hermes: hermesSessionId(native, 'default', '/Users/me/.hermes/state.db'),
     codex: codexDbId(native),
     'codexhost-antigravity': codexhostAntigravitySessionId(native, '/Users/me/obelisk'),
-    kimi: kimiSessionId(native),
-    kiro: kiroSessionId(native, '/Users/me/obelisk'),
-    minimax: minimaxSessionId(native),
     pi: piFamilySessionId(piHeader, 'pi'),
     omp: piFamilySessionId(piHeader, 'omp'),
     opencode: opencodeSessionId(native, '/Users/me/obelisk/db.sqlite'),
-    deepseek: canonicalDeepseekTreeSessionId(native, deepseekProjectScope('/Users/me/obelisk')),
-    dsbot: canonicalDeepseekTreeSessionId(native, deepseekProjectScope('/Users/me/obelisk'), 'dsbot'),
     copilot: copilotSessionId(native, '/Users/me/obelisk'),
     devin: devinSessionId('/Users/me/.local/share/devin/cli/sessions.db', native),
-    zcode: zcodeSessionId('/Users/me/obelisk/db/db.sqlite', native),
   };
   assert.deepEqual(Object.keys(canonical).sort(), createBuiltinProviderRegistry().catalog().map(provider => provider.id).sort());
   for (const [source, id] of Object.entries(canonical)) {
@@ -1288,12 +1252,12 @@ test('subagents after/before narrow by the subagent activity interval, not sessi
 test('subagents() derives total_tokens from sidechain message usage when the provider stored none (ADR-0010)', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(SCHEMA);
-  db.prepare("INSERT INTO sessions (id, title, source) VALUES ('sid-sub', 'sub parent', 'deepseek')").run();
+  db.prepare("INSERT INTO sessions (id, title, source) VALUES ('sid-sub', 'sub parent', 'hermes')").run();
   // The stored row carries no total_tokens: the value is derived at query time.
-  db.prepare("INSERT INTO subagents (agent_id, session_id, agent_type, description) VALUES ('deepseek:agent-1:scope', 'sid-sub', 'deepseek-official', 'helper')").run();
+  db.prepare("INSERT INTO subagents (agent_id, session_id, agent_type, description) VALUES ('hermes:agent-1:scope', 'sid-sub', 'subagent', 'helper')").run();
   const insertMsg = db.prepare("INSERT INTO messages (uuid, session_id, type, role, text, timestamp, agent_id, input_tokens, output_tokens, source) VALUES (?,?,?,?,?,?,?,?,?,?)");
-  insertMsg.run('sub-m1', 'sid-sub', 'assistant', 'assistant', 'a', '2026-06-01T00:00:00Z', 'deepseek:agent-1:scope', 10, 5, 'deepseek');
-  insertMsg.run('sub-m2', 'sid-sub', 'assistant', 'assistant', 'b', '2026-06-01T00:01:00Z', 'deepseek:agent-1:scope', 3, 2, 'deepseek');
+  insertMsg.run('sub-m1', 'sid-sub', 'assistant', 'assistant', 'a', '2026-06-01T00:00:00Z', 'hermes:agent-1:scope', 10, 5, 'hermes');
+  insertMsg.run('sub-m2', 'sid-sub', 'assistant', 'assistant', 'b', '2026-06-01T00:01:00Z', 'hermes:agent-1:scope', 3, 2, 'hermes');
 
   const api = createQueryApi(db);
   const row = api.subagents()[0];

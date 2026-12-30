@@ -24,8 +24,14 @@ import {
   readCodexRolloutInfo,
   readZstdLines,
 } from '../packages/core/src/parsing.ts';
-import { scanZstdFrames } from '../packages/core/src/vendor/dsh-zstd.ts';
+import { ZstdFrameScanner } from '../packages/core/src/vendor/dsh-zstd.ts';
 import { makeTempDir } from './temp-dirs.mjs';
+
+function scanZstdFrames(buffer) {
+  const scanner = new ZstdFrameScanner(Number.POSITIVE_INFINITY);
+  scanner.push(buffer);
+  return scanner.finish();
+}
 
 const SCHEMA = readFileSync(new URL('../packages/core/src/schema.sql', import.meta.url), 'utf8');
 

@@ -59,10 +59,7 @@ test('discovery covers live query globals and public schema without returning ro
   }
   assert.deepEqual(api.help('recent').options, api.help('sessions').options);
   assert.match(docs, /Compatibility alias for `sessions\(optsOrN\?\)`/);
-  assert.equal(readFileSync(new URL('../packages/dsh-plugin/skill/references/api-reference.md', import.meta.url), 'utf8'), docs);
-  for (const path of ['../skill-doc/SKILL.md', '../packages/dsh-plugin/skill/SKILL.md']) {
-    assert.match(readFileSync(new URL(path, import.meta.url), 'utf8'), /help\(\)/);
-  }
+  assert.match(readFileSync(new URL('../skill-doc/SKILL.md', import.meta.url), 'utf8'), /help\(\)/);
   const tables = api.help('tables');
   assert.ok(tables.includes('messages'));
   assert.ok(!tables.includes('messages_fts_data'));

@@ -188,19 +188,6 @@ export class ZstdFrameScanner {
   }
 }
 
-/**
- * Locate complete frames without decompressing their blocks. Invalid complete
- * structure rejects; EOF inside the final frame returns its start for repair.
- * @param buffer - complete bytes currently present in the session artifact.
- * @param maxFrames - optional complete-frame limit for metadata-only readers.
- * @returns complete frame ranges and an optional incomplete-final-frame start.
- */
-export function scanZstdFrames(buffer: Buffer, maxFrames = Number.POSITIVE_INFINITY): ZstdFrameScan {
-  const scanner = new ZstdFrameScanner(maxFrames);
-  scanner.push(buffer);
-  return scanner.finish();
-}
-
 /** Supplies the bytes of one scanned frame; the returned view stays valid until the next call. */
 export type ZstdFrameSource = (offset: number, length: number) => Buffer;
 

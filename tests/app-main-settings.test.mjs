@@ -11,7 +11,6 @@ import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSy
 import { join } from 'node:path';
 
 import { acquireWriterLease } from '../packages/core/src/writer-lease.ts';
-import { defaultKiroDatabasePath } from '../packages/core/src/providers/kiro.ts';
 import { defaultDevinRoot } from '../packages/core/src/providers/devin.ts';
 import { defaultCopilotUserDataRoots } from '../packages/core/src/providers/copilot.ts';
 import { makeTempDir } from './temp-dirs.mjs';
@@ -148,7 +147,7 @@ function defaultIndexerWorkerClient() {
     createWorkerBuildIndex: () => ({
       buildIndex: async () => ({ files: 0, affectedSessionIds: [] }),
       readHermesMessageText: async () => null,
-      readKiroMessageText: async () => null,
+      readDevinMessageText: async () => null,
       stop() {},
     }),
   };
@@ -260,14 +259,11 @@ test('main process watches every root declared by the built-in provider registry
   const originalCodexHome = process.env.CODEX_HOME;
   const originalHermesHome = process.env.HERMES_HOME;
   const originalCodexHostData = process.env.CODEXHOST_DATA_DIR;
-  const originalMinimaxData = process.env.MINIMAX_DATA_DIR;
-  const originalMavisData = process.env.MAVIS_DATA_DIR;
   const home = makeTempDir(`obelisk-main-watch-dirs-${Date.now()}`);
   const claudeDir = join(home, '.claude');
   const codexDir = join(home, '.codex');
   mkdirSync(join(claudeDir, 'projects'), { recursive: true });
   mkdirSync(join(codexDir, 'sessions'), { recursive: true });
-  mkdirSync(join(home, '.kimi-code', 'sessions'), { recursive: true });
   mkdirSync(join(home, '.obelisk'), { recursive: true });
   writeFileSync(join(home, '.obelisk', 'obelisk.sqlite'), '');
   process.env.HOME = home;
@@ -277,8 +273,6 @@ test('main process watches every root declared by the built-in provider registry
   process.env.CODEX_HOME = join(home, '.codex');
   process.env.HERMES_HOME = join(home, '.hermes');
   process.env.CODEXHOST_DATA_DIR = join(home, '.codexhost');
-  delete process.env.MINIMAX_DATA_DIR;
-  delete process.env.MAVIS_DATA_DIR;
   const [stableCopilotRoot, insidersCopilotRoot] = defaultCopilotUserDataRoots();
 
   const serviceOptions = [];
@@ -371,21 +365,11 @@ test('main process watches every root declared by the built-in provider registry
       { kind: 'file', path: join(insidersCopilotRoot, 'globalStorage', 'github.copilot-chat', 'session-store.db') },
       { kind: 'file', path: join(insidersCopilotRoot, 'globalStorage', 'github.copilot-chat', 'session-store.db-wal') },
       { kind: 'tree', path: join(insidersCopilotRoot, 'workspaceStorage') },
-      { kind: 'tree', path: join(home, '.dsh', 'sessions') },
       { kind: 'file', path: join(defaultDevinRoot({ homeDir: home }), 'sessions.db') },
       { kind: 'file', path: join(defaultDevinRoot({ homeDir: home }), 'sessions.db-wal') },
-      { kind: 'tree', path: join(home, '.ds-bot', 'sessions') },
       { kind: 'file', path: join(home, '.hermes', 'state.db') },
       { kind: 'file', path: join(home, '.hermes', 'state.db-wal') },
       { kind: 'tree', path: join(home, '.hermes', 'profiles'), fileNames: ['state.db', 'state.db-wal'] },
-      { kind: 'tree', path: join(home, '.kimi-code', 'sessions') },
-      { kind: 'file', path: join(home, '.kimi-code', 'session_index.jsonl') },
-      { kind: 'tree', path: join(home, '.kiro', 'sessions') },
-      { kind: 'file', path: defaultKiroDatabasePath({ homeDir: home }) },
-      { kind: 'file', path: `${defaultKiroDatabasePath({ homeDir: home })}-wal` },
-      { kind: 'tree', path: join(home, '.minimax', 'v2', 'sessions'), fileNames: ['manifest.json', 'messages.jsonl'] },
-      { kind: 'file', path: join(home, '.minimax', 'v2', 'sqlite', 'runtime-state.sqlite') },
-      { kind: 'file', path: join(home, '.minimax', 'v2', 'sqlite', 'runtime-state.sqlite-wal') },
       { kind: 'tree', path: join(home, '.omp', 'agent', 'sessions') },
       { kind: 'file', path: join(home, '.local', 'share', 'opencode', 'opencode.db') },
       { kind: 'file', path: join(home, '.local', 'share', 'opencode', 'opencode.db-wal') },
@@ -395,8 +379,6 @@ test('main process watches every root declared by the built-in provider registry
         fileNames: ['opencode-next.db', 'opencode-next.db-wal', 'opencode.db', 'opencode.db-wal'],
       },
       { kind: 'tree', path: join(home, '.pi', 'agent', 'sessions') },
-      { kind: 'file', path: join(home, '.zcode', 'cli', 'db', 'db.sqlite') },
-      { kind: 'file', path: join(home, '.zcode', 'cli', 'db', 'db.sqlite-wal') },
     ]);
     assert.equal(serviceOptions[0].watchTargets.some((t) => t.path === codexDir), false);
     await serviceOptions[0].buildIndex({ reason: 'settings-transfer' });
@@ -425,8 +407,6 @@ test('main process watches every root declared by the built-in provider registry
     restoreEnvVar('CODEX_HOME', originalCodexHome);
     restoreEnvVar('HERMES_HOME', originalHermesHome);
     restoreEnvVar('CODEXHOST_DATA_DIR', originalCodexHostData);
-    restoreEnvVar('MINIMAX_DATA_DIR', originalMinimaxData);
-    restoreEnvVar('MAVIS_DATA_DIR', originalMavisData);
     rmSync(home, { recursive: true, force: true });
   }
 });
@@ -683,25 +663,21 @@ test('usage IPC aggregates normalized tokens across all indexed providers', asyn
   setup.prepare('INSERT INTO sessions (id,source) VALUES (?,?)')
     .run('pi:session', 'pi');
   setup.prepare('INSERT INTO sessions (id,source,jsonl_path) VALUES (?,?,?)')
-    .run('zcode:session', 'zcode', '/tmp/zcode/db/db.sqlite#z:session');
-  setup.prepare('INSERT INTO messages (uuid,session_id,type,role,text,source) VALUES (?,?,?,?,?,?)')
-    .run('zcode:full-text', 'zcode:session', 'assistant', 'assistant', 'truncated text', 'zcode');
-  setup.prepare('INSERT INTO sessions (id,source,jsonl_path) VALUES (?,?,?)')
     .run('hermes:session', 'hermes', '/tmp/hermes/state.db#session:source');
   setup.prepare('INSERT INTO messages (uuid,session_id,type,role,text,source) VALUES (?,?,?,?,?,?)')
     .run('hermes:full-text', 'hermes:session', 'assistant', 'assistant', 'truncated Hermes text', 'hermes');
   setup.prepare('INSERT INTO sessions (id,source,jsonl_path) VALUES (?,?,?)')
-    .run('kiro:session', 'kiro', '/workspace/kiro/sessions/cli/example.jsonl');
+    .run('devin:session', 'devin', '/workspace/devin/sessions.db#example');
   setup.prepare('INSERT INTO messages (uuid,session_id,type,role,text,source) VALUES (?,?,?,?,?,?)')
-    .run('kiro:full-text', 'kiro:session', 'assistant', 'assistant', 'truncated Kiro text', 'kiro');
+    .run('devin:full-text', 'devin:session', 'assistant', 'assistant', 'truncated Devin text', 'devin');
   setup.prepare('INSERT INTO sessions (id,source) VALUES (?,?)')
-    .run('zcode:child', 'zcode');
+    .run('hermes:child', 'hermes');
   setup.prepare('INSERT INTO messages (uuid,session_id,type,role,text,visibility,source,agent_id) VALUES (?,?,?,?,?,?,?,?)')
-    .run('zcode:child:message', 'zcode:child', 'assistant', 'assistant', 'child response', 'visible', 'zcode', 'zcode:child');
+    .run('hermes:child:message', 'hermes:child', 'assistant', 'assistant', 'child response', 'visible', 'hermes', 'hermes:child');
   setup.prepare('INSERT INTO tool_calls (id,message_uuid,session_id,name,input_json) VALUES (?,?,?,?,?)')
-    .run('zcode:child:call', 'zcode:child:message', 'zcode:child', 'Read', '{}');
+    .run('hermes:child:call', 'hermes:child:message', 'hermes:child', 'Read', '{}');
   setup.prepare('INSERT INTO tool_results (tool_use_id,message_uuid,session_id,content) VALUES (?,?,?,?)')
-    .run('zcode:child:call', 'zcode:child:message', 'zcode:child', 'read result');
+    .run('hermes:child:call', 'hermes:child:message', 'hermes:child', 'read result');
   setup.prepare(`
     INSERT INTO summaries (
       id, session_id, timestamp, source, content, visibility, input_tokens, output_tokens
@@ -795,21 +771,16 @@ test('usage IPC aggregates normalized tokens across all indexed providers', asyn
     [INDEXER_WORKER_URL, { namedExports: {
       createWorkerBuildIndex: () => ({
         buildIndex: async () => ({ files: 0, affectedSessionIds: [] }),
-        readZcodeMessageText: async lookup => {
-          assert.equal(lookup.source, 'zcode');
-          assert.equal(lookup.messageUuid, 'zcode:full-text');
-          return 'complete ZCode text from worker';
-        },
         readHermesMessageText: async lookup => {
           assert.equal(lookup.source, 'hermes');
           assert.equal(lookup.messageUuid, 'hermes:full-text');
           return 'complete Hermes text from worker';
         },
-        readKiroMessageText: async lookup => {
-          assert.equal(lookup.source, 'kiro');
-          assert.equal(lookup.messageUuid, 'kiro:full-text');
-          assert.equal(lookup.rootDir, join(home, '.kiro'));
-          return 'complete Kiro text from worker';
+        readDevinMessageText: async lookup => {
+          assert.equal(lookup.source, 'devin');
+          assert.equal(lookup.messageUuid, 'devin:full-text');
+          assert.equal(lookup.rootDir, defaultDevinRoot({ homeDir: home }));
+          return 'complete Devin text from worker';
         },
         stop() {},
       }),
@@ -832,12 +803,12 @@ test('usage IPC aggregates normalized tokens across all indexed providers', asyn
       ipcHandlers.get('db:getSessionToolResults')(null, 'pi:session').map(row => row.tool_use_id),
       ['pi-visible-main-call'],
     );
-    assert.deepEqual(ipcHandlers.get('db:getSessionMessages')(null, 'zcode:child').map(row => row.uuid),
-      ['zcode:child:message'], 'first-class child detail includes its self-agent message');
-    assert.deepEqual(ipcHandlers.get('db:getSessionToolCalls')(null, 'zcode:child').map(row => row.id),
-      ['zcode:child:call']);
-    assert.deepEqual(ipcHandlers.get('db:getSessionToolResults')(null, 'zcode:child').map(row => row.tool_use_id),
-      ['zcode:child:call']);
+    assert.deepEqual(ipcHandlers.get('db:getSessionMessages')(null, 'hermes:child').map(row => row.uuid),
+      ['hermes:child:message'], 'first-class child detail includes its self-agent message');
+    assert.deepEqual(ipcHandlers.get('db:getSessionToolCalls')(null, 'hermes:child').map(row => row.id),
+      ['hermes:child:call']);
+    assert.deepEqual(ipcHandlers.get('db:getSessionToolResults')(null, 'hermes:child').map(row => row.tool_use_id),
+      ['hermes:child:call']);
     assert.deepEqual(ipcHandlers.get('db:getSubagentMessages')(null, 'pi:hidden-agent'), []);
     assert.deepEqual(ipcHandlers.get('db:getSubagentToolCalls')(null, 'pi:hidden-agent'), []);
     assert.deepEqual(ipcHandlers.get('db:getSubagentToolResults')(null, 'pi:hidden-agent'), []);
@@ -857,12 +828,10 @@ test('usage IPC aggregates normalized tokens across all indexed providers', asyn
     assert.equal(patch.changes.messages[0].tool_calls[0].result.content, 'main result');
     assert.equal(JSON.stringify(patch).includes('agent result'), false);
     assert.equal(await ipcHandlers.get('db:getMessageFullText')(null, 'pi-hidden-main'), null);
-    assert.equal(await ipcHandlers.get('db:getMessageFullText')(null, 'zcode:full-text'),
-      'complete ZCode text from worker');
     assert.equal(await ipcHandlers.get('db:getMessageFullText')(null, 'hermes:full-text'),
       'complete Hermes text from worker');
-    assert.equal(await ipcHandlers.get('db:getMessageFullText')(null, 'kiro:full-text'),
-      'complete Kiro text from worker');
+    assert.equal(await ipcHandlers.get('db:getMessageFullText')(null, 'devin:full-text'),
+      'complete Devin text from worker');
 
     const claudeOnly = ipcHandlers.get('db:getUsageStats')(null, {});
     assert.equal(claudeOnly.totalTokens, 72);

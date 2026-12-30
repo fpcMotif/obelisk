@@ -177,11 +177,11 @@ test('serialized invalid provider settings stay disabled when the worker rebuild
       providerRoots: {
         claude: './claude',
         codex: './codex',
-        kimi: './kimi',
+        omp: './omp',
         copilot: join(home, 'empty-copilot'),
       },
     },
-    providerRoots: { kimi: join(home, '.kimi-code') },
+    providerRoots: { omp: join(home, '.omp', 'agent', 'sessions') },
     claudeDir: join(home, '.claude'),
     codexDir: join(home, '.codex'),
     dbPath: join(home, '.obelisk', 'obelisk.sqlite'),
@@ -227,7 +227,7 @@ test('an invalid provider root cannot erase a previously indexed source snapshot
       providerRoots: {
         claude: './invalid',
         codex: './invalid',
-        kimi: './invalid',
+        omp: './invalid',
         pi: './invalid',
         copilot: join(home, 'empty-copilot'),
       },

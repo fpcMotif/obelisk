@@ -6,10 +6,8 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
 
 import {
-  canonicalProviderRoot,
   createBuiltinProviderRegistry,
   type BuiltinProviderRoots,
-  type CanonicalRootResolver,
 } from './providers/builtins.ts';
 import {
   createProviderRegistry,
@@ -20,9 +18,6 @@ import type { CopilotChronicleOpener } from './providers/copilot.ts';
 import { defaultCopilotUserDataRoots } from './providers/copilot.ts';
 import { canonicalRootPath } from './providers/claude.ts';
 import type { HermesStoreOpener } from './providers/hermes.ts';
-import type { ZcodeDatabaseOpener } from './providers/zcode.ts';
-import type { KiroDatabaseOpener } from './providers/kiro.ts';
-import type { MinimaxDatabaseOpener } from './providers/minimax.ts';
 import type { OpencodeDatabaseOpener } from './providers/opencode.ts';
 import type { DevinDatabaseOpener } from './providers/devin.ts';
 import type { AntigravityDatabaseOpener } from './providers/antigravity.ts';
@@ -246,13 +241,9 @@ export function createConfiguredBuiltinProviderRuntime(
     baseRoots = {},
     openCopilotChronicle,
     openHermesStore,
-    openZcodeDatabase,
-    openKiroDatabase,
-    openMinimaxDatabase,
     openOpencodeDatabase,
     openDevinDatabase,
     openAntigravityDatabase,
-    resolveCanonicalRoot = canonicalProviderRoot,
   }: {
     homeDir?: string;
     codexHomeDir?: string;
@@ -260,16 +251,12 @@ export function createConfiguredBuiltinProviderRuntime(
     baseRoots?: BuiltinProviderRoots;
     openCopilotChronicle?: CopilotChronicleOpener;
     openHermesStore?: HermesStoreOpener;
-    openZcodeDatabase?: ZcodeDatabaseOpener;
-    openKiroDatabase?: KiroDatabaseOpener;
-    openMinimaxDatabase?: MinimaxDatabaseOpener;
     openOpencodeDatabase?: OpencodeDatabaseOpener;
     openDevinDatabase?: DevinDatabaseOpener;
     openAntigravityDatabase?: AntigravityDatabaseOpener;
-    resolveCanonicalRoot?: CanonicalRootResolver;
   } = {},
 ): { roots: Record<string, string>; registry: ProviderRegistry } {
-  const defaults = createBuiltinProviderRegistry(baseRoots, { cwd, homeDir, codexHomeDir, openCopilotChronicle, openHermesStore, openZcodeDatabase, openKiroDatabase, openMinimaxDatabase, openOpencodeDatabase, openDevinDatabase, openAntigravityDatabase, resolveCanonicalRoot });
+  const defaults = createBuiltinProviderRegistry(baseRoots, { cwd, homeDir, codexHomeDir, openCopilotChronicle, openHermesStore, openOpencodeDatabase, openDevinDatabase, openAntigravityDatabase });
   const roots = resolveProviderRoots(defaults, persisted, { homeDir, codexHomeDir });
   const codexConfiguredRoots = resolveCodexConfiguredRoots(persisted, { homeDir: codexHomeDir });
   const codexInvalidArray = (
@@ -299,47 +286,19 @@ export function createConfiguredBuiltinProviderRuntime(
       ...(opencodeUsesAutomaticRoots ? { opencode: undefined } : {}),
     },
     {
-      cwd, homeDir, codexHomeDir, openCopilotChronicle, openHermesStore, openZcodeDatabase, openKiroDatabase, openMinimaxDatabase, openOpencodeDatabase, openDevinDatabase, openAntigravityDatabase,
+      cwd, homeDir, codexHomeDir, openCopilotChronicle, openHermesStore, openOpencodeDatabase, openDevinDatabase, openAntigravityDatabase,
       copilotUserDataRoots,
       claudeSourceRoots,
       claudeDefaultRoot,
       codexRoots: codexConfiguredRoots,
-      dedupeDsbotRoot: false,
-      resolveCanonicalRoot,
     },
   );
-  const dsbotExplicitRoot = hasExplicitProviderRoot(persisted, 'dsbot');
-  const deepseekRoot = roots['deepseek'];
-  const dsbotRoot = roots['dsbot']
-    ?? (dsbotExplicitRoot ? undefined : defaults.get('dsbot')?.descriptor.defaultRoot);
-  const dsbotDuplicatesDeepseekRoot = deepseekRoot !== undefined
-    && dsbotRoot !== undefined
-    && resolveCanonicalRoot(deepseekRoot) === resolveCanonicalRoot(dsbotRoot);
-  const duplicateDsbotReason = `DS Bot root resolves to the same directory as DeepSeek Harness (${deepseekRoot})`;
   return {
     roots,
     registry: createProviderRegistry(configured.list().map((provider) => {
-      const explicitRoot = hasExplicitProviderRoot(persisted, provider.name);
-      if (provider.name === 'dsbot') {
-        if (dsbotDuplicatesDeepseekRoot) {
-          return {
-            ...provider,
-            descriptor: {
-              ...provider.descriptor,
-              requiresExplicitRoot: true,
-              rootResolutionReason: duplicateDsbotReason,
-            },
-            watchHints: () => [],
-            watchTargets: () => [],
-            discover: () => [],
-          };
-        }
-        if (roots['dsbot'] !== undefined || !dsbotExplicitRoot) return provider;
-      } else if (roots[provider.name] !== undefined) {
-        return provider;
-      }
+      if (roots[provider.name] !== undefined) return provider;
       const reason = (provider.name === 'claude' ? claudeConfig.invalidReason : undefined)
-        ?? (explicitRoot && provider.name === 'dsbot' ? undefined : provider.descriptor.rootResolutionReason)
+        ?? provider.descriptor.rootResolutionReason
         ?? (provider.name === 'codex' && codexInvalidArray
           ? 'Configured codex roots must be a non-empty list of absolute or ~-prefixed paths'
           : `Configured ${provider.name} root must be absolute or start with ~`);
