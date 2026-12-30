@@ -9,6 +9,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { extractContentType, extractMessageIsMeta } from '../packages/core/src/db.ts';
 import { migrateCoreSchemaColumns } from '../packages/core/src/schema-migrations.ts';
 import { createQueryApi } from '../packages/core/src/query.ts';
+import { createBuiltinProviderRegistry } from '../packages/core/src/providers/builtins.ts';
+
+const PROVIDER_IDS = createBuiltinProviderRegistry().catalog().map(provider => provider.id).sort();
+const PROVIDER_ID_LIST = `${PROVIDER_IDS.slice(0, -1).map(id => `\`${id}\``).join(', ')}, or \`${PROVIDER_IDS.at(-1)}\``;
 
 async function readExecutableSchema() {
   return readFile(new URL('../packages/core/src/schema.sql', import.meta.url), 'utf8');
@@ -326,9 +330,9 @@ test('schema reference stays focused on raw SQL structure', async () => {
 
   assert.ok(ref.split('\n').length < 420, 'schema.md should remain a quick SQL reference');
   assert.match(ref, /Raw SQL Quick Reference/i);
-  assert.match(ref, /Claude Code, Codex, DeepSeek Harness, Kimi Code, OMP, and Pi/);
+  assert.match(ref, /Antigravity, Claude Code, Codex, OMP, OpenCode, and Pi/);
   assert.equal(
-    ref.match(/Provider ID: `claude`, `codex`, `deepseek`, `kimi`, `omp`, or `pi`/g)?.length,
+    ref.split(`Provider ID: ${PROVIDER_ID_LIST} |`).length - 1,
     2,
     'session and message source fields should document every provider',
   );
@@ -346,7 +350,7 @@ test('api reference documents query helpers and current return fields', async ()
   const ref = await readApiReference();
 
   assert.match(ref, /## Query API Reference/);
-  assert.match(ref, /'claude' \| 'codex' \| 'deepseek' \| 'kimi' \| 'kiro' \| 'omp' \| 'pi'/);
+  assert.ok(ref.includes(PROVIDER_IDS.map(id => `'${id}'`).join(' | ')));
   assert.doesNotMatch(ref, /"claude", "codex", or omitted/);
   assert.match(ref, /#### `summaries\(opts\?\)`/);
   assert.match(ref, /summary rows/i);
@@ -368,7 +372,7 @@ test('api reference documents query helpers and current return fields', async ()
 test('skill routes agents to the right reference document', async () => {
   const skill = await readSkill();
 
-  assert.match(skill, /Claude Code, Codex, Kimi Code, Kiro, OMP, and Pi/);
+  assert.match(skill, /Antigravity, Claude Code, Codex, OMP, OpenCode, and Pi/);
   assert.doesNotMatch(skill, /\brecent\(/);
   const routes = [
     ['references/schema.md', /raw SQL/i],
@@ -385,10 +389,9 @@ test('skill routes agents to the right reference document', async () => {
   }
 
   // Details belong to the references reached by these routes, not the entry.
-  const api = await readApiReference();
   const semantics = await readFile(new URL('../skill-doc/references/retrieval-semantics.md', import.meta.url), 'utf8');
   const pitfalls = await readFile(new URL('../skill-doc/references/pitfalls.md', import.meta.url), 'utf8');
-  assert.match(api, /'claude'.*'codex'.*'deepseek'.*'kimi'.*'omp'.*'pi'/s);
+  assert.ok(semantics.includes(PROVIDER_ID_LIST));
   assert.match(semantics, /Pi and OMP can preserve.*visibility='inactive'/s);
   assert.match(semantics, /build the candidate session set from X first.*Y only inside that\s+set/s);
   assert.doesNotMatch(pitfalls, /\brecent\(/);

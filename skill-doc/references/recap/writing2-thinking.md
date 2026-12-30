@@ -10,11 +10,11 @@ weekly changelog. Before writing, test each row by asking: "what changed here?"
   "type": "thinking_path",
   "title": "Five questions, five turns.",
   "items": [
-    { "day": "Mon", "prompt": "为什么要把 session 编译成 wiki？", "turn": "raw SQLite, no wiki" },
-    { "day": "Tue", "prompt": "buildWhere 是什么", "turn": "unified filter opts, not DSL" },
-    { "day": "Wed", "prompt": "failures() 90% 误报", "turn": "is_error in JSONL" },
-    { "day": "Thu", "prompt": "memory 层需要清理机制吗", "turn": "soft-delete, human-only" },
-    { "day": "Fri", "prompt": "热力图不选中默认显示本月", "turn": "GitHub-style activity timeline" }
+    { "day": "Mon", "prompt": "Why compile sessions into a wiki?", "turn": "raw SQLite, no wiki" },
+    { "day": "Tue", "prompt": "What is buildWhere?", "turn": "unified filter opts, not DSL" },
+    { "day": "Wed", "prompt": "failures() is 90% false positives", "turn": "is_error in JSONL" },
+    { "day": "Thu", "prompt": "Does the memory layer need cleanup?", "turn": "soft-delete, human-only" },
+    { "day": "Fri", "prompt": "Heatmap should default to this month", "turn": "GitHub-style activity timeline" }
   ]
 }
 ```
@@ -39,7 +39,7 @@ type ThinkingPathCard = {
 
 Field duties:
 
-- `title`: designed deck line, not `本周路径`, not a research-paper heading.
+- `title`: designed deck line, not `This week's path`, not a research-paper heading.
 - `prompt`: user's compact question, friction, or task. Use source language.
 - `turn`: short decision fragment, finding, or shift; usually under 10 words.
   Compact English fragments are allowed when they work as designed chrome.

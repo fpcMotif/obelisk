@@ -10,12 +10,12 @@ reaction is not traceable to a visible user reaction.
 {
   "type": "workflow",
   "title": "Three workflows. Forty-two agents.",
-  "deck": "你召唤了机器军团。结果各有不同。",
+  "deck": "You summoned an army of machines. Results varied.",
   "stats": "3 workflows · 42 agents",
   "items": [
-    { "name": "hono-plugin-review", "reaction": "完美" },
-    { "name": "vue-migration", "reaction": "你这页面完全和之前的不一样…" },
-    { "name": "split-render-js", "reaction": "可以" }
+    { "name": "hono-plugin-review", "reaction": "perfect" },
+    { "name": "vue-migration", "reaction": "this page looks nothing like before…" },
+    { "name": "split-render-js", "reaction": "fine" }
   ],
   "verdict": "Mostly tolerated."
 }

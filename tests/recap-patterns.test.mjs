@@ -142,7 +142,7 @@ test('cover card retrieval and writing choose one dominant human claim', async (
   assert.match(pattern, /activity/i);
   assert.match(pattern, /footer/i);
   assert.match(pattern, /not a topic inventory/i);
-  assert.match(writing, /从零设计了一个完整的 memory 系统。/);
+  assert.match(writing, /Designed a complete memory system from scratch./);
   assert.match(writing, /one plain claim/i);
   assert.match(writing, /one breath/i);
   assert.match(writing, /not a topic list/i);
@@ -169,7 +169,7 @@ test('cover card schema uses claim instead of subtitle', async () => {
   assert.match(component, /claim\s*\|\|\s*subtitle/);
   assert.match(detail, /cover\.claim\s*\|\|\s*cover\.subtitle/);
   assert.match(list, /persona\?\.claim\s*\|\|\s*r\.persona\?\.subtitle/);
-  assert.match(mock, /"claim": "从零设计了一个完整的 memory 系统。"/);
+  assert.match(mock, /"claim": "Designed a complete memory system from scratch."/);
 });
 
 test('thinking card retrieval searches for turns instead of implementation timeline', async () => {
@@ -217,9 +217,9 @@ test('vibe card retrieval finds small user voice, not a correction audit', async
   assert.match(pattern, /not a correction log/i);
   assert.match(pattern, /not bracketed runtime/i);
   assert.match(writing, /A short character study\./);
-  assert.match(writing, /这太丑了/);
-  assert.match(writing, /可以/);
-  assert.match(writing, /你在干什么/);
+  assert.match(writing, /this is ugly/);
+  assert.match(writing, /fine/);
+  assert.match(writing, /what are you doing/);
   assert.match(writing, /voice_lines\[\]\.text.*exact user words/i);
   assert.match(writing, /meter is not a diagnosis/i);
   assert.match(writing, /Do not use `\[Request interrupted by user\]`/);
@@ -257,8 +257,8 @@ test('workflow card retrieval scopes real workflow runs and user reactions', asy
   assert.match(writing, /hono-plugin-review/);
   assert.match(writing, /vue-migration/);
   assert.match(writing, /split-render-js/);
-  assert.match(writing, /完美/);
-  assert.match(writing, /你这页面完全和之前的不一样/);
+  assert.match(writing, /perfect/);
+  assert.match(writing, /this page looks nothing like before/);
   assert.match(writing, /Mostly tolerated\./);
   assert.match(writing, /reaction.*user reaction/i);
   assert.match(writing, /Agent counts belong only in `title` or `stats`/i);
@@ -275,12 +275,12 @@ test('workflow card uses reaction instead of outcome for row copy', async () => 
 
   assert.match(pattern, /items\[\]\.reaction/i);
   assert.match(writing, /reaction: string/);
-  assert.match(writing, /"reaction": "完美"/);
+  assert.match(writing, /"reaction": "perfect"/);
   assert.match(writing, /items\[\]\.reaction/);
   assert.doesNotMatch(writing, /items\[\]\.outcome/);
-  assert.doesNotMatch(writing, /"outcome": "完美"/);
+  assert.doesNotMatch(writing, /"outcome": "perfect"/);
   assert.match(component, /item\.reaction\s*\|\|\s*item\.outcome/);
-  assert.match(mock, /"reaction": "完美"/);
+  assert.match(mock, /"reaction": "perfect"/);
 });
 
 test('workflow card schema uses deck instead of summary for the visible line', async () => {
@@ -290,13 +290,13 @@ test('workflow card schema uses deck instead of summary for the visible line', a
   const mock = await read('app/src/renderer/src/mock/recap-2026-W24.json');
 
   assert.match(writing, /deck\?: string/);
-  assert.match(writing, /"deck": "你召唤了机器军团。结果各有不同。"/);
+  assert.match(writing, /"deck": "You summoned an army of machines. Results varied."/);
   assert.match(writing, /`deck`: optional second line/i);
   assert.doesNotMatch(writing, /summary\?: string/);
   assert.match(component, /deck:\s*String/);
   assert.match(component, /deck\s*\|\|\s*summary/);
   assert.match(detail, /workflow\.deck\s*\|\|\s*workflow\.summary/);
-  assert.match(mock, /"deck": "你召唤了机器军团。结果各有不同。"/);
+  assert.match(mock, /"deck": "You summoned an army of machines. Results varied."/);
 });
 
 test('closing card retrieval and writing keep a small personal receipt', async () => {
@@ -310,7 +310,7 @@ test('closing card retrieval and writing keep a small personal receipt', async (
   assert.match(pattern, /not a second summary/i);
   assert.match(writing, /19 days/);
   assert.match(writing, /847 messages exchanged/);
-  assert.match(writing, /好的开始做吧/);
+  assert.match(writing, /good start, go for it/);
   assert.match(writing, /See you next week\./);
   assert.match(writing, /not a naked number/i);
   assert.match(writing, /quiet goodbye/i);

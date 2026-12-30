@@ -11,7 +11,7 @@ or choose a better line.
   "type": "closing",
   "headline": "19 days",
   "receipts": ["847 messages exchanged", "12 corrections · 47 approvals"],
-  "most_said_phrase": "好的开始做吧",
+  "most_said_phrase": "good start, go for it",
   "signoff": "See you next week."
 }
 ```
