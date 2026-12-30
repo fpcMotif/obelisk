@@ -26,18 +26,14 @@ priv fn Watched.follow(w: Watched, queue: i32, path: str) -> Watched needs { std
     close_raw(w.raw)
     if inode == 0 { return Watched {} }
     let opened = try std.sys.Fs.open(path, .Read)
-    match move opened {
-        .Err(_) => Watched {}
-        .Ok(fd) => {
-            let raw = std.os.into_raw(move fd)
-            let change = std.os.Kevent64 { ident: raw.to_u64(), filter: EVFILT_VNODE, flags: EV_ADD_CLEAR, fflags: NOTE_CHANGED, udata: 0 }
-            let unused = std.os.Kevent64.zero()
-            let added = try std.os.KqueueSys.kevent64_one(queue, change, 1, mut unused, 0, 0, .None)
-            if added.is_ok() { return Watched { raw, inode } }
-            close_raw(raw)
-            Watched {}
-        }
-    }
+    let .Ok(fd) = move opened else { return Watched {} }
+    let raw = std.os.into_raw(move fd)
+    let change = std.os.Kevent64 { ident: raw.to_u64(), filter: EVFILT_VNODE, flags: EV_ADD_CLEAR, fflags: NOTE_CHANGED, udata: 0 }
+    let unused = std.os.Kevent64.zero()
+    let added = try std.os.KqueueSys.kevent64_one(queue, change, 1, mut unused, 0, 0, .None)
+    if added.is_ok() { return Watched { raw, inode } }
+    close_raw(raw)
+    Watched {}
 }
 
 priv fn nearest_folder(path: str) -> str needs { std.sys.Fs } {
@@ -85,12 +81,13 @@ pub fn index_stamp(db_path: str) -> str needs { std.sys.Fs } {
 }
 
 pub fn Db.session_stamp(db: Db, id: str) -> str needs { Sqlite } fails { DbError } {
-    let rows = db.query(
+    db.query(
         "check the session for changes",
         """
         SELECT COALESCE(s.ended_at, '') || ' ' || COALESCE(s.message_count, 0) || ' ' || COALESCE(s.title, '')
           || ' ' || COALESCE((SELECT mtime || ' ' || lines_processed FROM index_state WHERE jsonl_path = s.jsonl_path), '')
-          || ' ' || (SELECT COUNT(*) || ' ' || COALESCE(MAX(rowid), 0) FROM messages WHERE session_id = s.id)
+          || ' ' || (SELECT COUNT(*) FROM messages WHERE session_id = s.id)
+          || ' ' || COALESCE((SELECT MAX(rowid) FROM messages WHERE session_id = s.id), 0)
           || ' ' || (SELECT COUNT(*) || ' ' || COALESCE(MAX(rowid), 0) FROM tool_calls WHERE session_id = s.id)
           || ' ' || (SELECT COUNT(*) || ' ' || COALESCE(MAX(rowid), 0) FROM tool_results WHERE session_id = s.id)
           || ' ' || (SELECT COUNT(*) || ' ' || COALESCE(MAX(rowid), 0) FROM summaries WHERE session_id = s.id)
@@ -99,6 +96,5 @@ pub fn Db.session_stamp(db: Db, id: str) -> str needs { Sqlite } fails { DbError
         FROM sessions s WHERE s.id = ?1
         """,
         [.Text(id.clone())],
-    ) { r => r.text(0) }?
-    rows.get_cloned(0) ?? ""
+    ) { r => r.text(0) }?.get_cloned(0) ?? ""
 }

@@ -48,33 +48,34 @@ priv fn xdg_base(raw: str, home: str, fallback: str) -> str {
     if raw.starts_with("/") { std.path.normalize(raw) } else { std.path.join(home, fallback) }
 }
 
-pub fn resolve_paths(home_dir: str, env: PathEnv, legacy_exists: bool) -> Paths fails { PathError } {
-    let home = std.path.normalize(home_dir)
-    let legacy_dir = std.path.join(home, ".obelisk")
-    let layout = Layout.Legacy
-    let config_dir = legacy_dir.clone()
-    let data_dir = legacy_dir.clone()
-    if expand_home(env.obelisk_home, home) is .Some(custom) {
-        if !custom.starts_with("/") { fail .RelativeHome }
-        layout = .Custom
-        config_dir = std.path.normalize(custom)
-        data_dir = config_dir.clone()
-    } else if !legacy_exists && env.use_xdg {
-        layout = .Xdg
-        config_dir = std.path.join(xdg_base(env.xdg_config_home, home, ".config"), "obelisk")
-        data_dir = std.path.join(xdg_base(env.xdg_data_home, home, ".local/share"), "obelisk")
-    }
+priv fn paths_in(layout: Layout, config_dir: str, data_dir: str, home: str) -> Paths {
     Paths {
         layout,
+        config_dir: config_dir.clone(),
+        data_dir: data_dir.clone(),
         settings_path: std.path.join(config_dir, "settings.json"),
         db_path: std.path.join(data_dir, "obelisk.sqlite"),
         writer_lock_path: std.path.join(data_dir, "writer.lock.sqlite"),
         recap_dir: std.path.join(data_dir, "recap"),
+        legacy_dir: std.path.join(home, ".obelisk"),
         legacy_db_path: std.path.join(home, ".claude/obelisk.sqlite"),
-        config_dir,
-        data_dir,
-        legacy_dir,
     }
+}
+
+pub fn resolve_paths(home_dir: str, env: PathEnv, legacy_exists: bool) -> Paths fails { PathError } {
+    let home = std.path.normalize(home_dir)
+    if expand_home(env.obelisk_home, home) is .Some(custom) {
+        if !custom.starts_with("/") { fail .RelativeHome }
+        let dir = std.path.normalize(custom)
+        return paths_in(.Custom, dir, dir, home)
+    }
+    if env.use_xdg && !legacy_exists {
+        let config = std.path.join(xdg_base(env.xdg_config_home, home, ".config"), "obelisk")
+        let data = std.path.join(xdg_base(env.xdg_data_home, home, ".local/share"), "obelisk")
+        return paths_in(.Xdg, config, data, home)
+    }
+    let legacy = std.path.join(home, ".obelisk")
+    paths_in(.Legacy, legacy, legacy, home)
 }
 
 pub fn default_paths() -> Paths needs { std.sys.Env, std.sys.Fs } fails { PathError } {
@@ -98,20 +99,10 @@ pub fn Paths.legacy_warning(p: Paths) -> Option<str> needs { std.sys.Fs } {
 }
 
 pub fn explicit_paths(raw_db: str) -> Paths needs { std.sys.Env } {
-    let home = std.sys.Env.var("HOME") ?? "/"
-    let clean_home = if home.trim().is_empty() { "/" } else { std.path.normalize(home) }
-    let expanded = if raw_db == "~" { clean_home.clone() } else if raw_db.starts_with("~/") { std.path.join(clean_home, raw_db[2..].clone()) } else { raw_db.clone() }
-    let db_path = std.path.normalize(expanded)
+    let given = std.sys.Env.var("HOME") ?? ""
+    let home = if given.trim().is_empty() { "/" } else { std.path.normalize(given) }
+    let full = if raw_db == "~" { home.clone() } else if raw_db.starts_with("~/") { std.path.join(home, raw_db[2..].clone()) } else { raw_db.clone() }
+    let db_path = std.path.normalize(full)
     let dir = std.path.parent(db_path) ?? "."
-    Paths {
-        layout: .Custom,
-        config_dir: dir.clone(),
-        data_dir: dir.clone(),
-        settings_path: std.path.join(dir, "settings.json"),
-        db_path,
-        writer_lock_path: std.path.join(dir, "writer.lock.sqlite"),
-        recap_dir: std.path.join(dir, "recap"),
-        legacy_dir: std.path.join(clean_home, ".obelisk"),
-        legacy_db_path: std.path.join(clean_home, ".claude/obelisk.sqlite"),
-    }
+    Paths { db_path, ..paths_in(.Custom, dir, dir, home) }
 }
