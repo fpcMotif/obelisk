@@ -115,7 +115,7 @@ test('retained legacy history repairs all UTC rows without changing unknown time
   db.exec(readFileSync(new URL('../packages/core/src/schema.sql', import.meta.url), 'utf8'));
   const session = db.prepare('INSERT INTO sessions(id,source,jsonl_path,message_count,started_at,ended_at) VALUES(?,?,?,?,?,?)');
   session.run('orphan', 'claude', join(home, 'gone.jsonl'), 603, '2026-06-10T17:00:00+08:00', '2026-06-10T17:00:00+08:00');
-  session.run('hermes', 'hermes', 'store.db#session', 1, null, null);
+  session.run('opencode', 'opencode', 'store.db#session', 1, null, null);
   session.run('readable', 'claude', readable, 1, null, null);
   const message = db.prepare('INSERT INTO messages(uuid,session_id,agent_id,source,timestamp,text) VALUES(?,?,?,?,?,?)');
   const summary = db.prepare('INSERT INTO summaries(id,session_id,timestamp,content) VALUES(?,?,?,?)');
@@ -129,7 +129,7 @@ test('retained legacy history repairs all UTC rows without changing unknown time
   for (const [id, timestamp] of [['naive', '2026-06-10T17:00:00'], ['unknown', 'not-a-date'], ['null', null]]) {
     message.run(id, 'orphan', 'child', 'claude', timestamp, 'unchanged timestamp evidence');
   }
-  for (const id of ['hermes', 'readable']) message.run(id, id, 'child', id === 'hermes' ? 'hermes' : 'claude', '2026-06-10T17:00:00+08:00', 'unchanged source');
+  for (const id of ['opencode', 'readable']) message.run(id, id, 'child', id === 'opencode' ? 'opencode' : 'claude', '2026-06-10T17:00:00+08:00', 'unchanged source');
   db.exec('COMMIT');
   try {
     ensureFtsReady(db);
@@ -140,7 +140,9 @@ test('retained legacy history repairs all UTC rows without changing unknown time
     for (const [id, timestamp] of [['naive', '2026-06-10T17:00:00'], ['unknown', 'not-a-date'], ['null', null]]) {
       assert.equal(db.prepare('SELECT timestamp FROM messages WHERE uuid=?').get(id).timestamp, timestamp);
     }
-    for (const id of ['hermes', 'readable']) assert.equal(db.prepare('SELECT timestamp FROM messages WHERE uuid=?').get(id).timestamp, '2026-06-10T17:00:00+08:00');
+    for (const id of ['opencode', 'readable']) assert.equal(db.prepare('SELECT timestamp FROM messages WHERE uuid=?').get(id).timestamp, '2026-06-10T17:00:00+08:00');
+    assert.deepEqual({ ...db.prepare("SELECT message_count,jsonl_path FROM sessions WHERE id='opencode'").get() },
+      { message_count: 1, jsonl_path: 'store.db#session' });
     const totalChanges = () => db.prepare('SELECT total_changes() AS n').get().n;
     const before = totalChanges();
     assert.equal(repairOrphanedSessionMetadata(db), 0);

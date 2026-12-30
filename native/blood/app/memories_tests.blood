@@ -1,0 +1,94 @@
+namespace obelisk.app
+
+fn write_memories(dir: std.r#test.TempDir) -> str needs { obelisk.store.Sqlite, std.sys.Fs } fails { obelisk.store.DbError, std.sys.IoError, std.Malformed } {
+    let path = dir.join("obelisk.sqlite")?
+    write_rich(path)?
+    let note = dir.join("lexer.md")?
+    std.sys.write_text(note, "# Lexer rule\n\nFlush the last token.\n\n- add a test")?
+    let db = obelisk.store.write_fixture(path, """
+        INSERT INTO memories(id, session_id, project, message_start, path, summary, created_at, deleted_at, deleted_reason) VALUES
+          ('m-file', (SELECT session_id FROM messages WHERE uuid = 'z1'), 'loom', 'z1', '$note', 'Flush at end of input', '2026-02-03T00:00:00Z', NULL, NULL),
+          ('m-gone', 'missing', 'obelisk', NULL, NULL, 'Written elsewhere', '2026-02-02T00:00:00Z', NULL, NULL),
+          ('m-lost', (SELECT session_id FROM messages WHERE uuid = 'z1'), 'loom', 'nowhere', NULL, 'Message was dropped', '2026-02-01T00:00:00Z', NULL, NULL),
+          ('m-old', NULL, 'attic', NULL, NULL, 'Retired rule', '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z', 'replaced');
+    """)?
+    let _ = db
+    path
+}
+
+fn shown_ids(l: MemoryList) -> Vec<str> { l.shown.map { i => l.all[i].id.clone() } }
+
+test "the memories screen lists, filters and searches memories" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let s = State { db_path: write_memories(dir)? }
+        send(mut s, .Start)
+        send(mut s, .Tab(.Memories))
+        assert shown_ids(s.memories) == ["m-file", "m-gone", "m-lost"] && s.memories.picked == "m-file"
+        assert s.memories.projects() == [Facet { name: "loom", count: 2 }, Facet { name: "obelisk", count: 1 }]
+        send(mut s, .Memory(.Project("obelisk")))
+        assert shown_ids(s.memories) == ["m-gone"] && s.memories.picked == "m-gone"
+        send(mut s, .Memory(.Archived(true)))
+        assert shown_ids(s.memories) == ["m-old"] && s.memories.project.is_empty()
+        assert s.memories.sheet.rows.find_index { r => r.lead == "Archived" && r.text == "2026-01-05 00:00 · replaced" } is .Some(_)
+        send(mut s, .Memory(.Archived(false)))
+        send(mut s, .Memory(.Typed("LAST token")))
+        assert s.memories.shown.len() == 3
+        send(mut s, .Memory(.Search(1)))
+        assert shown_ids(s.memories) == ["m-file"]
+        send(mut s, .Memory(.Typed("nothing like this")))
+        send(mut s, .Memory(.Search(2)))
+        assert s.memories.shown.is_empty() && s.memories.current() is .None && s.memories.sheet.rows.is_empty()
+    }
+}
+
+test "a memory opens the message it came from, or says why it cannot" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let s = State { db_path: write_memories(dir)? }
+        send(mut s, .Start)
+        send(mut s, .Tab(.Memories))
+        send(mut s, .Memory(.Source))
+        assert s.tab == .Sessions && s.trail.len() == 1 && s.trail[0].mark == .Some(4) && s.notice.is_empty()
+        send(mut s, .Tab(.Memories))
+        send(mut s, .Memory(.Pick(1)))
+        send(mut s, .Memory(.Source))
+        assert s.tab == .Memories && s.notice.contains("session this memory came from")
+        send(mut s, .Memory(.Pick(2)))
+        send(mut s, .Memory(.Source))
+        assert s.tab == .Sessions && s.trail.len() == 1 && s.notice.contains("message this memory came from")
+    }
+}
+
+test "the memories screen draws, and clicks, keys and the wheel reach it" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let long = "line\n\n"
+        for _ in 0..200 { long.push("line\n\n") }
+        let s = State { db_path: write_memories(dir)? }
+        std.sys.write_text(dir.join("lexer.md")?, long)?
+        send(mut s, .Start)
+        let w = ui.Scene.open<Msg>(4096, 1120.0, 760.0)
+        w.prefer(.Instant)
+        assert paint(mut s, mut w) > 0
+        tell(mut s, mut w, .Key { key: .Char { ch: '2' }, mods: ui.Mods { cmd: true } })
+        assert s.tab == .Memories && paint(mut s, mut w) > 0
+        let side = ui.key("app").child("side")
+        let .Some(list) = w.rect_of(side.child("memories")) else { assert false; return }
+        assert list.y + list.h == 760.0
+        assert w.rect_of(side.child("head").child("recall")) is .Some(_)
+        let .Some(body) = w.rect_of(pane()) else { assert false; return }
+        assert body.y + body.h == 760.0
+        tell(mut s, mut w, .Wheel { x: body.x + 40.0, y: body.y + 40.0, dy: 300.0 })
+        assert paint(mut s, mut w) > 0 && s.memories.sheet.anchor > 0
+        tell(mut s, mut w, .Key { key: .Down })
+        assert s.memories.picked == "m-gone" && s.memories.sheet.anchor == 0
+        let .Some(row) = w.rect_of(side.child("memories").index(2)) else { assert false; return }
+        tell(mut s, mut w, .Down { x: row.x + 40.0, y: row.y + 20.0 })
+        tell(mut s, mut w, .Up { x: row.x + 40.0, y: row.y + 20.0 })
+        assert s.memories.picked == "m-lost"
+    }
+}

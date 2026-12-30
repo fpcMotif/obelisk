@@ -1,0 +1,106 @@
+namespace obelisk.store
+
+const SESSION_COLUMNS: str = """
+    s.id, s.title, s.project, s.project_path, s.started_at, s.ended_at, s.git_branch, s.version,
+    COALESCE(s.message_count, 0), s.jsonl_path, COALESCE(s.source, 'claude')
+    """
+
+priv fn session_of(r: Row) -> Session needs { Sqlite } {
+    Session {
+        id: r.text(0),
+        title: r.text_opt(1),
+        project: r.text_opt(2),
+        project_path: r.text_opt(3),
+        started_at: r.text_opt(4),
+        ended_at: r.text_opt(5),
+        git_branch: r.text_opt(6),
+        version: r.text_opt(7),
+        message_count: r.int(8),
+        jsonl_path: r.text_opt(9),
+        source: r.text(10),
+    }
+}
+
+pub fn safe_fts_query(raw: str, sep: str) -> str {
+    let spaced = ""
+    for c: u32 in raw.chars() { spaced.push_scalar(if std.text.is_alphanumeric(std.text.Char(c)) { c } else { ' ' }) }
+    let words = spaced.split(" ").filter { word => !word.is_empty() }
+    words.truncate(12)
+    std.text.join(words.map { word => "\"$word\"" }, sep)
+}
+
+struct Filter { clauses: Vec<str> = [], binds: Vec<Bind> = [] }
+
+fn Filter.equal(mut f: Filter, column: str, value: str) {
+    f.clauses.push("$column = ?")
+    f.binds.push(.Text(value.clone()))
+}
+
+fn Filter.source(mut f: Filter, column: str, source: SourceFilter) {
+    match source {
+        .All => {}
+        .DefaultClaude => f.equal(column, "claude")
+        .Only(name) => f.equal(column, name)
+    }
+}
+
+fn Filter.project(mut f: Filter, project: str) { if !project.is_empty() && project != "all" { f.equal("s.project", project) } }
+
+fn Filter.sql(f: Filter) -> str { std.text.join(f.clauses, " AND ") }
+
+const IN_NAMES: str = "catalogue_contains(s.title, s.project, s.git_branch, ?)"
+const IN_MESSAGES: str = """
+    s.id IN (
+      SELECT m.session_id FROM messages_fts mf JOIN messages m ON m.rowid = mf.rowid
+      WHERE mf.text MATCH ? AND COALESCE(m.visibility, 'visible') = 'visible' AND COALESCE(m.is_meta, 0) = 0)
+    """
+
+priv fn Db.catalogue_page(db: Db, q: CatalogueQuery, needle: str, fts: str) -> CataloguePage needs { Sqlite } fails { DbError } {
+    let filter = Filter {}
+    filter.source("COALESCE(s.source, 'claude')", q.source)
+    filter.project(q.project)
+    filter.clauses.push(if q.quiet { "COALESCE(s.title, '') = ''" } else { "s.title != ''" })
+    let found = "''"
+    if !needle.is_empty() {
+        found = "json_group_array(s.rowid)"
+        filter.clauses.push(if fts.is_empty() { "($IN_NAMES)" } else { "($IN_NAMES OR $IN_MESSAGES)" })
+        filter.binds.push(.Text(needle.clone()))
+        if !fts.is_empty() { filter.binds.push(.Text(fts.clone())) }
+    }
+    let counting = "SELECT COUNT(*), $found FROM sessions s WHERE ${filter.sql()}"
+    let dir = if q.descending { "DESC" } else { "ASC" }
+    let order = "COALESCE(s.ended_at, s.started_at) $dir, s.id $dir LIMIT ${std.num.clamp(q.limit, 1, 200)} OFFSET ?"
+    db.snapshot() {
+        let counted = db.query("count sessions", counting, filter.binds) { r => (r.int(0).to_u64(), r.text(1)) }?
+        let (total, rowids) = counted[0].clone()
+        if !needle.is_empty() { filter = Filter { clauses: ["s.rowid IN (SELECT value FROM json_each(?))"], binds: [.Text(rowids)] } }
+        filter.binds.push(.Int(q.offset.to_i64()))
+        let listing = "SELECT $SESSION_COLUMNS FROM sessions s WHERE ${filter.sql()} ORDER BY $order"
+        let rows = db.query("list sessions", listing, filter.binds) { r => session_of(r) }?
+        CataloguePage { rows, total }
+    }?
+}
+
+pub fn Db.catalogue(db: Db, q: CatalogueQuery) -> CataloguePage needs { Sqlite } fails { DbError } {
+    let text = q.text.trim()
+    if text.is_empty() { return db.catalogue_page(q, "", "")? }
+    let needle = std.text.lower(text)
+    db.catalogue_page(q, needle, text) catch { _ => db.catalogue_page(q, needle, safe_fts_query(text, " "))? }
+}
+
+pub fn Db.session(db: Db, id: str) -> Option<Session> needs { Sqlite } fails { DbError } {
+    db.query("read the session", "SELECT $SESSION_COLUMNS FROM sessions s WHERE s.id = ?1", [.Text(id.clone())]) { r => session_of(r) }?.get_cloned(0)
+}
+
+pub fn Db.projects(db: Db, source: SourceFilter) -> Vec<ProjectFacet> needs { Sqlite } fails { DbError } {
+    let filter = Filter { clauses: ["project > ''"] }
+    filter.source("COALESCE(source, 'claude')", source)
+    db.query(
+        "list projects",
+        """
+        SELECT project, MAX(project_path), COUNT(*), MAX(COALESCE(ended_at, started_at)) AS last_active
+        FROM sessions WHERE ${filter.sql()} GROUP BY project ORDER BY last_active DESC, project ASC
+        """,
+        filter.binds,
+    ) { r => ProjectFacet { project: r.text(0), project_path: r.text_opt(1), sessions: r.int(2).to_u64(), last_active: r.text_opt(3) } }?
+}

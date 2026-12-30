@@ -13,8 +13,8 @@
 // self-contained. Logic follows upstream verbatim. See vendor/README.md for
 // the sync procedure.
 //
-// DeepSeek Harness stores a session log as a concatenation of independent
-// Zstandard frames (one checksummed frame per append batch). Node's one-shot
+// Obelisk uses it for Codex `.jsonl.zst` archives, which can be a concatenation
+// of independent Zstandard frames. Node's one-shot
 // `zstdDecompressSync` stops at the first frame boundary, so callers must scan
 // the structural frame ranges first, then decode each complete frame.
 
@@ -186,19 +186,6 @@ export class ZstdFrameScanner {
     this.frameStart = end;
     this.state = 'magic';
   }
-}
-
-/**
- * Locate complete frames without decompressing their blocks. Invalid complete
- * structure rejects; EOF inside the final frame returns its start for repair.
- * @param buffer - complete bytes currently present in the session artifact.
- * @param maxFrames - optional complete-frame limit for metadata-only readers.
- * @returns complete frame ranges and an optional incomplete-final-frame start.
- */
-export function scanZstdFrames(buffer: Buffer, maxFrames = Number.POSITIVE_INFINITY): ZstdFrameScan {
-  const scanner = new ZstdFrameScanner(maxFrames);
-  scanner.push(buffer);
-  return scanner.finish();
 }
 
 /** Supplies the bytes of one scanned frame; the returned view stays valid until the next call. */

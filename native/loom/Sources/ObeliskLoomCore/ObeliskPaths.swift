@@ -49,16 +49,6 @@ public struct BuiltinProviderDescriptor: Sendable, Equatable, Codable, Identifia
     }
 }
 
-public struct CopilotEditionsSettings: Sendable, Equatable, Codable {
-    public var stable: Bool
-    public var insiders: Bool
-
-    public init(stable: Bool = true, insiders: Bool = true) {
-        self.stable = stable
-        self.insiders = insiders
-    }
-}
-
 public struct PersistedProviderSettings: Sendable, Equatable {
     public static let supportedEditorSchemes: Set<String> = [
         "vscode",
@@ -71,7 +61,6 @@ public struct PersistedProviderSettings: Sendable, Equatable {
 
     public var raw: [String: BridgeValue]
     public var providerRoots: [String: BridgeValue]?
-    public var copilotEditions: CopilotEditionsSettings
     public var autoRefresh: Bool
     public var editorScheme: String
     public var recapDir: String?
@@ -79,14 +68,12 @@ public struct PersistedProviderSettings: Sendable, Equatable {
     public init(
         raw: [String: BridgeValue] = [:],
         providerRoots: [String: BridgeValue]? = nil,
-        copilotEditions: CopilotEditionsSettings = CopilotEditionsSettings(),
         autoRefresh: Bool = true,
         editorScheme: String = PersistedProviderSettings.defaultEditorScheme,
         recapDir: String? = nil
     ) {
         self.raw = raw
         self.providerRoots = providerRoots
-        self.copilotEditions = copilotEditions
         self.autoRefresh = autoRefresh
         self.editorScheme = Self.supportedEditorSchemes.contains(editorScheme)
             ? editorScheme
@@ -109,14 +96,6 @@ public struct SettingsReadResult: Sendable, Equatable {
 
 public struct ObeliskPaths: Sendable, Equatable, Codable {
     public static let legacyStorageDocURL = "https://github.com/tommy0103/obelisk#advanced-configuration"
-
-    public static var defaultPlatformIsMacOS: Bool {
-        #if os(macOS)
-        return true
-        #else
-        return false
-        #endif
-    }
 
     public let layout: ObeliskStorageLayout
     public let homeDir: String
@@ -316,16 +295,6 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
             providerRoots = rootsMap
         }
 
-        var copilotEditions = CopilotEditionsSettings()
-        if case let .record(editionsMap) = object["copilotEditions"] {
-            if case let .bool(stable) = editionsMap["stable"], stable == false {
-                copilotEditions.stable = false
-            }
-            if case let .bool(insiders) = editionsMap["insiders"], insiders == false {
-                copilotEditions.insiders = false
-            }
-        }
-
         let autoRefresh: Bool
         if case let .bool(flag) = object["autoRefresh"], flag == false {
             autoRefresh = false
@@ -352,7 +321,6 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
             settings: PersistedProviderSettings(
                 raw: object,
                 providerRoots: providerRoots,
-                copilotEditions: copilotEditions,
                 autoRefresh: autoRefresh,
                 editorScheme: editorScheme,
                 recapDir: recapDir
@@ -361,38 +329,9 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
         )
     }
 
-    public static func defaultCopilotUserDataRoots(
-        homeDir: String = NSHomeDirectory(),
-        env: [String: String] = ProcessInfo.processInfo.environment,
-        platformIsMacOS: Bool = defaultPlatformIsMacOS
-    ) -> [String] {
-        let home = normalizeAbsoluteOrFallbackHome(homeDir)
-        if platformIsMacOS {
-            let base = joinPosix(joinPosix(home, "Library"), "Application Support")
-            return [
-                joinPosix(joinPosix(base, "Code"), "User"),
-                joinPosix(joinPosix(base, "Code - Insiders"), "User"),
-            ]
-        }
-        let base: String
-        if let xdg = env["XDG_CONFIG_HOME"],
-           !xdg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           xdg.hasPrefix("/")
-        {
-            base = normalizePosixPath(xdg)
-        } else {
-            base = joinPosix(home, ".config")
-        }
-        return [
-            joinPosix(joinPosix(base, "Code"), "User"),
-            joinPosix(joinPosix(base, "Code - Insiders"), "User"),
-        ]
-    }
-
     public static func builtinProviders(
         homeDir: String = NSHomeDirectory(),
-        env: [String: String] = ProcessInfo.processInfo.environment,
-        platformIsMacOS: Bool = defaultPlatformIsMacOS
+        env: [String: String] = ProcessInfo.processInfo.environment
     ) -> [BuiltinProviderDescriptor] {
         let home = normalizeAbsoluteOrFallbackHome(homeDir)
         let codexDefault: String
@@ -402,25 +341,6 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
             codexDefault = resolvedCodex
         } else {
             codexDefault = joinPosix(home, ".codex")
-        }
-
-        let copilotDefault = defaultCopilotUserDataRoots(
-            homeDir: home,
-            env: env,
-            platformIsMacOS: platformIsMacOS
-        )[0]
-
-        let kiroDefault: String
-        if platformIsMacOS {
-            kiroDefault = joinPosix(
-                joinPosix(joinPosix(joinPosix(home, "Library"), "Application Support"), "kiro-cli"),
-                "data.sqlite3"
-            )
-        } else {
-            kiroDefault = joinPosix(
-                joinPosix(joinPosix(joinPosix(home, ".local"), "share"), "kiro-cli"),
-                "data.sqlite3"
-            )
         }
 
         return [
@@ -460,62 +380,6 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
                 defaultRoot: joinPosix(home, ".codexhost")
             ),
             BuiltinProviderDescriptor(
-                id: "copilot",
-                name: "GitHub Copilot",
-                vendor: "GitHub",
-                color: "#8957e5",
-                defaultRoot: copilotDefault
-            ),
-            BuiltinProviderDescriptor(
-                id: "deepseek",
-                name: "DeepSeek Harness",
-                vendor: "DeepSeek",
-                color: "#4d6bfe",
-                defaultRoot: joinPosix(joinPosix(home, ".dsh"), "sessions")
-            ),
-            BuiltinProviderDescriptor(
-                id: "devin",
-                name: "Devin",
-                vendor: "Cognition",
-                color: "#14b8a6",
-                defaultRoot: joinPosix(joinPosix(joinPosix(joinPosix(home, ".local"), "share"), "devin"), "cli")
-            ),
-            BuiltinProviderDescriptor(
-                id: "dsbot",
-                name: "DS Bot",
-                vendor: "Fei2411",
-                color: "#06b6d4",
-                defaultRoot: joinPosix(joinPosix(home, ".ds-bot"), "sessions")
-            ),
-            BuiltinProviderDescriptor(
-                id: "hermes",
-                name: "Hermes Agent",
-                vendor: "Nous Research",
-                color: "#FFD700",
-                defaultRoot: joinPosix(home, ".hermes")
-            ),
-            BuiltinProviderDescriptor(
-                id: "kimi",
-                name: "Kimi Code",
-                vendor: "Moonshot AI",
-                color: "#6d6afc",
-                defaultRoot: joinPosix(home, ".kimi-code")
-            ),
-            BuiltinProviderDescriptor(
-                id: "kiro",
-                name: "Kiro",
-                vendor: "AWS",
-                color: "#9046ff",
-                defaultRoot: kiroDefault
-            ),
-            BuiltinProviderDescriptor(
-                id: "minimax",
-                name: "MiniMax Code",
-                vendor: "MiniMax",
-                color: "#f43f5e",
-                defaultRoot: joinPosix(home, ".minimax")
-            ),
-            BuiltinProviderDescriptor(
                 id: "omp",
                 name: "OMP",
                 vendor: "Oh My Pi",
@@ -536,13 +400,6 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
                 color: "#f59e0b",
                 defaultRoot: joinPosix(joinPosix(joinPosix(home, ".pi"), "agent"), "sessions")
             ),
-            BuiltinProviderDescriptor(
-                id: "zcode",
-                name: "ZCode",
-                vendor: "Z.ai",
-                color: "#3b82f6",
-                defaultRoot: joinPosix(joinPosix(home, ".zcode"), "cli")
-            ),
         ]
     }
 
@@ -551,14 +408,12 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
         settingsResult: SettingsReadResult? = nil,
         statsBySource: [String: (sessionCount: Int, lastIndexed: String)] = [:],
         env: [String: String] = ProcessInfo.processInfo.environment,
-        platformIsMacOS: Bool = defaultPlatformIsMacOS,
         pathExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> [ProviderStatusSummary] {
         let home = paths.homeDir
         let persistedResult = settingsResult ?? readPersistedSettings(at: paths.settingsPath)
         let persisted = persistedResult.settings
-        let catalog = builtinProviders(homeDir: home, env: env, platformIsMacOS: platformIsMacOS)
-        let copilotDefaults = defaultCopilotUserDataRoots(homeDir: home, env: env, platformIsMacOS: platformIsMacOS)
+        let catalog = builtinProviders(homeDir: home, env: env)
 
         var resolvedRoots: [String: String] = [:]
         var invalidReasons: [String: String] = [:]
@@ -600,29 +455,9 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
                 } else {
                     invalidReasons[descriptor.id] = "Configured \(descriptor.id) root must be absolute or start with ~"
                 }
-            } else if descriptor.id == "copilot" {
-                var enabledRoots: [String] = []
-                if persisted.copilotEditions.stable {
-                    enabledRoots.append(copilotDefaults[0])
-                }
-                if persisted.copilotEditions.insiders, copilotDefaults.count > 1 {
-                    enabledRoots.append(copilotDefaults[1])
-                }
-                if let first = enabledRoots.first {
-                    resolvedRoots[descriptor.id] = first
-                } else {
-                    resolvedRoots[descriptor.id] = descriptor.defaultRoot
-                }
             } else if !descriptor.requiresExplicitRoot {
                 resolvedRoots[descriptor.id] = descriptor.defaultRoot
             }
-        }
-
-        if let deepseekRoot = resolvedRoots["deepseek"],
-           let dsbotRoot = resolvedRoots["dsbot"],
-           canonicalOrNormalizedPath(deepseekRoot) == canonicalOrNormalizedPath(dsbotRoot)
-        {
-            invalidReasons["dsbot"] = "DS Bot root resolves to the same directory as DeepSeek Harness (\(deepseekRoot))"
         }
 
         return catalog.map { descriptor in
@@ -663,7 +498,7 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
     }
 
     private static let builtinDisplayMap: [String: (name: String, color: String)] = {
-        let providers = builtinProviders(homeDir: "/tmp", env: [:], platformIsMacOS: true)
+        let providers = builtinProviders(homeDir: "/tmp", env: [:])
         var dict: [String: (name: String, color: String)] = [:]
         for item in providers {
             dict[item.id] = (name: item.name, color: item.color)

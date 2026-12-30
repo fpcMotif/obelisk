@@ -10,7 +10,7 @@ Retrieve 3-6 turns. A turn needs both sides:
 
 Useful searches:
 
-- user questions in the period: "为什么", "是不是", "怎么", "我觉得", "不应该";
+- user questions in the period: "why", "is it", "how", "I think", "it should not";
 - places where the user corrected the direction and then approved a new frame;
 - summaries that name decisions, followed by `context()` or `thread()` for the
   user's actual words;

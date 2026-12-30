@@ -1,6 +1,6 @@
 ---
 name: adapter-review
-description: Review a provider/agent adapter implementation or PR — transcript discovery, parsing, and indexing for agent hosts (Claude, Codex, Kimi, Pi, DeepSeek Harness, OMP, Copilot, etc.). Use when reviewing an adapter PR, adding a new provider adapter, or checking an adapter against a new upstream version.
+description: Review a provider/agent adapter implementation or PR — transcript discovery, parsing, and indexing for agent hosts (Antigravity, Claude, Codex, OMP, OpenCode, Pi, etc.). Use when reviewing an adapter PR, adding a new provider adapter, or checking an adapter against a new upstream version.
 ---
 
 # Adapter Review

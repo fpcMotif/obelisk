@@ -8,7 +8,6 @@ import { join, normalize, resolve } from 'node:path';
 
 import {
   createConfiguredBuiltinProviderRuntime,
-  getCopilotEditions,
   readPersistedProviderSettings,
   resolveProviderRoots,
   resolveCodexConfiguredRoots,
@@ -86,20 +85,6 @@ test('removing a generic provider root restores its descriptor default', () => {
 
   assert.equal(setPersistedSetting(persisted, 'providerRoots.gamma', null), true);
   assert.deepEqual(resolveProviderRoots(registry, persisted), { gamma: '/default/gamma' });
-});
-
-test('Copilot editions default to both on and preserve legacy custom roots until restored', () => {
-  const persisted = { copilotDir: '/legacy/copilot' };
-  assert.deepEqual(getCopilotEditions(persisted).map((edition) => edition.enabled), [true, true]);
-  assert.equal(setPersistedSetting(persisted, 'copilotEditions.stable', false), true);
-  assert.deepEqual(getCopilotEditions(persisted).map((edition) => edition.enabled), [false, true]);
-  assert.equal(createConfiguredBuiltinProviderRuntime(persisted).roots.copilot, normalize('/legacy/copilot'));
-  assert.equal(setPersistedSetting(persisted, 'providerRoots.copilot', null), true);
-  assert.equal(persisted.copilotDir, undefined);
-  assert.equal(createConfiguredBuiltinProviderRuntime(persisted).roots.copilot, getCopilotEditions(persisted)[1].path);
-  assert.equal(setPersistedSetting(persisted, 'copilotEditions.stable', true), true);
-  assert.equal(persisted.copilotEditions, undefined);
-  assert.deepEqual(getCopilotEditions(persisted).map((edition) => edition.enabled), [true, true]);
 });
 
 test('source catalog surfaces exact provider issues without hiding indexed sessions', () => {
@@ -307,9 +292,9 @@ test('providerRoots.codex accepts validated non-empty root arrays and rejects in
   }
 
   // Providers that accept a single root still reject array values.
-  const hermesArrayRuntime = createConfiguredBuiltinProviderRuntime({
-    providerRoots: { hermes: ['/a', '/b'] },
+  const piArrayRuntime = createConfiguredBuiltinProviderRuntime({
+    providerRoots: { pi: ['/a', '/b'] },
   }, { homeDir });
-  assert.equal(hermesArrayRuntime.roots.hermes, undefined);
-  assert.equal(hermesArrayRuntime.registry.get('hermes').descriptor.requiresExplicitRoot, true);
+  assert.equal(piArrayRuntime.roots.pi, undefined);
+  assert.equal(piArrayRuntime.registry.get('pi').descriptor.requiresExplicitRoot, true);
 });

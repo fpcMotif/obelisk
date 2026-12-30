@@ -5,7 +5,7 @@
 // Electron-ABI better-sqlite3 that the app uses in production.
 import { app } from 'electron';
 import { spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -148,105 +148,6 @@ async function run() {
   assert(boundedMs < 1000, `persistent contention returned within budget (${boundedMs}ms)`);
   persistentHolder.stdin.write('release\n');
   await Promise.all([waitForSuccess(persistentHolder), waitForSuccess(boundedBuild)]);
-
-  console.log('--- Test 5: ZCode source opens through the Electron SQLite binding ---');
-  const zcodeRoot = join(home, '.zcode', 'cli');
-  mkdirSync(join(zcodeRoot, 'db'), { recursive: true });
-  copyFileSync(new URL('../../tests/fixtures/zcode/zcode-real-aggregate.sqlite', import.meta.url),
-    join(zcodeRoot, 'db', 'db.sqlite'));
-  const zcodeIndexPath = join(home, 'zcode-index.sqlite');
-  const zcodeResult = buildIndex({
-    force: true,
-    claudeDir: join(home, '.missing-claude'),
-    codexDir: join(home, '.missing-codex'),
-    projectsDir: join(home, '.missing-claude', 'projects'),
-    providerRoots: { zcode: zcodeRoot },
-    dbPath: zcodeIndexPath,
-    DatabaseImpl: Database,
-  });
-  const zcodeIndex = new Database(zcodeIndexPath, { readonly: true });
-  const zcodeSessions = zcodeIndex.prepare("SELECT COUNT(*) c FROM sessions WHERE source='zcode'").get().c;
-  assert(zcodeResult.complete === true, 'the Electron ZCode inventory is complete');
-  assert(zcodeSessions === 17, `the Electron binding indexes all 17 ZCode sessions, got ${zcodeSessions}`);
-  zcodeIndex.close();
-
-  console.log('--- Test 6: Devin store opens through the Electron SQLite binding ---');
-  const devinRoot = join(home, 'devin', 'cli');
-  mkdirSync(devinRoot, { recursive: true });
-  const devinStore = new Database(join(devinRoot, 'sessions.db'));
-  devinStore.pragma('journal_mode = WAL');
-  devinStore.exec(readFileSync(new URL('../../tests/fixtures/devin/schema.sql', import.meta.url), 'utf8'));
-  devinStore.prepare(`INSERT INTO sessions (id, working_directory, backend_type, model, agent_mode, created_at, last_activity_at, title, main_chain_id)
-    VALUES ('electron-otter', '/work', 'windsurf', 'model', 'bypass', 1794000000, 1794000001, 'Electron', 2)`).run();
-  const devinNode = devinStore.prepare('INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at) VALUES (?, ?, ?, ?, ?)');
-  devinNode.run('electron-otter', 1, null, JSON.stringify({ message_id: 'u1', role: 'user', content: 'hello', metadata: { is_user_input: true, created_at: '2026-11-06T20:00:00Z' } }), 1794000000);
-  devinNode.run('electron-otter', 2, 1, JSON.stringify({ message_id: 'a1', role: 'assistant', content: 'hi', tool_calls: [], metadata: { created_at: '2026-11-06T20:00:01Z' } }), 1794000001);
-  const devinIndexPath = join(home, 'devin-index.sqlite');
-  const devinResult = buildIndex({
-    force: true,
-    claudeDir: join(home, '.missing-claude'),
-    codexDir: join(home, '.missing-codex'),
-    projectsDir: join(home, '.missing-claude', 'projects'),
-    providerRoots: { devin: devinRoot },
-    dbPath: devinIndexPath,
-    DatabaseImpl: Database,
-  });
-  devinStore.close();
-  const devinIndex = new Database(devinIndexPath, { readonly: true });
-  const devinMessages = devinIndex.prepare("SELECT COUNT(*) c FROM messages WHERE source='devin' AND visibility='visible'").get().c;
-  assert(devinResult.complete === true, 'the Electron Devin inventory is complete');
-  assert(devinMessages === 2, `the Electron binding indexes both Devin messages while the store is open, got ${devinMessages}`);
-  devinIndex.close();
-
-  console.log('--- Test 7: MiniMax store opens through the Electron SQLite binding ---');
-  const minimaxRoot = join(home, 'minimax');
-  const minimaxSessionDir = join(minimaxRoot, 'v2', 'sessions', '2026', '11', '27', '20-00-00-000-session_bXZzX2VsZWN0cm9u');
-  mkdirSync(minimaxSessionDir, { recursive: true });
-  mkdirSync(join(minimaxRoot, 'v2', 'sqlite'), { recursive: true });
-  writeFileSync(join(minimaxSessionDir, 'manifest.json'), JSON.stringify({
-    schemaVersion: 1,
-    sessionId: 'mvs_electron',
-    createdAtMs: 1795810000000,
-    updatedAtMs: 1795810002000,
-    source: 'local-runtime',
-    layout: 'v2-final-dated-session',
-  }));
-  writeFileSync(join(minimaxSessionDir, 'messages.jsonl'), [
-    JSON.stringify({
-      message_id: 'msg-user-v1-e1',
-      turn_id: 't1',
-      message: { role: 'user', content: [{ type: 'text', text: 'hello minimax' }], timestamp: 1795810000000 },
-    }),
-    JSON.stringify({
-      message_id: 'msg-e2',
-      turn_id: 't1',
-      message: { role: 'assistant', content: [{ type: 'text', text: 'hi from minimax' }], timestamp: 1795810001000 },
-    }),
-  ].join('\n') + '\n');
-  const minimaxStore = new Database(join(minimaxRoot, 'v2', 'sqlite', 'runtime-state.sqlite'));
-  minimaxStore.pragma('journal_mode = WAL');
-  minimaxStore.exec(readFileSync(new URL('../../tests/fixtures/minimax/schema.sql', import.meta.url), 'utf8'));
-  minimaxStore.prepare(`INSERT INTO local_runtime_sessions
-    (session_id, record_json, updated_at_ms, columnar_version, session_kind, visibility, workspace_dir, title, created_at_ms)
-    VALUES ('mvs_electron', '{}', 1795810002000, 3, 'conversation', 'visible', '/work', 'Electron MiniMax', 1795810000000)`).run();
-  const minimaxIndexPath = join(home, 'minimax-index.sqlite');
-  const minimaxResult = buildIndex({
-    force: true,
-    claudeDir: join(home, '.missing-claude'),
-    codexDir: join(home, '.missing-codex'),
-    projectsDir: join(home, '.missing-claude', 'projects'),
-    providerRoots: { minimax: minimaxRoot },
-    dbPath: minimaxIndexPath,
-    DatabaseImpl: Database,
-  });
-  minimaxStore.close();
-  const minimaxIndex = new Database(minimaxIndexPath, { readonly: true });
-  const minimaxSessions = minimaxIndex.prepare("SELECT title FROM sessions WHERE source='minimax'").all();
-  const minimaxMessages = minimaxIndex.prepare("SELECT COUNT(*) c FROM messages WHERE source='minimax' AND visibility='visible'").get().c;
-  assert(minimaxResult.complete === true, 'the Electron MiniMax inventory is complete');
-  assert(minimaxSessions.length === 1 && minimaxSessions[0].title === 'Electron MiniMax', 'the Electron binding enriches MiniMax session title while the store is open');
-  assert(minimaxMessages === 2, `the Electron binding indexes both MiniMax messages, got ${minimaxMessages}`);
-  minimaxIndex.close();
 
   rmSync(home, { recursive: true, force: true });
   console.log('---');

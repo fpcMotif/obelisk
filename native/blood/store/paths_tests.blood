@@ -1,0 +1,47 @@
+namespace obelisk.store
+
+test "OBELISK_HOME wins over the legacy folder and expands a leading tilde" {
+    let env = PathEnv { obelisk_home: "~/portable/obelisk", use_xdg: true, xdg_config_home: "/xdg/config", xdg_data_home: "/xdg/data" }
+    let p = resolve_paths("/home/probe", env, true)?
+    assert p.layout == .Custom
+    assert p.config_dir == "/home/probe/portable/obelisk"
+    assert p.settings_path == "/home/probe/portable/obelisk/settings.json"
+    assert p.db_path == "/home/probe/portable/obelisk/obelisk.sqlite"
+    assert p.writer_lock_path == "/home/probe/portable/obelisk/writer.lock.sqlite"
+    assert p.recap_dir == "/home/probe/portable/obelisk/recap"
+}
+
+test "OBELISK_HOME accepts a bare tilde, a backslash tilde and dot segments" {
+    assert resolve_paths("/home/probe", PathEnv { obelisk_home: "~" }, false)?.data_dir == "/home/probe"
+    assert resolve_paths("/home/probe", PathEnv { obelisk_home: "~\\portable" }, false)?.data_dir == "/home/probe/portable"
+    assert resolve_paths("/home/probe", PathEnv { obelisk_home: "/data/../store/./obelisk" }, false)?.data_dir == "/store/obelisk"
+}
+
+test "a relative OBELISK_HOME is refused and a blank one is ignored" {
+    let refused = try resolve_paths("/home/probe", PathEnv { obelisk_home: "relative/dir" }, false)
+    assert refused is .Err(.RelativeHome)
+    assert resolve_paths("/home/probe", PathEnv { obelisk_home: "  " }, false)?.layout == .Legacy
+}
+
+test "XDG applies only without a legacy folder and ignores relative XDG values" {
+    let env = PathEnv { use_xdg: true, xdg_config_home: "relative", xdg_data_home: "/xdg/data" }
+    let fresh = resolve_paths("/home/probe", env, false)?
+    assert fresh.layout == .Xdg
+    assert fresh.config_dir == "/home/probe/.config/obelisk"
+    assert fresh.data_dir == "/xdg/data/obelisk"
+    assert resolve_paths("/home/probe", env, true)?.data_dir == "/home/probe/.obelisk"
+}
+
+test "the legacy database warning names the file and stays quiet for the legacy layout" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let home = dir.path()
+        std.sys.Fs.make_dir_all(dir.join(".claude")?)?
+        std.sys.write_text(dir.join(".claude/obelisk.sqlite")?, "x")?
+        let custom = resolve_paths(home, PathEnv { obelisk_home: "~/custom" }, false)?
+        let warning = custom.legacy_warning() ?? ""
+        assert warning.contains("$home/.claude/obelisk.sqlite was not copied to the selected layout")
+        assert resolve_paths(home, PathEnv {}, false)?.legacy_warning().is_none()
+    }
+}

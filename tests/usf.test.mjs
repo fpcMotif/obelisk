@@ -7,12 +7,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, cpSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createCodexProvider } from '../packages/core/src/providers/codex.ts';
-import { createDeepseekProvider } from '../packages/core/src/providers/deepseek.ts';
 import { createOmpProvider } from '../packages/core/src/providers/omp.ts';
 import { createPiProvider } from '../packages/core/src/providers/pi.ts';
 import { assembleUsf, isUsfTime, publishedUsf, validateUsf } from '../packages/core/src/usf.ts';
@@ -51,12 +50,6 @@ function codexRecords() {
   mkdirSync(join(root, 'sessions'));
   copyFileSync(fixture('codex/real-rollout-structural-sanitized.jsonl'), join(root, 'sessions', 'rollout.jsonl'));
   return recordsOf(createCodexProvider({ rootDir: root }));
-}
-
-function deepseekRecords() {
-  const root = join(makeTempDir('obelisk-usf-deepseek-'), 'sessions');
-  cpSync(fixture('deepseek/sessions'), root, { recursive: true });
-  return recordsOf(createDeepseekProvider({ rootDir: root }));
 }
 
 function* everyStep(steps) {
@@ -133,7 +126,6 @@ function tokensOf(records) {
 
 for (const [name, load] of [
   ['codex', codexRecords],
-  ['deepseek', deepseekRecords],
   ['omp', ompRecords],
   ['pi (tool call)', () => piRecords('tool-session')],
   ['pi (image part and failed model call)', () => piRecords('real-model-session')],
@@ -188,16 +180,6 @@ test('pi: superseded steps carry a state locally and are absent from the publish
   const published = publishedUsf(session);
   assert.ok(stepsOf(published).every((step) => !('state' in step)));
   assert.ok(stepsOf(published).length < stepsOf(session).length);
-});
-
-test('deepseek: a sub-agent no call is known to have started is a run step of its own', () => {
-  const assembly = assembleUsf(deepseekRecords());
-  const parent = assembly.sessions.find(({ session }) => session.id.includes('v3-seeded-parent'));
-  assert.equal(parent.stats.runsWithoutCall, 1);
-  const run = stepsOf(parent.session).find((step) => step.kind === 'run');
-  assert.equal(run.by, 'agent');
-  assert.deepEqual(run.run.steps.map(label), ['harness/task', 'agent/text']);
-  assert.ok(!stepsOf(parent.session).some((step) => step.kind === 'tool' && step.run));
 });
 
 // ---- The rules, on canonical records.
@@ -445,28 +427,14 @@ test('a tool call stands where its message is, wherever the provider yields the 
     ['human', 'agent/tool', 'agent/text'],
     ['human', 'agent/text', 'agent/tool', 'agent/text'],
   ];
-  // Providers yield the records that are not messages before the messages
-  // (DeepSeek, ZCode), after them (Kimi) or between them (Claude, Codex).
+  // Providers yield the records that are not messages before the messages,
+  // after them or between them (Claude, Codex).
   const interleaved = [messages[0], messages[1], others[0], messages[2], others[1], messages[3], messages[4], messages[5], others[2], others[3], messages[6]];
   for (const records of [[...others, ...messages], [...messages, ...others], interleaved]) {
     const { session: usf } = only([session(), ...records]);
     assert.deepEqual(usf.turns.map((turn) => turn.steps.map(label)), expected);
     assert.deepEqual(usf.turns[0].steps[1].result, { at: at(3), content: 'a', error: false });
   }
-});
-
-test('deepseek: no tool call comes before the submission that led to it', () => {
-  const assembly = assembleUsf(deepseekRecords());
-  let withTools = 0;
-  for (const { session: usf } of assembly.sessions) {
-    const steps = usf.turns.flatMap((turn) => turn.steps);
-    const firstTool = steps.findIndex((step) => step.kind === 'tool');
-    const firstHuman = steps.findIndex((step) => step.by === 'human');
-    if (firstTool < 0 || firstHuman < 0) continue;
-    withTools++;
-    assert.ok(firstHuman < firstTool, `${usf.id}: the first tool step is at ${firstTool}, the first submission at ${firstHuman}`);
-  }
-  assert.ok(withTools > 0, 'the fixture has sessions with tool calls');
 });
 
 test('relocating calls preserves summary position, usage, visibility and nested runs', () => {

@@ -14,13 +14,14 @@ exist.
 
 ## Source Model
 
-Obelisk stores Claude Code, Codex, DeepSeek Harness, Kimi Code, OMP, and Pi transcripts in the same
-schema.
+Obelisk stores Antigravity, Claude Code, Codex, OMP, OpenCode, and Pi transcripts in the
+same schema.
 
 - Claude rows use `source='claude'`.
 - Codex rows use `source='codex'`; root session and message IDs are prefixed
   with `codex:`.
-- Kimi Code rows use `source='kimi'`.
+- Antigravity rows use `source='antigravity'`, `'antigravity-cli'` or
+  `'codexhost-antigravity'`; session IDs are prefixed with the same name.
 - OMP rows use `source='omp'`; session IDs are prefixed with `omp:`.
 - Pi rows use `source='pi'`; session IDs are prefixed with `pi:`.
 - OpenCode rows use `source='opencode'`; session IDs are prefixed with
@@ -28,14 +29,9 @@ schema.
   channel stores; earlier JSON formats are not indexed). Canonical token
   accounting folds provider breakdowns: V2 combines input + cache read/write
   into `input_tokens` and output + reasoning into `output_tokens`; V1 uses
-  per-step `step-finish` usage with assistant-level fallback.
-- DeepSeek Harness rows use `source='deepseek'`; session IDs are prefixed with
-  `deepseek:`. Subagent logs fold into their root parent session as sidechain
-  messages (`is_sidechain=1`, `agent_id` = the subagent's `deepseek:` id), and
-  their `total_tokens` are derived at query time from sidechain message usage
-  (ADR-0010) rather than stored.
-- DS Bot rows use `source='dsbot'`; session IDs are prefixed with `dsbot:` and
-  share the DeepSeek Harness tree layout.
+  per-step `step-finish` usage with assistant-level fallback. A subagent's
+  `total_tokens` is derived at query time from its message usage (ADR-0010)
+  rather than stored.
 - Omit `source` filters unless provider provenance matters.
 - Codex child threads are represented through `subagents`; Codex may not have
   Claude-style workflow rows.
@@ -78,7 +74,7 @@ One row per root session.
 | `version` | Provider CLI/app version |
 | `message_count` | Visible canonical messages; inactive and hidden records are excluded |
 | `jsonl_path` | Source JSONL path |
-| `source` | Provider ID: `claude`, `codex`, `deepseek`, `kimi`, `omp`, or `pi`; DS Bot rows use `dsbot` |
+| `source` | Provider ID: `antigravity`, `antigravity-cli`, `claude`, `codex`, `codexhost-antigravity`, `omp`, `opencode`, or `pi` |
 | `started_by` | `agent` when the source says a sub-agent created the session; its user messages are then tasks, not a person's prompts. NULL: not stated, or indexed before the column existed |
 
 ### `messages`
@@ -104,7 +100,7 @@ Core evidence table.
 | `cwd` | Working directory at message time |
 | `skill` | Skill that generated the response, if known |
 | `turn_duration_ms` | Wall-clock duration for the turn |
-| `source` | Provider ID: `claude`, `codex`, `deepseek`, `kimi`, `omp`, or `pi`; DS Bot rows use `dsbot` |
+| `source` | Provider ID: `antigravity`, `antigravity-cli`, `claude`, `codex`, `codexhost-antigravity`, `omp`, `opencode`, or `pi` |
 
 `content_type='tool_use'` is only a marker. Tool-call details live in
 `tool_calls`. `content_type='tool_result'` marks provider-emitted tool-result

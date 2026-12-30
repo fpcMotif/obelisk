@@ -1,0 +1,73 @@
+namespace obelisk.store
+
+priv fn Db.search_with(db: Db, q: SearchQuery, fts: str) -> Vec<SearchHit> needs { Sqlite } fails { DbError } {
+    let narrow = Filter { clauses: ["mf.text MATCH ?"], binds: [.Text(fts.clone())] }
+    narrow.project(q.project)
+    if !q.session_id.is_empty() { narrow.equal("m.session_id", q.session_id) }
+    let filtered = narrow.clauses.len() > 1
+    let owners = if filtered { "CROSS JOIN messages m ON m.rowid = mf.rowid LEFT JOIN sessions s ON s.id = m.session_id" } else { "" }
+    db.snapshot() {
+        let ranked = db.query(
+            "search messages",
+            """
+            SELECT bm25(messages_fts), mf.rowid, size.id AS keeps_size_page_loaded
+            FROM messages_fts mf $owners LEFT JOIN messages_fts_docsize size ON size.id = mf.rowid WHERE ${narrow.sql()}
+            """,
+            narrow.binds,
+        ) { r => (r.float(0), r.int(1)) }?
+        ranked.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+        let best_first = std.json.encode(ranked.map { hit => hit.1 })
+        let tokens = std.num.clamp(q.snippet_tokens, 1, 64)
+        let shown = Filter { clauses: ["COALESCE(m.visibility, 'visible') = 'visible'"], binds: [.Int(tokens), .Text(fts.clone()), .Text(best_first)] }
+        if !q.include_meta { shown.clauses.push("COALESCE(m.is_meta, 0) = 0") }
+        shown.source("COALESCE(m.source, s.source, 'claude')", q.source)
+        let found: Map<i64, SearchHit> = Map.new()
+        let _ = db.query(
+            "search messages",
+            """
+            SELECT m.uuid, COALESCE(m.session_id, ''), COALESCE(snippet(messages_fts, 2, '«', '»', '…', ?), ''), COALESCE(length(m.text), 0), m.role,
+              m.content_type, COALESCE(m.is_meta, 0), m.timestamp, m.model, m.cwd, COALESCE(m.source, s.source, 'claude'), s.title, s.project,
+              s.started_at, m.rowid
+            FROM messages_fts mf CROSS JOIN messages m ON m.rowid = mf.rowid LEFT JOIN sessions s ON s.id = m.session_id
+            WHERE mf.text MATCH ? AND +mf.rowid IN (
+              SELECT m.rowid FROM json_each(?) best CROSS JOIN messages m ON m.rowid = best.value LEFT JOIN sessions s ON s.id = m.session_id
+              WHERE ${shown.sql()} LIMIT ${q.limit.to_i64()})
+            """,
+            shown.binds,
+        ) { r =>
+            let hit = SearchHit {
+                uuid: r.text(0),
+                session_id: r.text(1),
+                snippet: r.text(2),
+                text_length: r.int(3).to_u64(),
+                role: r.text_opt(4),
+                content_type: r.text_opt(5),
+                is_meta: r.int(6) != 0,
+                timestamp: r.text_opt(7),
+                model: r.text_opt(8),
+                cwd: r.text_opt(9),
+                source: r.text(10),
+                session_title: r.text_opt(11),
+                session_project: r.text_opt(12),
+                session_started_at: r.text_opt(13),
+            }
+            found.insert(r.int(14), hit)
+        }?
+        let hits: Vec<SearchHit> = []
+        for best in ranked { if found.remove(best.1) is .Some(hit) { hits.push(hit) } }
+        hits
+    }?
+}
+
+pub fn Db.search(db: Db, q: SearchQuery) -> Vec<SearchHit> needs { Sqlite } fails { DbError } {
+    let text = q.text.trim()
+    if text.is_empty() || q.limit == 0 { return [] }
+    let hits = db.search_with(q, text) catch { _ => {
+        let safe = safe_fts_query(text, " ")
+        if safe.is_empty() { [] } else { db.search_with(q, safe)? }
+    } }
+    let one_word = "\"$text\""
+    let any_word = safe_fts_query(text, " OR ")
+    if hits.is_empty() && q.fallback_or && !any_word.is_empty() && any_word != one_word { return db.search_with(q, any_word)? }
+    hits
+}

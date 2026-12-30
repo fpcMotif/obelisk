@@ -1,0 +1,97 @@
+namespace obelisk.app
+
+test "timestamps read as RFC 3339, SQLite text, dates and epoch numbers" {
+    assert epoch_seconds("2026-12-17T12:00:00Z") == .Some(1797508800)
+    assert epoch_seconds("2026-12-17T12:00:00.250Z") == .Some(1797508800)
+    assert epoch_seconds("2026-12-17T14:00:00+02:00") == .Some(1797508800)
+    assert epoch_seconds("2026-12-17 12:00:00") == .Some(1797508800)
+    assert epoch_seconds("2026-12-17") == .Some(1797465600)
+    assert epoch_seconds("1797508800000") == .Some(1797508800)
+    assert epoch_seconds("").is_none() && epoch_seconds("not a time").is_none()
+    assert epoch_seconds("€€€€€€€€€").is_none() && epoch_seconds("2026-12-17T12:00:0€").is_none()
+}
+
+test "ages and age colors follow the session list" {
+    let now: i64 = 1797508800
+    assert age_label("2026-12-17T11:59:30Z", now) == "just now"
+    assert age_label("2026-12-17T11:00:00Z", now) == "1h ago"
+    assert age_label("2026-12-15T12:00:00Z", now) == "2d ago"
+    assert age_label("bad", now) == "—"
+    assert age_of("2026-12-15T12:00:00Z", now) == .Fresh
+    assert age_of("2026-12-01T12:00:00Z", now) == .Recent
+    assert age_of("2026-10-15T12:00:00Z", now) == .Older
+    assert age_of("2026-06-01T12:00:00Z", now) == .Old
+}
+
+test "short times survive text that is not a timestamp" {
+    assert short_time("2026-12-17T12:34:56Z") == "2026-12-17 12:34"
+    assert short_time("2026-12-€€€€€€") == "2026-12-€€€€€€"
+    assert short_time(" ") == "—"
+}
+
+test "a long snippet keeps its first match visible" {
+    let line = snippet_line("one two three four five six seven eight nine ten «needle» eleven twelve thirteen", 30)
+    assert line.len() == 3 && line[1].hit && line[1].text == "needle"
+    assert line[0].text.starts_with("…") && line[0].text.ends_with("ten ") && line[0].text.str_width() <= 10
+    assert line[2].text.ends_with("…")
+    let wide = snippet_line("🔧📁💬🔧📁💬🔧📁💬🔧📁💬🔧📁💬🔧📁💬 «📁💬» 🔧", 30)
+    assert wide[1].hit && wide[1].text == "📁💬"
+}
+
+test "snippet marks become highlighted segments on one line" {
+    let s = snippet_segments("a\n«b» c")
+    assert s.len() == 3 && s[0].text == "a " && s[1].text == "b" && s[1].hit && s[2].text == " c" && !s[2].hit
+    assert snippet_segments("«open")[0].hit
+    assert snippet_segments("plain").len() == 1
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_thinking_lines(body: str) -> u64 {
+    thinking_line_count(body)
+}
+
+test "thinking line counts match disclosure labels with zero heap allocations" {
+    assert zero_alloc_thinking_lines("") == 1
+    assert zero_alloc_thinking_lines("   \n\t  ") == 1
+    assert zero_alloc_thinking_lines("one clean line") == 1
+    assert zero_alloc_thinking_lines("  first\nsecond\nthird  \n") == 3
+    let many = std.text.join(Vec.from_fn(120) { i => "thought step $i with extra context bytes" }, "\n")
+    assert zero_alloc_thinking_lines(many) == 120
+
+    let one = msg("t-one", "assistant", "")
+    one.content_type = "thinking"
+    one.thinking = .Some("  just one line  \n")
+    let four = msg("t-four", "assistant", "")
+    four.content_type = "thinking"
+    four.thinking = .Some("\na\nb\nc\nd\n")
+    let t = Timeline { open: std.Set.new() }
+    t.load([move one, move four], [])
+    assert t.rows_of(0)[0].lead == "Thinking" && t.rows_of(0)[0].note == ""
+    assert t.rows_of(1)[0].lead == "Thinking" && t.rows_of(1)[0].note == "4 lines"
+}
+
+test "snippet segments and head_of preserve UTF-8 boundaries and multi-hit offsets" {
+    assert snippet_segments("").is_empty()
+    assert snippet_segments("«hit»") == [Segment { text: "hit", hit: true }]
+    assert snippet_segments("«»«hit»") == [Segment { text: "hit", hit: true }]
+    assert snippet_segments("alpha «one»\tbeta\r\n«two» gamma") == [
+        Segment { text: "alpha ", hit: false },
+        Segment { text: "one", hit: true },
+        Segment { text: " beta  ", hit: false },
+        Segment { text: "two", hit: true },
+        Segment { text: " gamma", hit: false },
+    ]
+    assert snippet_segments("début «été» où «naïf» là") == [
+        Segment { text: "début ", hit: false },
+        Segment { text: "été", hit: true },
+        Segment { text: " où ", hit: false },
+        Segment { text: "naïf", hit: true },
+        Segment { text: " là", hit: false },
+    ]
+    assert head_of("aé🙂b", 0) == ""
+    assert head_of("aé🙂b", 1) == "a"
+    assert head_of("aé🙂b", 2) == "aé"
+    assert head_of("aé🙂b", 3) == "aé🙂"
+    assert head_of("aé🙂b", 4) == "aé🙂b"
+    assert head_of("aé🙂b", 9) == "aé🙂b"
+}

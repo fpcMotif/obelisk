@@ -368,7 +368,7 @@ fn seed_catalogue_fixture(conn: &Connection) {
             Some("2026-06-10T11:00:00Z"),
             Some("2026-06-10T12:00:00Z"),
             Some("release_100%"),
-            Some("kimi"),
+            Some("omp"),
             5_i64,
         ),
         (
@@ -421,7 +421,7 @@ fn seed_catalogue_fixture(conn: &Connection) {
     conn.execute(
         "INSERT INTO messages (uuid, session_id, type, role, timestamp, text, content_type, is_meta, visibility, source)
          VALUES ('m-deep-fts', 'sess-tie-a', 'assistant', 'assistant', '2026-06-10T11:30:00Z',
-                 'Verified quantum_merkle_proof invariant across persisted WAL frames.', 'text', 0, 'visible', 'kimi')",
+                 'Verified quantum_merkle_proof invariant across persisted WAL frames.', 'text', 0, 'visible', 'omp')",
         [],
     )
     .expect("insert deep visible transcript message");
@@ -616,7 +616,7 @@ fn catalogue_filters_sources_projects_and_computes_facets_and_store_stats() {
     assert_eq!(codex_projects.len(), 2);
     assert!(codex_projects.iter().all(|p| p.session_count == 1));
 
-    // Sources facets (NULL folded into "claude": 3 claude, 2 codex, 1 kimi, 1 pi)
+    // Sources facets (NULL folded into "claude": 3 claude, 2 codex, 1 omp, 1 pi)
     let sources = store.list_sources().expect("list_sources");
     let source_counts: HashMap<&str, usize> = sources
         .iter()
@@ -624,7 +624,7 @@ fn catalogue_filters_sources_projects_and_computes_facets_and_store_stats() {
         .collect();
     assert_eq!(source_counts.get("claude"), Some(&3));
     assert_eq!(source_counts.get("codex"), Some(&2));
-    assert_eq!(source_counts.get("kimi"), Some(&1));
+    assert_eq!(source_counts.get("omp"), Some(&1));
     assert_eq!(source_counts.get("pi"), Some(&1));
 
     // Store stats

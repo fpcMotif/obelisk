@@ -1,0 +1,59 @@
+namespace obelisk.cli
+
+priv fn write_json_str(mut out: std.bytes.Bytes, s: str) { out.push_str(std.json.encode(s)) }
+
+priv fn write_json_opt_str(mut out: std.bytes.Bytes, v: Option<str>) { out.push_str(std.json.encode(v)) }
+
+priv fn write_json_opt_i64(mut out: std.bytes.Bytes, v: Option<i64>) { out.push_str(std.json.encode(v)) }
+
+priv fn write_json_bool(mut out: std.bytes.Bytes, v: bool) { out.push_str(std.json.encode(v)) }
+
+priv fn write_json_f64(mut out: std.bytes.Bytes, v: f64) { out.push_str(obelisk.store.number_text(v)) }
+
+priv fn write_cli_error(mut out: std.bytes.Bytes, msg: str) {
+    out.push_str("{\"error\":")
+    write_json_str(mut out, msg)
+    out.push_str(",\"stack\":")
+    write_json_str(mut out, "Error: $msg\n    at obelisk-cli")
+    out.push_str("}\n")
+}
+
+@derive(Copy, std.Json)
+priv struct ScanJson {
+    pub files: u64,
+    @std.Json(flatten) pub stats: obelisk.store.JsonlScanStats,
+    pub elapsed_ms: f64,
+    pub mib_per_sec: f64,
+}
+
+priv fn round_3(v: f64) -> f64 { std.f64.round(v * 1000.0) / 1000.0 }
+
+priv fn measure_json(
+    db_path: str,
+    initialized: bool,
+    sessions: u64,
+    memories: u64,
+    open_ms: f64,
+    query_ms: f64,
+    launch_ms: f64,
+    memory: obelisk.store.MemoryFootprint,
+) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    obelisk.store.json_field(mut out, "platform", "macos")
+    obelisk.store.json_field(mut out, "dbPath", db_path)
+    obelisk.store.json_field(mut out, "dbInitialized", initialized)
+    obelisk.store.json_field(mut out, "sessionCount", sessions)
+    obelisk.store.json_field(mut out, "memoryCount", memories)
+    obelisk.store.json_field(mut out, "dbOpenMs", round_3(open_ms))
+    obelisk.store.json_field(mut out, "initialQueryMs", round_3(query_ms))
+    obelisk.store.json_field(mut out, "loomCompileMs", 0.0f64)
+    obelisk.store.json_field(mut out, "firstFrameMs", 0.0f64)
+    obelisk.store.json_field(mut out, "launchToFirstFrameMs", round_3(launch_ms))
+    obelisk.store.json_field(mut out, "residentMemoryBytes", memory.rss_bytes)
+    obelisk.store.json_field(mut out, "residentMemoryMB", round_3(memory.rss_bytes.to_f64() / 1048576.0))
+    obelisk.store.json_field(mut out, "footprintBytes", memory.footprint_bytes)
+    obelisk.store.json_field(mut out, "footprintMB", round_3(memory.footprint_bytes.to_f64() / 1048576.0))
+    obelisk.store.json_close(mut out, '}')
+    obelisk.store.json_text(move out)
+}

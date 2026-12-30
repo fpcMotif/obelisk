@@ -1,0 +1,58 @@
+namespace obelisk.app
+
+fn press(mut s: State, mut w: ui.Scene<Msg>, id: ui.Id) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    let .Some(r) = w.rect_of(id) else { assert false; return }
+    tell(mut s, mut w, .Down { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+    tell(mut s, mut w, .Up { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+}
+
+test "settings work without an index, and a rebuild fills every screen" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let paths = obelisk.store.resolve_paths(dir.path(), obelisk.store.PathEnv { obelisk_home: dir.path() }, false)?
+        let s = State { db_path: paths.db_path.clone(), paths: paths.clone() }
+        send(mut s, .Start)
+        send(mut s, .Tab(.Settings))
+        assert !s.ready && s.config.pragmas is .None && !s.config.marked
+        assert s.config.files.map { f => f.there } == [false, true, false, false]
+        let w = ui.Scene.open<Msg>(4096, 1120.0, 760.0)
+        w.prefer(.Instant)
+        let _ = paint(mut s, mut w)
+        let cards = ui.key("app").child("detail").child("settings").child("cards")
+        press(mut s, mut w, cards.child("spotlight").child("go").child("protect"))
+        assert s.config.marked && s.notice.contains(".metadata_never_index")
+        let _ = paint(mut s, mut w)
+        press(mut s, mut w, cards.child("build").child("go").child("build"))
+        assert s.config.building && s.config.asked
+        send(mut s, .Config(.Tick))
+        assert s.config.building
+        write_rich(paths.db_path)?
+        s.config.result = .Some(obelisk.store.BuildResult { ok: true, summary: "The index was rebuilt.", output: "" })
+        send(mut s, .Config(.Tick))
+        assert !s.config.building && s.ready && s.page.total > 0
+        assert s.config.pragmas is .Some(p) && p.read_only && p.busy_timeout_ms == 250
+        assert s.config.files[0].there && s.stats.db_bytes > 0
+        let _ = paint(mut s, mut w)
+        assert w.rect_of(cards.child("connection")) is .Some(_)
+    }
+}
+
+test "a rebuild that cannot start reports it on the next tick" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let s = State { db_path: "/nonexistent/obelisk.sqlite" }
+        send(mut s, .Config(.Build))
+        provide { std.sys.Env = std.sys.Env.Empty } {
+            let job = tend_build(mut s, .None)
+            assert job.is_none()
+            if move job is .Some(running) { running.leave() }
+        }
+        send(mut s, .Config(.Tick))
+        assert !s.config.building && s.config.result is .Some(r) && r.summary.contains("not found on PATH")
+    }
+}
+
+test "sizes read as people write them" {
+    assert bytes_label(512) == "512 bytes" && bytes_label(2048) == "2.0 KB" && bytes_label(704643072) == "672.0 MB" && bytes_label(1610612736) == "1.5 GB"
+    assert cache_label(-16000) == "15.6 MB" && cache_label(2000) == "2000 pages"
+}

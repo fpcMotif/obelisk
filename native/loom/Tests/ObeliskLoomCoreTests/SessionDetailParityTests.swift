@@ -190,7 +190,7 @@ final class SessionDetailParityTests: XCTestCase {
 
         // Direct assembler test: duplicate workflow_agents rows for the same agent_id merge non-nil fields.
         let mergedWfDetail = SessionDetailAssembler.assemble(
-            session: SessionRowInput(id: "s-wf", title: "WF Dedup", source: "kimi"),
+            session: SessionRowInput(id: "s-wf", title: "WF Dedup", source: "omp"),
             messages: [
                 MessageRowInput(
                     uuid: "m-wf",
@@ -257,7 +257,7 @@ final class SessionDetailParityTests: XCTestCase {
     }
 
     func testProviderBlindnessAcrossFiveSourcesIncludingUnknownFutureAgent() {
-        let providers = ["claude", "codex", "pi", "kimi", "unknown-future-agent"]
+        let providers = ["claude", "codex", "pi", "omp", "unknown-future-agent"]
 
         func buildForSource(_ source: String) -> AssembledSessionDetail {
             SessionDetailAssembler.assemble(

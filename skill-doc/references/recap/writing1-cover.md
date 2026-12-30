@@ -11,13 +11,13 @@ If it sounds like a topic list or report heading, shrink it.
   "type": "cover",
   "badge": "Week 24",
   "title": "The Architect",
-  "claim": "从零设计了一个完整的 memory 系统。",
+  "claim": "Designed a complete memory system from scratch.",
   "activity": [0.85, 0.92, 0.72, 0.45, 0.88, 0.30, 0],
   "footer": "12 sessions · 2.4M tokens"
 }
 ```
 
-This works because `从零设计了一个完整的 memory 系统。` is one plain claim, in
+This works because `Designed a complete memory system from scratch.` is one plain claim, in
 the user's language, and can be read in one breath. `The Architect` is English
 chrome; it gives the card a designed surface without translating the user's
 actual work.

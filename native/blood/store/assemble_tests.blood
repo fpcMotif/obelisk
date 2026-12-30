@@ -1,0 +1,92 @@
+namespace obelisk.store
+
+fn msg(uuid: str, kind: str, content_type: str, text: str) -> Message {
+    let m: Message = std.Default.default()
+    m.uuid = uuid.clone()
+    m.kind = kind.clone()
+    m.content_type = content_type.clone()
+    m.text = .Some(text.clone())
+    m.timestamp = .Some("t")
+    m
+}
+
+fn call(id: str, message: str, is_skill: bool) -> ToolCall {
+    let c: ToolCall = std.Default.default()
+    c.id = id.clone()
+    c.message_uuid = message.clone()
+    c.is_skill = is_skill
+    c
+}
+
+fn answer(id: str, message: str) -> ToolResult {
+    let r: ToolResult = std.Default.default()
+    r.tool_use_id = id.clone()
+    r.message_uuid = message.clone()
+    r
+}
+
+fn timeline(messages: Vec<Message>, calls: Vec<ToolCall>, results: Vec<ToolResult>) -> Vec<Message> {
+    assemble_timeline(TimelineRows { messages: messages.clone(), calls: calls.clone(), results: results.clone(), subagents: [], workflows: [] })
+}
+
+test "consecutive thinking joins the assistant reply that follows it" {
+    let out = timeline([msg("a", "assistant", "thinking", "one"), msg("b", "assistant", "thinking", "two"), msg("c", "assistant", "text", "reply")], [], [])
+    assert out.len() == 1 && out[0].uuid == "c" && out[0].thinking == .Some("one\n\ntwo")
+}
+
+test "thinking with no reply after it stays its own message" {
+    let out = timeline([msg("a", "assistant", "thinking", "one"), msg("b", "user", "text", "next")], [], [])
+    assert out.len() == 2 && out[0].content_type == "thinking" && out[0].text == .Some("one")
+}
+
+test "thinking named after its parent attaches even when it sorts later" {
+    let part = msg("p:think0", "assistant", "thinking", "why")
+    part.parent_uuid = .Some("p")
+    let out = timeline([msg("p", "assistant", "text", "reply"), part], [], [])
+    assert out.len() == 1 && out[0].thinking == .Some("why")
+}
+
+test "a reply absorbs its tool calls and drops the messages that only carried results" {
+    let out = timeline(
+        [msg("a", "assistant", "text", "reply"), msg("b", "assistant", "tool_use", ""), msg("c", "user", "tool_result", "out"), msg("d", "assistant", "tool_use", "")],
+        [call("k1", "b", false), call("k2", "d", false)],
+        [answer("k1", "c")],
+    )
+    assert out.len() == 1 && out[0].tool_calls.len() == 2
+    assert out[0].tool_calls[0].result.is_some() && out[0].tool_calls[1].result.is_none()
+}
+
+test "a result whose call is not visible stays when it has text" {
+    let out = timeline([msg("c", "user", "tool_result", "out"), msg("d", "user", "tool_result", "")], [], [answer("gone", "c")])
+    assert out.len() == 1 && out[0].uuid == "c"
+}
+
+test "a skill call takes its instructions and does not merge the next tool call" {
+    let out = timeline(
+        [msg("a", "assistant", "tool_use", ""), msg("b", "user", "skill_instructions", "# Skill"), msg("c", "assistant", "tool_use", "")],
+        [call("k1", "a", true), call("k2", "c", false)],
+        [],
+    )
+    assert out.len() == 2 && out[0].skill_md == .Some("# Skill") && out[1].tool_calls.len() == 1
+}
+
+test "a tool call with its own thinking starts a new message" {
+    let part = msg("b:think0", "assistant", "thinking", "why")
+    part.parent_uuid = .Some("b")
+    let out = timeline(
+        [msg("a", "assistant", "text", "reply"), msg("b", "assistant", "tool_use", ""), part, msg("c", "assistant", "tool_use", "")],
+        [call("k1", "b", false), call("k2", "c", false)],
+        [],
+    )
+    assert out.map { m => m.uuid.clone() } == ["a", "b"]
+    assert out[1].thinking == .Some("why") && out[1].tool_calls.len() == 2
+}
+
+test "a reply that ran a skill takes its instructions and the last turn time" {
+    let last = msg("b", "assistant", "tool_use", "")
+    last.turn_duration_ms = .Some(1200)
+    let out = timeline([msg("a", "assistant", "text", "reply"), last, msg("c", "user", "skill_instructions", "# Skill")], [call("k1", "b", true)], [])
+    assert out.len() == 1 && out[0].skill_md == .Some("# Skill") && out[0].turn_duration_ms == .Some(1200)
+    let plain = timeline([msg("a", "assistant", "text", "reply"), msg("c", "user", "skill_instructions", "# Skill")], [], [])
+    assert plain.len() == 2 && plain[0].skill_md is .None
+}

@@ -1,0 +1,276 @@
+namespace obelisk.store
+
+pub enum Request {
+    Search(CliSearchQuery),
+    Sessions(CatalogueQuery),
+    Session(str),
+    Memories(str, bool),
+    Projects(SourceFilter),
+    Sources,
+    Stats,
+    Sql(str),
+    Diagnostics,
+}
+
+pub fn source_filter(raw: str) -> SourceFilter {
+    if raw.is_empty() || raw == "all" { .All } else { .Only(raw.clone()) }
+}
+
+pub fn answer_json(paths: Paths, move request: Request) -> str needs { Sqlite, std.sys.Fs, std.sys.Clock } fails { DbError } {
+    let opened = try Db.open(paths.db_path)
+    match move opened {
+        .Ok(db) => {
+            defer db.close()
+            request_json(db, paths, move request)?
+        }
+        .Err(e) => {
+            if e is .NotFound { .. } {
+                if missing_json(paths, request) is .Some(empty) { return empty }
+            }
+            fail e
+        }
+    }
+}
+
+priv fn missing_json(paths: Paths, request: Request) -> Option<str> needs { std.sys.Fs } {
+    match request {
+        .Search(_) => .Some("[]")
+        .Memories(_, _) => .Some("[]")
+        .Projects(_) => .Some("[]")
+        .Sources => .Some("[]")
+        .Sessions(_) => .Some(std.json.encode(CataloguePage.default()))
+        .Session(_) => .Some(detail_json(SessionDetail.default()))
+        .Stats => .Some(std.json.encode(Stats.default()))
+        .Diagnostics => .Some(diagnostics_json(missing_diagnostics(paths)))
+        .Sql(_) => .None
+    }
+}
+
+priv fn request_json(db: Db, paths: Paths, move request: Request) -> str needs { Sqlite, std.sys.Fs, std.sys.Clock } fails { DbError } {
+    match move request {
+        .Search(q) => search_json(db, q)?
+        .Sessions(q) => std.json.encode(db.catalogue(q)?)
+        .Session(id) => detail_json(db.session_detail(id)?)
+        .Memories(text, archived) => memories_json(db.search_memories(text, archived)?)
+        .Projects(source) => std.json.encode(db.projects(source)?)
+        .Sources => std.json.encode(db.sources()?)
+        .Stats => std.json.encode(db.stats(paths.db_path)?)
+        .Sql(sql) => table_json(db.exec_readonly_sql(sql)?)
+        .Diagnostics => diagnostics_json(db.diagnostics_info(paths)?)
+    }
+}
+
+pub fn search_json(db: Db, q: CliSearchQuery) -> str needs { Sqlite, std.sys.Clock } fails { DbError } {
+    hits_json(db.cli_search(q)?)
+}
+
+pub fn number_text(v: f64) -> str {
+    if !std.f64.is_finite(v) { return "null" }
+    std.text.show(if v == 0.0 { 0.0 } else { v })
+}
+
+priv fn json_member(mut out: std.bytes.Bytes, key: str, text: str) {
+    std.json.push_str_with(mut out, key, std.json.PutStrOptions {})
+    out.push_byte(':')
+    out.push_str(text)
+    out.push_byte(',')
+}
+
+pub fn json_field<T: std.Json>(mut out: std.bytes.Bytes, key: str, value: T) {
+    json_member(mut out, key, std.json.encode(value))
+}
+
+pub fn json_close(mut out: std.bytes.Bytes, bracket: u8) {
+    if out.byte(out.len() - 1) == ',' { out.truncate(out.len() - 1) }
+    out.push_byte(bracket)
+    out.push_byte(',')
+}
+
+pub fn json_text(move out: std.bytes.Bytes) -> str {
+    out.truncate(out.len() - 1)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+priv fn hits_json(hits: [CliSearchHit]) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    for h in hits {
+        out.push_str("{\"message\":{")
+        json_field(mut out, "uuid", h.uuid)
+        json_field(mut out, "text", h.text)
+        if h.is_snippet {
+            if h.text_length is .Some(n) { json_field(mut out, "textLength", n) }
+            json_field(mut out, "isSnippet", true)
+        }
+        json_field(mut out, "content_type", h.content_type)
+        json_field(mut out, "is_meta", h.is_meta)
+        json_field(mut out, "role", h.role)
+        json_field(mut out, "timestamp", h.timestamp)
+        json_field(mut out, "model", h.model)
+        json_field(mut out, "cwd", h.cwd)
+        json_field(mut out, "visibility", h.visibility)
+        json_field(mut out, "source", h.source)
+        json_close(mut out, '}')
+        out.push_str("\"session\":{")
+        json_field(mut out, "id", h.s_id)
+        json_field(mut out, "title", h.s_title)
+        json_field(mut out, "project", h.s_project)
+        json_field(mut out, "started_at", h.s_started_at)
+        json_field(mut out, "source", h.s_source)
+        if h.is_invoking { json_field(mut out, "is_invoking", true) }
+        json_close(mut out, '}')
+        json_member(mut out, "rank", number_text(h.rank))
+        json_field(mut out, "context", h.context)
+        json_close(mut out, '}')
+    }
+    json_close(mut out, ']')
+    json_text(move out)
+}
+
+@derive(std.Json)
+priv struct ToolCallJson {
+    pub id: str,
+    pub message_uuid: str,
+    pub name: str,
+    pub presentation: str,
+    pub is_skill: bool,
+    pub input_json: str,
+    pub result: Option<ToolResult>,
+    pub subagent: Option<Subagent>,
+    pub workflow: Option<Workflow>,
+}
+
+@derive(std.Json)
+priv struct MessageJson {
+    pub uuid: str,
+    @std.Json(rename: "type") pub kind: Option<str>,
+    pub timestamp: Option<str>,
+    pub text: Option<str>,
+    pub content_type: str,
+    pub parent_uuid: Option<str>,
+    pub is_meta: bool,
+    pub session_id: str,
+    pub cwd: Option<str>,
+    pub model: Option<str>,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub turn_duration_ms: Option<i64>,
+    pub thinking: Option<str>,
+    pub skill_md: Option<str>,
+    pub tool_calls: Vec<ToolCallJson>,
+}
+
+@derive(std.Json)
+priv struct DetailJson {
+    pub session: Option<Session>,
+    pub messages: Vec<MessageJson>,
+    pub workflows: Vec<Workflow>,
+    pub summaries: Vec<Summary>,
+}
+
+priv fn detail_json(move d: SessionDetail) -> str {
+    let messages: Vec<MessageJson> = []
+    for m in move d.messages {
+        let calls: Vec<ToolCallJson> = []
+        for c in move m.tool_calls {
+            calls.push(ToolCallJson {
+                presentation: if c.is_skill { "skill" } else { "default" },
+                id: c.id,
+                message_uuid: c.message_uuid,
+                name: c.name,
+                is_skill: c.is_skill,
+                input_json: c.input_json,
+                result: c.result,
+                subagent: c.subagent,
+                workflow: c.workflow,
+            })
+        }
+        messages.push(MessageJson {
+            kind: if m.kind.is_empty() { .None } else { .Some(m.kind) },
+            uuid: m.uuid,
+            timestamp: m.timestamp,
+            text: m.text,
+            content_type: m.content_type,
+            parent_uuid: m.parent_uuid,
+            is_meta: m.is_meta,
+            session_id: m.session_id,
+            cwd: m.cwd,
+            model: m.model,
+            input_tokens: m.input_tokens,
+            output_tokens: m.output_tokens,
+            turn_duration_ms: m.turn_duration_ms,
+            thinking: m.thinking,
+            skill_md: m.skill_md,
+            tool_calls: calls,
+        })
+    }
+    std.json.encode(DetailJson { session: d.session, messages, workflows: d.workflows, summaries: d.summaries })
+}
+
+@derive(std.Json)
+priv struct MemoryJson {
+    @std.Json(flatten) pub memory: Memory,
+    pub archived: bool,
+}
+
+priv fn memories_json(move rows: Vec<Memory>) -> str {
+    let out: Vec<MemoryJson> = []
+    for m in move rows {
+        out.push(MemoryJson { archived: m.is_archived(), memory: m })
+    }
+    std.json.encode(out)
+}
+
+priv fn table_json(move table: SqlTableResult) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    for row in move table.rows {
+        out.push_byte('{')
+        for c in 0..std.num.min(table.columns.len(), row.len()) {
+            let column: view str = table.columns[c]
+            match row[c] {
+                .Null => {
+                    let nothing: Option<i64> = .None
+                    json_field(mut out, column, nothing)
+                }
+                .Int(n) => json_field(mut out, column, n)
+                .Float(v) => json_member(mut out, column, number_text(v))
+                .Text(s) => json_field(mut out, column, s)
+            }
+        }
+        json_close(mut out, '}')
+    }
+    json_close(mut out, ']')
+    json_text(move out)
+}
+
+priv fn diagnostics_json(info: DiagnosticsInfo) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    json_field(mut out, "layout", info.paths.layout)
+    json_field(mut out, "config_dir", info.paths.config_dir)
+    json_field(mut out, "data_dir", info.paths.data_dir)
+    json_field(mut out, "settings_path", info.paths.settings_path)
+    json_field(mut out, "db_path", info.paths.db_path)
+    json_field(mut out, "writer_lock_path", info.paths.writer_lock_path)
+    json_field(mut out, "metadata_never_index_path", info.metadata_never_index_path)
+    json_field(mut out, "db_exists", info.db_exists)
+    json_field(mut out, "db_size_bytes", info.db_bytes)
+    json_field(mut out, "wal_size_bytes", info.wal_bytes)
+    json_field(mut out, "journal_mode", info.pragmas.journal_mode)
+    json_field(mut out, "busy_timeout_ms", info.pragmas.busy_timeout_ms)
+    json_field(mut out, "cache_size_kib", info.pragmas.cache_size)
+    json_field(mut out, "temp_store", info.pragmas.temp_store)
+    json_field(mut out, "mmap_size_bytes", info.pragmas.mmap_size)
+    json_field(mut out, "page_size_bytes", info.page_size_bytes)
+    json_field(mut out, "read_only", info.pragmas.read_only)
+    json_field(mut out, "metadata_never_index_present", info.metadata_never_index_present)
+    json_field(mut out, "session_count", info.stats.total_sessions)
+    json_field(mut out, "titled_session_count", info.stats.titled_sessions)
+    json_field(mut out, "quiet_session_count", info.stats.quiet_sessions)
+    json_field(mut out, "active_memory_count", info.stats.active_memories)
+    json_field(mut out, "archived_memory_count", info.stats.archived_memories)
+    json_field(mut out, "sources", info.stats.sources)
+    json_close(mut out, '}')
+    json_text(move out)
+}

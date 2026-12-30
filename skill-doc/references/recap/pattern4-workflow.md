@@ -24,7 +24,7 @@ For each candidate workflow:
 - use that user reaction as `items[].reaction`.
 
 Rank rows by the strength of the user reaction, not by agent count, workflow
-size, duration, or implementation importance. A small workflow with "完美" is a
+size, duration, or implementation importance. A small workflow with "perfect" is a
 better row than a large workflow with no visible response.
 
 Do not use architecture topics, memory-system milestones, app modules, or recap

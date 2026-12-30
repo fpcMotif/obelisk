@@ -26,8 +26,8 @@ not erase accounting: aggregate usage includes model calls that were later
 abandoned.
 
 Provider capability determines whether `inactive` is meaningful. Pi attests
-supersession through branch, leaf, and compaction state. Kimi undo/clear can
-attest it, but preserving that history is separate work. Claude transcripts do
+supersession through branch, leaf, and compaction state. OpenCode
+attests it through session revert state. Claude transcripts do
 not attest rewind or current-leaf state, and Codex sessions do not branch.
 
 The Core `assembleSessionDetail(input)` module is the only session-detail seam.

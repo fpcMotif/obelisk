@@ -1,0 +1,148 @@
+namespace obelisk.ffi
+
+const FFI_TEST_SEED: str = """
+    INSERT INTO sessions(id, title, project, project_path, started_at, ended_at, git_branch, message_count, source) VALUES
+      ('s1', 'FFI Session', 'obelisk', '/p/obelisk', '2026-01-01T00:00:00.000Z', '2026-01-01T01:00:00.000Z', 'main', 2, 'claude'),
+      ('s2', 'Codex FFI', 'other', '/p/other', '2026-01-02T00:00:00.000Z', NULL, 'dev', 1, 'codex');
+    INSERT INTO messages(uuid, session_id, type, role, timestamp, text, content_type, is_meta, visibility, source) VALUES
+      ('m1', 's1', 'user', 'user', '2026-01-01T00:00:00.000Z', 'alpha ffi needle query', 'text', 0, 'visible', 'claude'),
+      ('m2', 's1', 'assistant', 'assistant', '2026-01-01T00:00:01.000Z', 'beta ffi reply', 'text', 0, 'visible', 'claude'),
+      ('m3', 's2', 'user', 'user', '2026-01-02T00:00:00.000Z', 'codex alpha message', 'text', 0, 'visible', 'codex');
+"""
+
+priv fn ffi_schema_sql() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists("../../packages/core/src/schema.sql") ?? false {
+        std.sys.Fs.read_text("../../packages/core/src/schema.sql")?
+    } else {
+        std.sys.Fs.read_text("../../../packages/core/src/schema.sql")?
+    }
+}
+
+priv fn seed_ffi_db(dir: std.r#test.TempDir) -> str needs { obelisk.store.Sqlite, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = dir.join("ffi.sqlite")?
+    let schema = ffi_schema_sql()?
+    let full = "PRAGMA journal_mode = WAL; $schema $FFI_TEST_SEED"
+    let handle: u64 = 0
+    let rc: i32 = 0
+    provide { std.mem.Arena } {
+        let p = std.ffi.CStr.from_str(path)?
+        let s = std.ffi.CStr.from_str(full)?
+        rc = obelisk.store.Sqlite.open_v2(p, mut handle, 6, 0)
+        if rc == 0 {
+            rc = obelisk.store.Sqlite.exec(handle, s, 0, 0, 0)
+        }
+        let _ = obelisk.store.Sqlite.close_v2(handle)
+    }
+    assert rc == 0
+    path
+}
+
+test "ffi_version returns 200" {
+    assert ffi_version() == 200u32
+}
+
+test "ffi search, catalogue, session detail, and diagnostics handle sizing, errors, and json payloads" {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-ffi")?
+        defer dir.close_quiet()
+        let db = seed_ffi_db(dir)?
+        let db_bytes: [u8] = db
+
+        let tiny: Vec<u8> = Vec.filled(4, 0u8)
+        let needed_neg = ffi_search_json(db_bytes, "alpha", 10, 0, 2, mut tiny)
+        assert needed_neg < -4
+        let exact_cap = (-needed_neg).to_u64()
+        let out_buf: Vec<u8> = Vec.filled(exact_cap, 0u8)
+        let written = ffi_search_json(db_bytes, "alpha", 10, 0, 2, mut out_buf)
+        assert written == exact_cap.to_i64()
+        let json_search = std.text.from_utf8_slice(out_buf.view_of()[0..written.to_u64()])?
+        assert json_search.contains("\"m1\"") && json_search.contains("\"m3\"")
+        assert !json_search.contains("\"isSnippet\"")
+
+        let snip_buf: Vec<u8> = Vec.filled(4096, 0u8)
+        let snip_len = ffi_search_json(db_bytes, "needle", 5, 4, 0, mut snip_buf)
+        assert snip_len > 0
+        let snip_json = std.text.from_utf8_slice(snip_buf.view_of()[0..snip_len.to_u64()])?
+        assert snip_json.contains("\"isSnippet\":true")
+        assert snip_json.contains("\"textLength\":")
+
+        assert ffi_search_json(db_bytes, "needle", 5, 0, 7, mut snip_buf) == -1
+        assert ffi_search_json(db_bytes, "needle", 5, 65, 2, mut snip_buf) == -1
+        let bad_utf8: [u8; 2] = [0xffu8, 0xfeu8]
+        assert ffi_search_json(bad_utf8, "needle", 5, 0, 2, mut snip_buf) == -1
+
+        let missing = dir.join("missing.sqlite")?
+        let miss_len = ffi_search_json(missing, "needle", 5, 0, 2, mut snip_buf)
+        assert miss_len == 2
+        assert std.text.from_utf8_slice(snip_buf.view_of()[0..2])? == "[]"
+
+        let cat_buf: Vec<u8> = Vec.filled(4096, 0u8)
+        let cat_len = ffi_catalogue_json(db_bytes, "claude", "obelisk", "", 10, 0, mut cat_buf)
+        assert cat_len > 0
+        let cat_json = std.text.from_utf8_slice(cat_buf.view_of()[0..cat_len.to_u64()])?
+        assert std.json.Cursor.new(cat_json).field("total")?.as_u64()? == 1
+        assert cat_json.contains("\"FFI Session\"")
+
+        let det_buf: Vec<u8> = Vec.filled(8192, 0u8)
+        let det_len = ffi_session_detail_json(db_bytes, "s1", mut det_buf)
+        assert det_len > 0
+        let det_json = std.text.from_utf8_slice(det_buf.view_of()[0..det_len.to_u64()])?
+        assert std.json.Cursor.new(det_json).field("session")?.field("id")?.as_str()? == "s1"
+        assert det_json.contains("\"m1\"") && det_json.contains("\"m2\"")
+        assert ffi_session_detail_json(db_bytes, "", mut det_buf) == -1
+
+        let diag_buf: Vec<u8> = Vec.filled(4096, 0u8)
+        let diag_len = ffi_diagnostics_json(db_bytes, mut diag_buf)
+        assert diag_len > 0
+        let diag_json = std.text.from_utf8_slice(diag_buf.view_of()[0..diag_len.to_u64()])?
+        assert std.json.Cursor.new(diag_json).field("db_exists")?.as_bool()? == true
+        assert std.json.Cursor.new(diag_json).field("session_count")?.as_u64()? == 2
+
+        let miss_diag_len = ffi_diagnostics_json(missing, mut diag_buf)
+        assert miss_diag_len > 0
+        let miss_diag_json = std.text.from_utf8_slice(diag_buf.view_of()[0..miss_diag_len.to_u64()])?
+        assert std.json.Cursor.new(miss_diag_json).field("db_exists")?.as_bool()? == false
+    }
+}
+
+test "ffi_scan_jsonl populates 5-word stats buffer and rejects short buffers or missing files" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-ffi-scan")?
+        defer dir.close_quiet()
+        let f = dir.join("sample.jsonl")?
+        let body = "{\"type\":\"user\",\"text\":\"hi\"}\n{\"type\":\"assistant\",\"text\":\"yo\"}\n"
+        std.sys.write_text(f, body)?
+
+        let short_stats: [u64; 4] = [0, 0, 0, 0]
+        assert ffi_scan_jsonl(f, mut short_stats) == -1
+
+        let stats: [u64; 5] = [0, 0, 0, 0, 0]
+        assert ffi_scan_jsonl(f, mut stats) == 0
+        assert stats[0] == body.len()
+        assert stats[1] == 2
+
+        let missing = dir.join("nope.jsonl")?
+        assert ffi_scan_jsonl(missing, mut stats) == -1
+    }
+}
+
+test "ffi persistent handle open, warm search reuse, and close" {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-ffi-handle")?
+        defer dir.close_quiet()
+        let db = seed_ffi_db(dir)?
+        let db_bytes: [u8] = db
+
+        let slot = ffi_open(db_bytes)
+        assert slot != 0
+        let buf: Vec<u8> = Vec.filled(4096, 0u8)
+        let n1 = ffi_search_handle_json(slot, "alpha", 10, 4, 0, mut buf)
+        assert n1 > 0
+        let n2 = ffi_search_handle_json(slot, "alpha", 10, 4, 0, mut buf)
+        assert n2 == n1
+        let text = std.text.from_utf8_slice(buf.view_of()[0..n2.to_u64()])?
+        assert text.contains("\"m1\"") && text.contains("\"isSnippet\":true")
+        ffi_close(slot)
+        assert ffi_open(dir.join("missing.sqlite")?) == 0
+    }
+}

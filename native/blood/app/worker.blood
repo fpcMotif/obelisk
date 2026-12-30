@@ -1,0 +1,310 @@
+namespace obelisk.app
+
+const FIRST_MESSAGES: i64 = 200
+const TALL_VIEW: f32 = 2000.0
+
+@derive(Copy, Eq)
+pub struct Want {
+    pub refresh: bool = false,
+    pub reload: bool = false,
+    pub facets: bool = false,
+    pub list: bool = false,
+    pub rows: bool = false,
+    pub hits: bool = false,
+    pub goal: bool = false,
+    pub trail: bool = false,
+    pub memories: bool = false,
+    pub card: bool = false,
+    pub pragmas: bool = false,
+    pub files: bool = false,
+    pub marker: bool = false,
+}
+
+@derive(Eq)
+pub enum Goal { Picked, Agent(str), Hit { session: str, uuid: str, at: str }, Memory { session: str, uuid: str } }
+
+pub struct Job {
+    pub want: Want,
+    pub tab: Tab,
+    pub db_path: str,
+    pub paths: Option<obelisk.store.Paths>,
+    pub query: obelisk.store.CatalogueQuery,
+    pub top: f32,
+    pub held: Vec<str>,
+    pub goal: Option<Goal>,
+    pub moves: u64,
+    pub recall: str,
+    pub memory: Option<obelisk.store.Memory>,
+    pub spent: Vec<Timeline>,
+
+    pub stamp: str,
+    pub selected: Option<obelisk.store.Session>,
+    pub trail: Vec<Timeline>,
+
+    pub again: bool = false,
+    pub reached: bool = false,
+    pub failed: Option<obelisk.store.DbError> = .None,
+    pub notice: str = "",
+    pub ms: i64 = 0,
+    pub stats: Option<obelisk.store.Stats> = .None,
+    pub projects: Option<Vec<obelisk.store.ProjectFacet>> = .None,
+    pub page: Option<obelisk.store.CataloguePage> = .None,
+    pub shift: i64 = 0,
+    pub hits: Option<Vec<obelisk.store.SearchHit>> = .None,
+    pub search_ms: i64 = 0,
+    pub message: Option<(str, str)> = .None,
+    pub memories: Option<Vec<obelisk.store.Memory>> = .None,
+    pub card: Vec<Row> = [],
+    pub config: Config = Config {},
+    pub changes: i32 = -1,
+}
+
+fn Job.reads(j: Job) -> bool { j.again || j.want.facets || j.want.list || j.want.rows || j.want.goal || j.want.trail || j.want.memories || j.want.pragmas }
+
+fn missing_rows(page: obelisk.store.CataloguePage, first: u64, top: f32, view: f32) -> Option<u64> {
+    let from = (top / ROW_H).to_u64()
+    let end = std.num.min(from + (view / ROW_H).to_u64() + 2, page.total)
+    if from >= first && end <= first + page.rows.len() { return .None }
+    let middle = (from + end) / 2
+    .Some(if middle > WINDOW / 2 { middle - WINDOW / 2 } else { 0 })
+}
+
+priv fn clock_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }
+
+priv fn rows_moved(page: obelisk.store.CataloguePage, first: u64, held: Vec<str>, from: u64) -> i64 {
+    let any: Option<i64> = .None
+    for i in 0..held.len() {
+        let now = page.rows.find_index { r => r.id == held[i] }
+        let .Some(at) = now else { continue }
+        let shift = (first + at).to_i64() - (from + i).to_i64()
+        if shift >= 0 { return shift }
+        if any is .None { any = .Some(shift) }
+    }
+    any ?? 0
+}
+
+priv fn Job.read_list_again(mut j: Job, db: obelisk.store.Db) needs { obelisk.store.Sqlite } fails { obelisk.store.DbError } {
+    let page = db.catalogue(j.query)?
+    if j.query.offset > 0 && page.rows.is_empty() {
+        j.query.offset = 0
+        page = db.catalogue(j.query)?
+    }
+    j.shift = rows_moved(page, j.query.offset, j.held, (j.top / ROW_H).to_u64())
+    let total = page.total
+    let top = std.num.clamp(j.top + j.shift.to_f32() * ROW_H, 0.0, max_top(total, 0.0))
+    let last = if total > WINDOW { total - WINDOW } else { 0 }
+    let offset = if top > max_top(total, TALL_VIEW) { last } else { missing_rows(page, j.query.offset, top, TALL_VIEW) ?? j.query.offset }
+    if offset != j.query.offset {
+        j.query.offset = offset
+        page = db.catalogue(j.query)?
+    }
+    j.page = .Some(move page)
+}
+
+priv fn Timeline.read(mut t: Timeline, db: obelisk.store.Db) needs { obelisk.store.Sqlite } fails { obelisk.store.DbError } {
+    if t.agent.is_empty() {
+        let detail = db.session_detail(t.session, if t.part { FIRST_MESSAGES.to_u64() } else { 0 })?
+        t.part = t.part && detail.session.is_some()
+        t.load(move detail.messages, move detail.summaries)
+    } else {
+        t.load(db.subagent_detail(t.agent)?, [])
+    }
+    t.fresh = true
+}
+
+priv fn Job.open_session(mut j: Job, db: obelisk.store.Db, whole: bool) needs { obelisk.store.Sqlite } fails { obelisk.store.DbError } {
+    let .Some(picked) = j.selected else { return }
+    let part = !whole && picked.message_count > FIRST_MESSAGES
+    if !j.trail.is_empty() && j.trail[0].session == picked.id {
+        j.trail.truncate(1)
+        if part || !j.trail[0].part { return }
+    } else {
+        j.trail = [Timeline { session: picked.id.clone(), name: or_text(picked.title, ""), open: std.Set.new() }]
+    }
+    j.trail[0].part = part
+    if !part { j.trail[0].seen = db.session_stamp(picked.id)? }
+    j.trail[0].read(db)?
+}
+
+priv fn Job.open_agent(mut j: Job, db: obelisk.store.Db, agent: str) needs { obelisk.store.Sqlite } fails { obelisk.store.DbError } {
+    let t = Timeline { agent: agent.clone(), name: "subagent", open: std.Set.new() }
+    if db.subagent(agent)? is .Some(a) {
+        t.name = filled(a.agent_type, "subagent")
+        t.note = joined([or_text(a.description, ""), spent_label(a.duration_ms, a.total_tokens)])
+    }
+    t.read(db)?
+    j.trail.push(move t)
+}
+
+priv fn Job.open_message(mut j: Job, db: obelisk.store.Db, uuid: str, at: str) needs { obelisk.store.Sqlite } fails { obelisk.store.DbError } {
+    j.open_session(db, true)?
+    let agent = db.agent_of_message(uuid)?
+    if !agent.is_empty() { j.open_agent(db, agent)? }
+    j.message = .Some((uuid.clone(), at.clone()))
+}
+
+priv fn Job.reach(mut j: Job, db: obelisk.store.Db) needs { obelisk.store.Sqlite } fails { obelisk.store.DbError } {
+    let .Some(goal) = std.mem.replace(mut j.goal, .None) else { return }
+    match goal {
+        .Picked => {
+            if j.selected is .Some(picked) && db.session(picked.id)? is .Some(now) { j.selected = .Some(move now) }
+            j.open_session(db, false)?
+        }
+        .Agent(agent) => { j.open_agent(db, agent)? }
+        .Hit { session, uuid, at } => {
+            j.selected = db.session(session)?
+            j.open_message(db, uuid, at)?
+        }
+        .Memory { session, uuid } => {
+            let found = db.session(session)?
+            if found is .None {
+                j.notice = "The session this memory came from is not in the index."
+                return
+            }
+            j.selected = move found
+            if uuid.is_empty() {
+                j.open_session(db, false)?
+            } else if db.message_time(uuid)? is .Some(at) {
+                j.open_message(db, uuid, at)?
+            } else {
+                j.notice = "The message this memory came from is not in the index. Showing its session."
+                j.open_session(db, false)?
+            }
+        }
+    }
+    j.reached = true
+}
+
+priv fn Job.read_trail_again(mut j: Job, db: obelisk.store.Db) needs { obelisk.store.Sqlite } fails { obelisk.store.DbError } {
+    if j.trail.is_empty() { return }
+    let id = j.trail[0].session.clone()
+    let found = db.session(id)?
+    if found is .None { return }
+    if j.again {
+        j.selected = move found
+        j.reached = true
+    }
+    let seen = db.session_stamp(id)?
+    if !j.want.reload && seen == j.trail[0].seen { return }
+    j.trail[0].seen = seen
+    j.trail[0].part = false
+    for i in 0..j.trail.len() { j.trail[i].read(db)? }
+}
+
+priv fn Job.fill(mut j: Job, db: obelisk.store.Db) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock } fails { obelisk.store.DbError } {
+    let want = j.want
+    if want.facets || j.again {
+        j.stats = .Some(db.stats(j.db_path)?)
+        j.projects = .Some(db.projects(j.query.source)?)
+    }
+    if want.list { j.query.offset = 0 }
+    if want.list || (want.rows && !j.again) { j.page = .Some(db.catalogue(j.query)?) } else if j.again { j.read_list_again(db)? }
+    if want.hits && (want.list || j.again) {
+        let from = clock_ms()
+        let q = obelisk.store.SearchQuery { text: j.query.text.clone(), source: j.query.source.clone(), project: j.query.project.clone(), limit: HIT_LIMIT }
+        j.hits = .Some(if q.text.trim_view().is_empty() { [] } else { db.search(q)? })
+        j.search_ms = clock_ms() - from
+    }
+    if want.goal { j.reach(db)? }
+    if want.trail || j.again { j.read_trail_again(db)? }
+    if want.memories || (j.again && j.tab is .Memories) { j.memories = .Some(db.search_memories(j.recall, true)?) }
+    if want.pragmas || (j.again && j.tab is .Settings) { j.config.pragmas = .Some(db.pragmas()?) }
+}
+
+pub linear struct LiveDb {
+    priv db: Option<obelisk.store.Db>,
+    priv path: str,
+    priv inode: u64,
+    priv held: bool = false,
+}
+
+pub fn LiveDb.empty() -> LiveDb { LiveDb { db: .None, path: "", inode: 0 } }
+
+pub fn LiveDb.close(move live: LiveDb) needs { obelisk.store.Sqlite } {
+    let LiveDb { db, path: _, inode: _, held: _ } = move live
+    if move db is .Some(conn) { conn.close() }
+}
+
+priv fn file_inode(path: str) -> u64 needs { std.sys.Fs } {
+    let read = try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)? }
+    if read is .Ok(st) { st.inode } else { 0 }
+}
+
+priv fn live_db_drop(mut live: LiveDb) needs { obelisk.store.Sqlite } {
+    let taken = std.mem.replace(mut live.db, .None)
+    if move taken is .Some(conn) { conn.close() }
+    live.inode = 0
+    live.held = false
+}
+
+priv fn live_db_inode(live: LiveDb) -> u64 { live.inode }
+
+priv fn live_db_is_open(live: LiveDb) -> bool { live.db.is_some() }
+
+priv fn live_db_prime(mut live: LiveDb, path: str) -> Result<(), obelisk.store.DbError> needs { obelisk.store.Sqlite, std.sys.Fs } {
+    let inode = file_inode(path)
+    if live.db.is_some() && live.path == path && inode != 0 && inode == live.inode { return .Ok(()) }
+    live_db_drop(mut live)
+    try {
+        let none = std.mem.replace(mut live.db, .Some(obelisk.store.Db.open(path)?))
+        if move none is .Some(old) { old.close() }
+        live.path = path.clone()
+        live.inode = file_inode(path)
+    }
+}
+
+priv fn LiveDb.hold(mut live: LiveDb, on: bool) needs { obelisk.store.Sqlite } {
+    if live.held == on { return }
+    live.held = on
+    if live.db is .Some(db) { let _ = try db.query("hold one state of the index", if on { "BEGIN" } else { "COMMIT" }, []) { _ => () } }
+}
+
+pub fn LiveDb.run(mut live: LiveDb, mut j: Job) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock } {
+    if j.want.marker && j.paths is .Some(paths) {
+        let made = try obelisk.store.write_marker(paths)
+        j.notice = if made is .Ok(path) { "Created $path." } else { "Obelisk could not create ${obelisk.store.metadata_never_index_path(paths)}." }
+    }
+    if j.want.files && j.paths is .Some(paths) { j.config.look(paths) }
+    if j.memory is .Some(m) { j.card = memory_rows(m) }
+    if j.want.refresh {
+        let stamp = obelisk.store.index_stamp(j.db_path)
+        j.again = j.want.reload || stamp != j.stamp
+        j.stamp = move stamp
+    }
+    if !j.reads() { return }
+    let from = clock_ms()
+    if !j.want.trail { live.hold(false) }
+    if j.want.refresh || live.db.is_none() || live.path != j.db_path {
+        if live_db_prime(mut live, j.db_path) is .Err(e) { j.failed = .Some(move e) }
+    }
+    live.hold(true)
+    if live.db is .Some(db) {
+        let done = try j.fill(db)
+        if move done is .Err(e) { j.failed = .Some(move e) }
+    }
+    if j.failed.is_some() {
+        live_db_drop(mut live)
+        j.trail = []
+        j.reached = false
+    }
+    live.hold(j.want.goal && !j.trail.is_empty() && j.trail[0].part)
+    j.ms = clock_ms() - from
+}
+
+fn work(
+    jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Job>, path: str,
+) needs { obelisk.store.Sqlite, std.os.KqueueSys, std.sys.Fs, std.sys.Clock, Appearance } {
+    let live = LiveDb.empty()
+    let watch = obelisk.store.IndexWatch.open(path)
+    while (try jobs.recv()) is .Ok(next) {
+        if next.want == (Want {}) { continue }
+        let job = move next
+        if job.want.refresh { let _ = watch.sync() }
+        job.changes = watch.fd()
+        live.run(mut job)
+        let _ = answers.try_send(move job)
+        wake_window()
+    }
+    watch.close()
+    live.close()
+}

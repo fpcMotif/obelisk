@@ -1,0 +1,162 @@
+namespace obelisk.app
+
+@derive(Eq)
+pub enum MemoryMsg {
+    Typed(str),
+    Search(u64),
+    Archived(bool),
+    Project(str),
+    Scroll { dy: f32, view: f32 },
+    Move { by: i64, view: f32 },
+    Pick(u64),
+    Source,
+    Reveal,
+}
+
+@derive(Eq, Show)
+pub struct Facet { pub name: str, pub count: u64 }
+
+pub struct MemoryList {
+    pub all: Vec<obelisk.store.Memory> = [],
+    pub shown: Vec<u64> = [],
+    pub text: str = "",
+    pub typed: u64 = 0,
+    pub archived: bool = false,
+    pub project: str = "",
+    pub top: f32 = 0.0,
+    pub picked: str = "",
+    pub place: u64 = 0,
+    pub sheet: Sheet = Sheet {},
+}
+
+pub fn memory_title(m: obelisk.store.Memory) -> str {
+    let line = first_line(or_text(m.summary, ""))
+    if line.is_empty() { line = first_line(m.body) }
+    let from = line.skip_bytes(0) { b => b == '#' || b == ' ' }
+    if from < line.len() { line[from..].clone() } else { m.id.clone() }
+}
+
+pub fn body_source_label(source: obelisk.store.BodySource) -> str {
+    match source {
+        .Column => "Saved in the index"
+        .File => "Markdown file"
+        .Summary => "Summary only"
+    }
+}
+
+priv fn push_field(mut out: Vec<Row>, base: Row, label: str, value: str) {
+    if !value.is_empty() { out.push(Row { lead: label.clone(), ..Row.make(base, .Field, value) }) }
+}
+
+pub fn memory_rows(m: obelisk.store.Memory) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let quiet = Row { kind: .Field, card: .Quiet }
+    out.push(Row.make(quiet, .Gap, ""))
+    out.push(Row.make(quiet, .Foot, ""))
+    push_field(mut out, quiet, "Updated", short_time(m.updated_at))
+    push_field(mut out, quiet, "Created", if m.created_at is .Some(t) { short_time(t) } else { "" })
+    if m.deleted_at is .Some(t) { push_field(mut out, quiet, "Archived", joined([short_time(t), or_text(m.deleted_reason, "")])) }
+    push_field(mut out, quiet, "Project", or_text(m.project, ""))
+    push_field(mut out, quiet, "Session", or_text(m.session_title, or_text(m.session_id, "")))
+    push_field(mut out, quiet, "Text from", body_source_label(m.body_source))
+    push_field(mut out, quiet, "File", or_text(m.path, ""))
+    push_field(mut out, quiet, "Id", m.id)
+    push_field(mut out, quiet, "Content hash", m.content_hash)
+    out.push(Row.make(quiet, .Foot, ""))
+    out.push(Row.make(quiet, .Gap, ""))
+    let body = Row { kind: .Para, item: 1, card: .Reply }
+    out.push(Row.make(body, .Foot, ""))
+    if m.body.trim().is_empty() { out.push(Row.make(body, .Note, "This memory has no text.")) } else { markdown_rows(m.body.trim(), body, mut out) }
+    out.push(Row.make(body, .Foot, ""))
+    out.push(Row.make(quiet, .Gap, ""))
+    out
+}
+
+pub fn MemoryList.at(l: MemoryList) -> Option<u64> { if l.shown.is_empty() { .None } else { .Some(l.place) } }
+
+fn MemoryList.picked_view(l: MemoryList) -> Option<view obelisk.store.Memory> {
+    let .Some(at) = l.at() else { return .None }
+    l.all.get_view(l.shown[at])
+}
+
+pub fn MemoryList.current(l: MemoryList) -> Option<obelisk.store.Memory> { if l.picked_view() is .Some(m) { .Some(m.to_owned()) } else { .None } }
+
+pub fn MemoryList.projects(l: MemoryList) -> Vec<Facet> {
+    let out: Vec<Facet> = []
+    for m in l.all {
+        let name = or_text(m.project, "")
+        if name.is_empty() || m.is_archived() != l.archived { continue }
+        let known = out.find_index { f => f.name == name }
+        if known is .Some(at) { out[at].count += 1 } else { out.push(Facet { name, count: 1 }) }
+    }
+    out.sort_by { a, b => if a.count != b.count { b.count.cmp(a.count) } else { std.text.cmp(a.name, b.name) } }
+    out
+}
+
+priv fn MemoryList.pick(mut l: MemoryList, at: u64) {
+    l.place = at
+    let id = if l.shown.get_view(at) is .Some(i) { l.all[i].id.clone() } else { "" }
+    if l.picked == id { return }
+    l.picked = move id
+    l.sheet.anchor = 0
+    l.sheet.within = 0.0
+}
+
+fn MemoryList.refilter(mut l: MemoryList) {
+    l.shown.clear()
+    let place: u64 = 0
+    for i in 0..l.all.len() {
+        let m = l.all[i]
+        if m.is_archived() != l.archived || !(l.project.is_empty() || m.project is .Some(name) && name == l.project) { continue }
+        if m.id == l.picked { place = l.shown.len() }
+        l.shown.push(i)
+    }
+    l.pick(place)
+}
+
+fn State.recall(mut s: State, move msg: MemoryMsg, mut cmds: ui.Cmds<Msg>) needs { ui.desktop.Host } {
+    match move msg {
+        .Typed(text) => {
+            s.memories.text = move text
+            s.memories.typed += 1
+            cmds.after(std.time.millis(TYPING_PAUSE_MS), Msg.Memory(.Search(s.memories.typed)))
+        }
+        .Search(n) => {
+            if n != s.memories.typed { return }
+            s.memories.top = 0.0
+            s.want.memories = true
+        }
+        .Archived(on) => {
+            s.memories.archived = on
+            s.memories.project = ""
+            s.memories.top = 0.0
+            s.memories.refilter()
+            s.want.card = true
+        }
+        .Project(name) => {
+            s.memories.project = move name
+            s.memories.top = 0.0
+            s.memories.refilter()
+            s.want.card = true
+        }
+        .Scroll { dy, view } => { s.memories.top = std.num.clamp(s.memories.top + dy, 0.0, max_top(s.memories.shown.len(), view)) }
+        .Move { by, view } => {
+            let .Some(at) = s.memories.at() else { return }
+            let next = std.num.clamp(at.to_i64() + by, 0, s.memories.shown.len().to_i64() - 1).to_u64()
+            s.memories.top = follow(s.memories.top, next, view)
+            s.memories.pick(next)
+            s.want.card = true
+        }
+        .Pick(at) => {
+            if at >= s.memories.shown.len() { return }
+            s.memories.pick(at)
+            s.want.card = true
+        }
+        .Source => {
+            let .Some(m) = s.memories.picked_view() else { return }
+            s.reach(.Memory { session: or_text(m.session_id, ""), uuid: or_text(m.message_start, "") })
+            s.to_sessions = true
+        }
+        .Reveal => { if s.memories.picked_view() is .Some(m) && m.path is .Some(path) { s.show_file(path) } }
+    }
+}

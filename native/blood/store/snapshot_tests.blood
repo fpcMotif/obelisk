@@ -1,0 +1,76 @@
+namespace obelisk.store
+
+const STATEMENT_STARTS: u32 = 1
+
+extern service Trace {
+    fn call_at_start(db: u64, events: u32, call: std.ffi.CFn<fn(u32, u64, u64, u64) -> i32>, writer: u64) -> i32 = "sqlite3_trace_v2";
+    @c_symbol("obelisk_commit_a_turn")
+    fn commit_a_turn() -> std.ffi.CFn<fn(u32, u64, u64, u64) -> i32>;
+}
+
+@c_fn("obelisk_commit_a_turn")
+pub fn commit_a_turn(event: u32, writer: u64, statement: u64, sql: u64) -> i32 needs { Sqlite } {
+    Sqlite.exec(writer, c"INSERT INTO turns DEFAULT VALUES", 0, 0, 0)
+}
+
+fn disturbed(change: str, read: (Db) -> () fails E) needs { std.sys.Host, Sqlite, Trace } fails { DbError, std.sys.IoError, std.Malformed, E } {
+    let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+    defer dir.close_quiet()
+    let db = seeded(dir, "CREATE TABLE turns(n INTEGER PRIMARY KEY); CREATE TRIGGER turn AFTER INSERT ON turns BEGIN $change; END;")?
+    defer db.close()
+    let writer = Db.open(dir.join("obelisk.sqlite")?)?
+    defer writer.close()
+    assert Sqlite.exec(writer.handle, c"PRAGMA query_only = OFF", 0, 0, 0) == SQLITE_OK
+    assert Trace.call_at_start(db.handle, STATEMENT_STARTS, Trace.commit_a_turn(), writer.handle) == SQLITE_OK
+    for _ in 0..4 { read(db)? }
+    let turns = writer.query("count turns", "SELECT COUNT(*) FROM turns", []) { r => r.int(0) }?
+    assert turns[0] >= 8
+}
+
+test "a list shows the sessions it counted while each statement finds them under new rowids" {
+    provide { std.sys.Host, Sqlite, Trace } {
+        disturbed("INSERT OR REPLACE INTO sessions(id, title) VALUES ('s1', 'Fix the Watcher'), ('s2', 'Watcher again')") { db =>
+            let page = db.catalogue(CatalogueQuery { text: "watcher" })?
+            assert page.total == 2
+            assert page.rows.len() == 2
+        }?
+    }
+}
+
+test "a search stays in its session while each statement finds the rowids at other sessions" {
+    provide { std.sys.Host, Sqlite, Trace } {
+        disturbed("UPDATE messages SET session_id = CASE session_id WHEN 's1' THEN 's3' WHEN 's3' THEN 's1' ELSE session_id END") { db =>
+            for id in ["s1", "s3"] {
+                let hits = db.search(SearchQuery { text: "alpha OR gamma", session_id: id.clone() })?
+                assert hits.map { h => h.session_id.clone() } == [id.clone()]
+            }
+        }?
+    }
+}
+
+test "the counts add up while each statement finds one more titled session" {
+    provide { std.sys.Host, Sqlite, Trace } {
+        disturbed("INSERT INTO sessions(id, title) VALUES ('late' || new.n, 'late')") { db =>
+            let stats = db.stats("absent")?
+            assert stats.titled_sessions > 3
+            assert stats.quiet_sessions == 2
+            assert stats.sources.fold(0u64) { sum, s => sum + s.sessions } == stats.total_sessions
+        }?
+    }
+}
+
+test "a statement that fails ends the snapshot" {
+    provide { std.sys.Host, Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let db = seeded(dir, "")?
+        defer db.close()
+        for turn in 1..4 {
+            let broken = try db.snapshot() { db.query("read a column", "SELECT missing FROM sessions", []) { r => r.int(0) }? }
+            assert broken.is_err()
+            assert ids(db.catalogue(CatalogueQuery { text: "\"alpha" })?) == ["s1"]
+            write_fixture(dir.join("obelisk.sqlite")?, "INSERT INTO sessions(id, title) VALUES ('late$turn', 'late')")?
+            assert db.stats("absent")?.titled_sessions == 3 + turn
+        }
+    }
+}

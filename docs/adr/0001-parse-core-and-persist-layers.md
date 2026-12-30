@@ -21,12 +21,12 @@ binding-agnostic and does not need a per-binding implementation.
 **Decision.** Split indexing along two orthogonal axes.
 
 - **Provider axis — a registry of pure adapters.** Each source (Claude Code,
-  Codex, Kimi Code, Pi, …) is a provider adapter implementing one complete
+  Codex, OMP, OpenCode, Pi, …) is a provider adapter implementing one complete
   boundary: serializable descriptor metadata, `watchRoots(root)`,
   `discover(context) → IndexUnit[]`,
   `parse(unit, cursor) → Iterable<Record>`,
-  and `raw(lookup)`. An `IndexUnit` is deliberately not a file abstraction: Kimi
-  uses one session directory containing state plus multiple agent wire logs. An
+  and `raw(lookup)`. An `IndexUnit` is deliberately not a file abstraction: a
+  Claude Code unit covers a main transcript together with its subagent transcripts. An
   adapter is *pure*: it emits normalized records and never touches a database.
   Discovery receives a read-only view of the provider's already-indexed session
   paths. A full-reparse adapter can therefore attach `retractSessionIds` to a
@@ -41,8 +41,7 @@ binding-agnostic and does not need a per-binding implementation.
   changes. `parse` exposes an iterator as its common interface and streams when
   the provider semantics permit it. An adapter may buffer one complete
   `IndexUnit` when correctness requires whole-unit semantics — for example,
-  Codex duplicate reconciliation, Kimi `context.undo` / `context.clear`
-  replay, or Pi tree projection. Each adapter maps its own resume/change
+  Codex duplicate reconciliation or Pi tree projection. Each adapter maps its own resume/change
   semantics onto an opaque cursor stored exactly in `index_state.cursor`;
   `mtime` and `lines_processed` remain compatibility/index-inspection columns.
   A provider-wide replay is a destructive snapshot boundary. Discovery reports
@@ -115,80 +114,32 @@ One narrow exception: the invocation-nonce freshness build may index
 incrementally under a fresh daemon heartbeat, arbitrated by the writer lease
 (see the 2026-08-11 amendment in ADR-0006).
 
-**Amendment (2026-09-01): Kimi session-manifest cursors.** A Kimi session
-directory remains one atomic `IndexUnit`: `state.json`, the main wire, and
-subagent wires jointly define one canonical timeline, and a genuinely changed
-unit may still require a complete replay for undo, clear, compaction, member
-removal, and cross-wire tool relationships. That snapshot policy does not
-justify reading every unchanged wire body during discovery. Passive-pull
-discovery must scale with member metadata, not total transcript bytes.
+**Amendment (2026-09-01): metadata-only discovery and cursor formats.** The cost
+of passive-pull discovery must scale with source metadata, not with total
+transcript bytes. Discovery decides that an unhinted unit is unchanged from
+identity and change metadata, and does not read or count transcript contents to
+do so. A replay that needs the complete unit is allowed only once the unit has
+changed.
 
-Kimi therefore separates three internal operations behind the unchanged
-provider interface: collect one normalized session-member snapshot, encode that
-snapshot as a cursor, and classify a stored cursor as current, upgradeable, or
-requiring replay. The snapshot contains the sorted relative member paths and
-their identity/change metadata (`dev`, `ino`, `size`, `mtime`, and `ctime`) for
-`state.json`, current agent wires, and the legacy root wire when applicable.
-Discovery hashes only this metadata; it never hashes or counts wire contents to
-decide that an unhinted session is unchanged. The cursor keeps the two numeric
-compatibility slots followed by a provider-owned format tag and digest, for
-example `maxMtime:0:kimi-manifest-v1:<digest>`. Path normalization, sort order,
-included fields, serialization, and digest algorithm are all part of that
-cursor-format version.
-
-The discovery snapshot travels in `IndexUnit.meta`. Parse takes a fresh snapshot
-before reading and another after projection; a member-set or metadata change at
-either boundary rejects the torn unit and leaves its prior cursor and canonical
-rows intact. A watcher hint continues to re-plan its session even when the
-stored cursor matches. An indexed session that loses a member, including its
-last wire, is a changed/tombstone unit rather than an unchanged session to skip.
-An enumeration/stat race is reported as incomplete or unstable inventory and is
-retried; it must not publish a cursor for a snapshot the adapter did not prove.
-
-Kimi deletion reconciliation is identity-based, not path-ordered. The
-namespaced native session id remains stable when Kimi moves a session directory
-between workspaces, so discovery first builds a provider-wide identity census
-and then routes work to the current directory. A missing old path never produces
-a tombstone while the same identity is live elsewhere; the current directory is
-replayed instead, updating canonical provenance atomically. Duplicate live
-directories for one identity make the census ambiguous and fail closed.
-
-`changedPaths` is an invalidation/routing hint, not evidence that a missing path
-was intentionally deleted. Discovery-known retractions are emitted through
-`IndexUnit.retractSessionIds` only after the complete identity census proves the
-identity absent. If the sessions root, a workspace, or a required member cannot
-be inventoried, Kimi may still replay source-local readable units, but it must
-withhold tombstones and moved-provenance replacement until a later complete
-census. This preserves the last-good canonical snapshot across unmounts,
-permission failures, and observation races.
+`changedPaths` is an invalidation and routing hint, not evidence that a missing
+path was deleted. A retraction needs a complete inventory that proves the
+identity absent. An incomplete inventory withholds it, which preserves the
+last-good snapshot across unmounts, permission failures and observation races.
 
 Cursor-format versions and canonical-transcript markers have different
-lifecycles. A legacy or unknown Kimi cursor never proves that a unit is
-unchanged, but it also does not throw: it fails closed to replay and is replaced
-atomically only after that unit succeeds. For a future manifest version, the
-adapter may compute both old and new fingerprints from one metadata snapshot;
-when the stored old fingerprint still matches, `parse` may yield no transcript
-records and return only the new cursor, giving a per-unit cursor-only migration.
-If the old format cannot validate the current snapshot, the unit replays once.
-Failed units retain their old cursor and retry independently.
+lifecycles. A legacy or unknown cursor never proves that a unit is unchanged,
+but it does not throw either: the unit replays once and its cursor is replaced
+only after that replay succeeds. `indexVersionMarker` is not bumped for a
+cursor-format change alone. It is the provider-wide repair boundary for changes
+that affect stored canonical rows (UUIDs, roles, visibility, projection
+semantics, or stale rows requiring retraction).
 
-`indexVersionMarker` is not bumped for a cursor-format change alone. It is the
-provider-wide repair boundary for changes that affect already-stored canonical
-rows (UUIDs, roles, visibility, projection semantics, or stale rows requiring
-retraction). Using it for manifest serialization would conflate control-state
-migration with transcript migration and force an unnecessary destructive
-provider replay. The former `maxMtime:totalLines` Kimi cursor violated this
-decision because computing it reread the complete wire corpus merely to return
-no changed units; issue #128 records the measured impact and migration context.
-
-Rejected alternatives are: directory mtime alone, which cannot prove nested
-member stability; content hashing or line counting during every discovery,
-which makes unchanged cost proportional to transcript bytes; and bumping the
-canonical marker merely to change cursor encoding. Metadata cannot detect a
-rewrite for which a platform exposes no changed path, identity, size, mtime, or
-ctime; watcher hints remain the live invalidation path, while reconciliation
-provides the strongest portable metadata check required by the provider cursor
-contract.
+Rejected alternatives are directory mtime alone, which cannot prove that nested
+members are stable; hashing or counting contents during every discovery, which
+makes unchanged cost proportional to transcript bytes; and bumping the canonical
+marker merely to change cursor encoding. Metadata cannot detect a rewrite for
+which a platform exposes no changed path, identity, size, mtime, or ctime;
+watcher hints remain the live invalidation path.
 
 ### OpenCode metadata discovery and dependent replay
 
@@ -202,7 +153,7 @@ universal message CDC protocol. See the pinned writer evidence and cost model in
 [the implementation plan](../opencode-adapter-incremental-plan.md).
 
 A source observation is not a completed transcript snapshot. Provider-private,
-recordless units (`sessionId: ''`, as already used by Hermes) persist the observed
+recordless units (`sessionId: ''`) persist the observed
 inventory/revision and pending session work without creating canonical sessions.
 The optional `IndexUnit.requiresCursors` prerequisite is checked in the existing
 per-unit destination transaction. OpenCode first writes pending work, then a
@@ -246,8 +197,7 @@ reports an unsupported, identified artifact separately from a failed inventory.
 It also explicitly retains affected canonical session identities. The shared
 index plan excludes declared replacements and retractions targeting retained identities;
 a diagnostic by itself is not a preservation instruction. Providers must close
-retention over their current and historical atomic ownership (DeepSeek root
-session trees), including members that moved between trees.
+retention over their current and historical atomic ownership, including members that moved between trees.
 
 Force publication combines the readable projection with these last-good
 canonical session closures. `snapshot.ts` stages and restores the same tables
@@ -268,9 +218,7 @@ returns null while replay is pending. A retained snapshot restores its checkpoin
 with replay required, never as newly indexed data. Successful persist replaces
 the state and clears the flag. Provider markers still record a scheduled replay,
 so healthy units converge independently while retained units remain pending.
-The DeepSeek v5 canonical marker schedules one repair replay of readable trees
-that older discovery could have published without a child. No transcript UUID,
-record shape, or adapter cursor encoding changes.
+No transcript UUID, record shape, or adapter cursor encoding changes.
 
 **Amendment (2026-10-20): connected publication transactions.** A provider may
 set `IndexUnit.atomicGroup` to connect multiple units whose ownership changes

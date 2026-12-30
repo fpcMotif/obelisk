@@ -112,7 +112,7 @@ final class CatalogueAndSearchTests: XCTestCase {
         defer { db.close() }
 
         let sources = try db.querySources()
-        XCTAssertEqual(sources, ["antigravity", "claude", "codex", "kimi", "pi"])
+        XCTAssertEqual(sources, ["antigravity", "claude", "codex", "omp", "pi"])
 
         let stats = try db.queryStats()
         XCTAssertEqual(stats.totalSessions, 8)

@@ -23,12 +23,10 @@ import {
   readPersistedProviderSettings,
 } from './provider-settings.ts';
 import type { ProviderRegistry } from './providers/registry.ts';
-import { openCopilotChronicleWithNodeSqlite } from './providers/copilot-node.ts';
 import { createQueryApi, createAttuneApi } from './query.ts';
 import type { SqliteDb } from './sqlite-types.ts';
 import { nodeSqliteTransactionAdapter } from './tx.ts';
 import { runRetryableWriteTransaction } from './write-coordinator.ts';
-import { openHermesStoreWithNodeSqlite } from './providers/hermes-node.ts';
 import { openOpencodeDatabaseWithNodeSqlite } from './providers/opencode-node.ts';
 
 export { buildIndex, DB_PATH };
@@ -78,8 +76,6 @@ function reportIndexIssues(build: unknown): void {
 function refreshQueryIndex(): { providerRegistry: ProviderRegistry; invocationWaitOptions?: InvocationWaitOptions } {
   const settings = readPersistedProviderSettings();
   const providerRegistry = createConfiguredBuiltinProviderRuntime(settings.settings, {
-    openCopilotChronicle: openCopilotChronicleWithNodeSqlite,
-    openHermesStore: openHermesStoreWithNodeSqlite,
     openOpencodeDatabase: openOpencodeDatabaseWithNodeSqlite,
   }).registry;
   if (!settings.ok) {

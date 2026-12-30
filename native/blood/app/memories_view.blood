@@ -1,0 +1,56 @@
+namespace obelisk.app
+
+priv fn memory_entry(m: obelisk.store.Memory) -> Entry {
+    Entry {
+        title: memory_title(m), when: m.updated_at.clone(), project: ui.tokens.fit(or_text(m.project, "unscoped"), 24, .Right)
+        tail: body_source_label(m.body_source), warn: m.body_source == .Summary
+    }
+}
+
+pub fn draw_memory_list(mut v: ui.View<Msg>, s: State) {
+    let k: view Look = s.look
+    let l: view MemoryList = s.memories
+    let choice: Vec<Tag> = [
+        Tag { label: "Active ${s.stats.active_memories}", on: !l.archived, msg: .Memory(.Archived(false)) }
+        Tag { label: "Archived ${s.stats.archived_memories}", on: l.archived, msg: .Memory(.Archived(true)) }
+    ]
+    let facets = l.projects()
+    facets.truncate(TOP_PROJECTS)
+    let projects: Vec<Tag> = [Tag { label: "All projects", on: l.project.is_empty(), msg: .Memory(.Project("")) }]
+    for f in facets { projects.push(Tag { label: "${f.name} ${f.count}", on: l.project == f.name, msg: .Memory(.Project(f.name.clone())) }) }
+    let head_h = SEARCH_H
+    v.col("head", ui.Box { gap: GAP, pad: ui.Insets { left: PAD, right: PAD, bottom: GAP } }) { mut v =>
+        v.field("recall", "Search memories", l.text, field_spec(mut v, k, l.text)) { move text => Msg.Memory(.Typed(move text)) }
+        draw_choice(mut v, k, choice, l.shown.len())
+        if !facets.is_empty() { head_h += draw_tags(mut v, k, "projects", projects) }
+    }
+    hero.separator(mut v, "rule", .Horizontal, k.theme)
+    let view = std.num.max(v.height() - TABS_H - head_h - 1.0, ROW_H)
+    let layout = ui.Box { h: .Fixed { pt: view } }
+    if l.shown.is_empty() {
+        let filtered = !l.text.trim().is_empty() || !l.project.is_empty()
+        let why = if filtered { "No memories match." } else if l.archived { "No archived memories." } else { "No memories saved yet." }
+        draw_none(mut v, k, layout.h, .Bookmark, why)
+        return
+    }
+    draw_rows(mut v, "memories", layout, list_at(l.top, l.shown.len(), view), { dy => Msg.Memory(.Scroll { dy, view }) }) { mut v, ix =>
+        let m = l.all[l.shown[ix]]
+        draw_entry(mut v, s, ix, m.id == l.picked, memory_entry(m), .Memory(.Pick(ix)))
+    }
+    v.key(.Down, ui.Mods {}, Msg.Memory(.Move { by: 1, view }))
+    v.key(.Up, ui.Mods {}, Msg.Memory(.Move { by: -1, view }))
+}
+
+pub fn draw_memory(mut v: ui.View<Msg>, s: State) {
+    let k: view Look = s.look
+    let .Some(m) = s.memories.current() else {
+        draw_none(mut v, k, .Fill, .Bookmark, "Select a memory")
+        return
+    }
+    let badge = if m.is_archived() { ("Archived", hero.core.Color.Default) } else { ("Active", hero.core.Color.Success) }
+    let actions: Vec<Action> = []
+    if !or_text(m.session_id, "").is_empty() { actions.push(Action { key: "source", label: "Open session", icon: .MessageSquare, msg: .Memory(.Source) }) }
+    if !or_text(m.path, "").is_empty() { actions.push(Action { key: "reveal", label: "Show in Finder", icon: .Folder, msg: .Memory(.Reveal) }) }
+    draw_top(mut v, s, memory_title(m), badge, [or_text(m.project, ""), "updated ${short_time(m.updated_at)}"], actions)
+    draw_sheet(mut v, k, s.memories.sheet, .None)
+}

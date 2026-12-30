@@ -1010,7 +1010,7 @@ test('parses real captured OpenCode V1 and V2 store rows from fixtures', () => {
   }
 });
 
-test('census and parse fallback to V1 when V2 session disappears (V2消失V1仍存要回退)', () => {
+test('census and parse fallback to V1 when V2 session disappears', () => {
   const home = makeTempDir('opencode-fallback-v1-');
   const dir = join(home, 'data');
   mkdirSync(dir, { recursive: true });

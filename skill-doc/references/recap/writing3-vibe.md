@@ -11,9 +11,9 @@ correction audit, behavior label, diagnosis, or complaint ledger.
   "type": "vibe",
   "title": "A short character study.",
   "voice_lines": [
-    { "label": "catchphrase", "text": "这太丑了", "count": 4 },
-    { "label": "highest praise", "text": "可以" },
-    { "label": "late night", "text": "你在干什么", "time": "02:47 AM" }
+    { "label": "catchphrase", "text": "this is ugly", "count": 4 },
+    { "label": "highest praise", "text": "fine" },
+    { "label": "late night", "text": "what are you doing", "time": "02:47 AM" }
   ],
   "meter": {
     "label": "patience",
@@ -21,13 +21,13 @@ correction audit, behavior label, diagnosis, or complaint ledger.
     "caption": "saint"
   },
   "quote": {
-    "text": "若无必要，勿增实体。",
+    "text": "Do not multiply entities beyond necessity.",
     "caption": "your most philosophical moment"
   }
 }
 ```
 
-The humor comes from exact small lines. `可以` is funnier and truer than
+The humor comes from exact small lines. `fine` is funnier and truer than
 "approval signal".
 
 ## JSON Shape

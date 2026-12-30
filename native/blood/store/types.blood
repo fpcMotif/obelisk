@@ -1,0 +1,316 @@
+namespace obelisk.store
+
+@derive(Eq, Show)
+pub enum SourceFilter { All, DefaultClaude, Only(str) }
+
+@derive(Eq, Show, Default, std.Json)
+pub struct Session {
+    pub id: str,
+    pub title: Option<str>,
+    pub project: Option<str>,
+    pub project_path: Option<str>,
+    pub started_at: Option<str>,
+    pub ended_at: Option<str>,
+    pub git_branch: Option<str>,
+    pub version: Option<str>,
+    pub message_count: i64,
+    pub jsonl_path: Option<str>,
+    pub source: str,
+}
+
+pub struct CatalogueQuery {
+    pub source: SourceFilter = .All,
+    pub project: str = "",
+    pub quiet: bool = false,
+    pub text: str = "",
+    pub descending: bool = true,
+    pub limit: u64 = 100,
+    pub offset: u64 = 0,
+}
+
+@derive(Eq, Show, Default, std.Json)
+pub struct CataloguePage {
+    pub total: u64,
+    pub rows: Vec<Session>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ProjectFacet {
+    pub project: str,
+    pub project_path: Option<str>,
+    pub sessions: u64,
+    pub last_active: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SourceStat {
+    pub source: str,
+    pub sessions: u64,
+    pub last_indexed: Option<str>,
+}
+
+@derive(Eq, Show, Default, std.Json)
+pub struct ToolResult {
+    pub tool_use_id: str,
+    pub message_uuid: str,
+    pub session_id: str,
+    pub content: str,
+    pub file_path: Option<str>,
+    pub is_error: bool,
+}
+
+@derive(Eq, Show, Default, std.Json)
+pub struct Subagent {
+    pub agent_id: str,
+    @std.Json(rename: "parent_tool_use_id") pub parent_call_id: str,
+    pub agent_type: Option<str>,
+    pub description: Option<str>,
+    pub duration_ms: Option<i64>,
+    pub total_tokens: Option<i64>,
+}
+
+@derive(Eq, Show, Default, std.Json)
+pub struct WorkflowAgent {
+    pub agent_id: str,
+    pub phase: Option<str>,
+    pub label: Option<str>,
+    pub state: Option<str>,
+    pub tokens: Option<i64>,
+    pub duration_ms: Option<i64>,
+}
+
+@derive(Eq, Show, Default, std.Json)
+pub struct Workflow {
+    pub run_id: str,
+    @std.Json(rename: "parent_tool_use_id") pub parent_call_id: Option<str>,
+    @std.Json(rename: "workflow_name") pub name: Option<str>,
+    pub status: Option<str>,
+    pub duration_ms: Option<i64>,
+    pub total_tokens: Option<i64>,
+    pub agent_count: i64,
+    pub agents: Vec<WorkflowAgent>,
+}
+
+@derive(Eq, Show, Default)
+pub struct ToolCall {
+    pub id: str,
+    pub message_uuid: str,
+    pub name: str,
+    pub is_skill: bool,
+    pub input_json: str,
+    pub result: Option<ToolResult>,
+    pub subagent: Option<Subagent>,
+    pub workflow: Option<Workflow>,
+}
+
+@derive(Eq, Show, Default)
+pub struct Message {
+    pub uuid: str,
+    pub kind: str,
+    pub timestamp: Option<str>,
+    pub text: Option<str>,
+    pub content_type: str,
+    pub parent_uuid: Option<str>,
+    pub is_meta: bool,
+    pub session_id: str,
+    pub cwd: Option<str>,
+    pub model: Option<str>,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub turn_duration_ms: Option<i64>,
+    pub tool_calls: Vec<ToolCall>,
+    pub thinking: Option<str>,
+    pub skill_md: Option<str>,
+}
+
+@derive(Eq, Show, Default, std.Json)
+pub struct Summary {
+    pub id: str,
+    pub session_id: str,
+    pub timestamp: Option<str>,
+    pub source: str,
+    pub content: str,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+}
+
+@derive(Eq, Show, Default)
+pub struct SessionDetail {
+    pub session: Option<Session>,
+    pub messages: Vec<Message>,
+    pub workflows: Vec<Workflow>,
+    pub summaries: Vec<Summary>,
+}
+
+pub struct SearchQuery {
+    pub text: str = "",
+    pub source: SourceFilter = .All,
+    pub project: str = "",
+    pub session_id: str = "",
+    pub include_meta: bool = false,
+    pub fallback_or: bool = true,
+    pub snippet_tokens: i64 = 24,
+    pub limit: u64 = 50,
+}
+
+@derive(Eq, Show)
+pub struct SearchHit {
+    pub uuid: str,
+    pub session_id: str,
+    pub snippet: str,
+    pub text_length: u64,
+    pub role: Option<str>,
+    pub content_type: Option<str>,
+    pub is_meta: bool,
+    pub timestamp: Option<str>,
+    pub model: Option<str>,
+    pub cwd: Option<str>,
+    pub source: str,
+    pub session_title: Option<str>,
+    pub session_project: Option<str>,
+    pub session_started_at: Option<str>,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum BodySource { Column, File, Summary }
+
+@derive(Eq, Show, std.Json)
+pub struct Memory {
+    pub id: str,
+    pub session_id: Option<str>,
+    pub session_title: Option<str>,
+    pub project: Option<str>,
+    pub message_start: Option<str>,
+    pub message_end: Option<str>,
+    pub path: Option<str>,
+    pub anchors: Option<str>,
+    pub summary: Option<str>,
+    pub body: str,
+    pub body_source: BodySource,
+    pub content_hash: str,
+    pub created_at: Option<str>,
+    pub updated_at: str,
+    pub deleted_at: Option<str>,
+    pub deleted_reason: Option<str>,
+}
+
+pub struct CliSearchQuery {
+    pub text: str = "",
+    pub limit: u64 = 20,
+    pub session_id: str = "",
+    pub project: str = "",
+    pub project_path: str = "",
+    pub after: str = "",
+    pub before: str = "",
+    pub cwd: str = "",
+    pub source: str = "",
+    pub include_meta: bool = false,
+    pub include_inactive: bool = false,
+    pub context_limit: u64 = 6,
+    pub snippet_tokens: Option<i64> = .None,
+    pub fallback_or: bool = false,
+    pub nonce: str = "",
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ContextMsg {
+    pub uuid: str,
+    pub text: Option<str>,
+    pub content_type: Option<str>,
+    pub is_meta: i64,
+    pub role: Option<str>,
+    pub timestamp: Option<str>,
+    pub model: Option<str>,
+    pub visibility: str,
+    pub source: str,
+}
+
+@derive(Show)
+pub struct CliSearchHit {
+    pub uuid: str,
+    pub session_id: str,
+    pub text: Option<str>,
+    pub text_length: Option<i64>,
+    pub is_snippet: bool,
+    pub content_type: Option<str>,
+    pub is_meta: i64,
+    pub role: Option<str>,
+    pub timestamp: Option<str>,
+    pub model: Option<str>,
+    pub cwd: Option<str>,
+    pub visibility: str,
+    pub source: str,
+    pub s_id: Option<str>,
+    pub s_title: Option<str>,
+    pub s_project: Option<str>,
+    pub s_started_at: Option<str>,
+    pub s_source: str,
+    pub is_invoking: bool,
+    pub rank: f64,
+    pub context: Vec<ContextMsg>,
+}
+
+@derive(Copy, Eq, Show, Default, std.Json)
+pub struct JsonlScanStats {
+    pub bytes: u64,
+    pub lines: u64,
+    pub user_records: u64,
+    pub assistant_records: u64,
+    pub tool_records: u64,
+}
+
+@derive(Copy, Eq, Show, Default)
+pub struct MemoryFootprint {
+    pub rss_bytes: u64,
+    pub footprint_bytes: u64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DiagnosticsInfo {
+    pub db_exists: bool,
+    pub db_bytes: u64,
+    pub wal_bytes: u64,
+    pub page_size_bytes: i64,
+    pub metadata_never_index_path: str,
+    pub metadata_never_index_present: bool,
+    pub paths: Paths,
+    pub pragmas: Pragmas,
+    pub stats: Stats,
+}
+
+@derive(Eq, Show)
+pub enum SqlCell {
+    Null,
+    Int(i64),
+    Float(f64),
+    Text(str),
+}
+
+@derive(Eq, Show)
+pub struct SqlTableResult {
+    pub columns: Vec<str>,
+    pub rows: Vec<Vec<SqlCell>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Pragmas {
+    pub read_only: bool,
+    pub journal_mode: str,
+    pub busy_timeout_ms: i64,
+    pub cache_size: i64,
+    pub temp_store: i64,
+    pub mmap_size: i64,
+}
+
+@derive(Eq, Show, Default, std.Json)
+pub struct Stats {
+    pub total_sessions: u64,
+    pub titled_sessions: u64,
+    pub quiet_sessions: u64,
+    pub active_memories: u64,
+    pub archived_memories: u64,
+    pub db_bytes: u64,
+    pub wal_bytes: u64,
+    pub sources: Vec<SourceStat>,
+}

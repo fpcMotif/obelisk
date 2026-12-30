@@ -1,7 +1,8 @@
 # Obelisk Skill
 
 Explicit memory infrastructure for coding agents — a queryable SQLite evidence
-layer over local Claude Code, Codex, Kimi Code, and Pi session history.
+layer over local Antigravity, Claude Code, Codex, OMP, OpenCode, and Pi session
+history.
 
 ## Install with your agent (recommended)
 

@@ -1,0 +1,108 @@
+namespace obelisk.store
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Layout { Custom, Legacy, Xdg }
+
+@derive(Copy, Eq, Show)
+pub enum PathError { MissingHome, RelativeHome }
+
+@derive(Eq, Show, std.Json)
+pub struct Paths {
+    pub layout: Layout,
+    pub config_dir: str,
+    pub data_dir: str,
+    pub settings_path: str,
+    pub db_path: str,
+    pub writer_lock_path: str,
+    pub recap_dir: str,
+    pub legacy_dir: str,
+    pub legacy_db_path: str,
+}
+
+pub struct PathEnv {
+    pub obelisk_home: str = "",
+    pub use_xdg: bool = false,
+    pub xdg_config_home: str = "",
+    pub xdg_data_home: str = "",
+}
+
+const LEGACY_URL: str = "https://github.com/tommy0103/obelisk#advanced-configuration"
+
+pub fn PathError.message(e: PathError) -> str {
+    match e {
+        .MissingHome => "Obelisk could not resolve its data folder: HOME is not set"
+        .RelativeHome => "OBELISK_HOME must be an absolute path or begin with ~"
+    }
+}
+
+priv fn expand_home(raw: str, home: str) -> Option<str> {
+    if raw.trim().is_empty() { return .None }
+    if raw != "~" && !raw.starts_with("~/") && !raw.starts_with("~\\") { return .Some(raw.clone()) }
+    let rest = raw[1..].skip_bytes(0) { b => b == '/' || b == '\\' }
+    let child = raw[1 + rest..].clone()
+    .Some(std.path.join(home, child))
+}
+
+priv fn xdg_base(raw: str, home: str, fallback: str) -> str {
+    if raw.starts_with("/") { std.path.normalize(raw) } else { std.path.join(home, fallback) }
+}
+
+priv fn paths_in(layout: Layout, config_dir: str, data_dir: str, home: str) -> Paths {
+    Paths {
+        layout,
+        config_dir: config_dir.clone(),
+        data_dir: data_dir.clone(),
+        settings_path: std.path.join(config_dir, "settings.json"),
+        db_path: std.path.join(data_dir, "obelisk.sqlite"),
+        writer_lock_path: std.path.join(data_dir, "writer.lock.sqlite"),
+        recap_dir: std.path.join(data_dir, "recap"),
+        legacy_dir: std.path.join(home, ".obelisk"),
+        legacy_db_path: std.path.join(home, ".claude/obelisk.sqlite"),
+    }
+}
+
+pub fn resolve_paths(home_dir: str, env: PathEnv, legacy_exists: bool) -> Paths fails { PathError } {
+    let home = std.path.normalize(home_dir)
+    if expand_home(env.obelisk_home, home) is .Some(custom) {
+        if !custom.starts_with("/") { fail .RelativeHome }
+        let dir = std.path.normalize(custom)
+        return paths_in(.Custom, dir, dir, home)
+    }
+    if env.use_xdg && !legacy_exists {
+        let config = std.path.join(xdg_base(env.xdg_config_home, home, ".config"), "obelisk")
+        let data = std.path.join(xdg_base(env.xdg_data_home, home, ".local/share"), "obelisk")
+        return paths_in(.Xdg, config, data, home)
+    }
+    let legacy = std.path.join(home, ".obelisk")
+    paths_in(.Legacy, legacy, legacy, home)
+}
+
+pub fn default_paths() -> Paths needs { std.sys.Env, std.sys.Fs } fails { PathError } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.trim().is_empty() { fail .MissingHome }
+    let env = PathEnv {
+        obelisk_home: std.sys.Env.var("OBELISK_HOME") ?? "",
+        use_xdg: (std.sys.Env.var("OBELISK_USE_XDG") ?? "") == "1",
+        xdg_config_home: std.sys.Env.var("XDG_CONFIG_HOME") ?? "",
+        xdg_data_home: std.sys.Env.var("XDG_DATA_HOME") ?? "",
+    }
+    let legacy = std.sys.Fs.exists(std.path.join(home, ".obelisk")) ?? false
+    resolve_paths(home, env, legacy)?
+}
+
+pub fn Paths.legacy_warning(p: Paths) -> Option<str> needs { std.sys.Fs } {
+    if p.layout == .Legacy || p.legacy_db_path == p.db_path { return .None }
+    let there = std.sys.Fs.exists(p.legacy_db_path) ?? false
+    if !there { return .None }
+    .Some("Obelisk legacy database at ${p.legacy_db_path} was not copied to the selected layout. Move it manually if needed; see $LEGACY_URL")
+}
+
+pub fn explicit_paths(raw_db: str) -> Paths needs { std.sys.Env } {
+    let given = std.sys.Env.var("HOME") ?? ""
+    let home = if given.trim().is_empty() { "/" } else { std.path.normalize(given) }
+    let full = if raw_db == "~" { home.clone() } else if raw_db.starts_with("~/") { std.path.join(home, raw_db[2..].clone()) } else { raw_db.clone() }
+    let db_path = std.path.normalize(full)
+    let dir = std.path.parent(db_path) ?? "."
+    Paths { db_path, ..paths_in(.Custom, dir, dir, home) }
+}

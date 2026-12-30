@@ -113,7 +113,7 @@ for (const [identity, inode, expectedPlan, verifiedPrefix] of [
     const { parse: parseWithIdentity } = await import(`../packages/core/src/providers/codex.ts?append-${identity}`);
     const path = writeFixture([
       { type: 'session_meta', timestamp: '2026-06-10T10:00:00Z', payload: META },
-      { type: 'event_msg', timestamp: '2026-06-10T10:00:01Z', payload: { type: 'user_message', message: '中文 😀 before offset' } },
+      { type: 'event_msg', timestamp: '2026-06-10T10:00:01Z', payload: { type: 'user_message', message: 'café 😀 before offset' } },
     ]);
     const first = drain(parseWithIdentity({ key: path, sessionId: '' }, null));
     const state = cursorState(first.ret);
@@ -222,7 +222,7 @@ test('codex strict read mode disables cooperative append', () => {
 test('codex parse() resumes a verified append without replaying old records', () => {
   const path = writeFixture([
     { type: 'session_meta', timestamp: '2026-06-10T10:00:00Z', payload: META },
-    { type: 'event_msg', timestamp: '2026-06-10T10:00:01Z', payload: { type: 'user_message', message: '旧问题' } },
+    { type: 'event_msg', timestamp: '2026-06-10T10:00:01Z', payload: { type: 'user_message', message: 'old question' } },
     { type: 'event_msg', timestamp: '2026-06-10T10:00:02Z', payload: { type: 'agent_message', message: 'old answer' } },
     { type: 'response_item', timestamp: '2026-06-10T10:00:03Z', payload: { type: 'function_call', call_id: 'call_boundary', name: 'shell', arguments: '{}' } },
   ]);
@@ -231,7 +231,7 @@ test('codex parse() resumes a verified append without replaying old records', ()
     JSON.stringify({ type: 'response_item', timestamp: '2026-06-10T10:00:04Z', payload: { type: 'function_call_output', call_id: 'call_boundary', output: 'ok' } }),
     JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 7, output_tokens: 3 } } } }),
     JSON.stringify({ type: 'event_msg', timestamp: '2026-06-10T10:00:05Z', payload: { type: 'task_complete', duration_ms: 25 } }),
-    JSON.stringify({ type: 'event_msg', timestamp: '2026-06-10T10:00:06Z', payload: { type: 'user_message', message: '新增问题' } }),
+    JSON.stringify({ type: 'event_msg', timestamp: '2026-06-10T10:00:06Z', payload: { type: 'user_message', message: 'added question' } }),
     '',
   ].join('\n'));
 
@@ -241,7 +241,7 @@ test('codex parse() resumes a verified append without replaying old records', ()
   const duration = second.values.find(record => record.kind === 'message-turn-duration');
   const session = second.values.find(record => record.kind === 'session');
 
-  assert.deepEqual(messages.map(message => message.text), ['old answer', '新增问题']);
+  assert.deepEqual(messages.map(message => message.text), ['old answer', 'added question']);
   assert.deepEqual(
     { input: messages[0].input_tokens, output: messages[0].output_tokens },
     { input: 7, output: 3 },

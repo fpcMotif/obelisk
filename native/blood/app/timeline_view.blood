@@ -1,0 +1,203 @@
+namespace obelisk.app
+
+const MARGIN: f32 = 16.0
+const INDENT: f32 = 14.0
+const WELL: f32 = 8.0
+const FIELD_LABEL_W: f32 = 120.0
+const LINK_PAD: f32 = 12.0
+
+@derive(Copy, Eq)
+enum Zone { Outside, Card, Well }
+
+struct Shape { h: f32 = 0.0, pad: f32 = 6.0, style: ui.Style = ui.Style {} }
+
+fn mono(size: f32, color: ui.Color) -> ui.Style { type_style(size, ui.FACE_MONO, color) }
+
+fn action(mut v: ui.View<Msg>, k: Look, key: str, label: str, icon: hero.theme.IconName, icon_only: bool, msg: Msg) {
+    hero.button(mut v, key, label, k.buttons, hero.Button { variant: .Tertiary, size: .Sm, radius: .Lg, icon: .Some(icon), icon_only }, msg.clone())
+}
+
+fn link(mut v: ui.View<Msg>, k: Look, key: str, label: str, msg: Msg) {
+    let spec = hero.Button { variant: .Ghost, size: .Sm, radius: .Lg }
+    hero.button_with_target(mut v, key, label, k.links, spec, msg.clone()) { mut v => draw_ring(mut v, v.scope_id().child("action")) }
+}
+
+priv fn zone_of(t: Sheet, ix: i64) -> Zone {
+    if ix < 0 || ix >= t.rows.len().to_i64() { return .Outside }
+    let r: view Row = t.rows[ix.to_u64()]
+    if r.kind is .Gap { .Outside } else if r.inset || r.kind is .Code | .Lang { .Well } else { .Card }
+}
+
+priv fn shape_of(k: Look, r: Row) -> Shape {
+    let ink = match r.tone { .Plain => k.ink, .Muted => k.muted, .Add => k.good, .Del | .Error => k.bad }
+    match r.kind {
+        .Gap => Shape { h: 12.0 }, .Foot => Shape { h: 8.0 }, .Rule => Shape { h: 13.0 }
+        .Head => Shape { h: 34.0 }, .Toggle | .Step => Shape { h: if r.agent.is_empty() { 30.0 } else { 32.0 } }
+        .Heading(level) => Shape { style: type_style(if level == 1 { 16.0 } else if level == 2 { 14.5 } else { 13.0 }, ui.FACE_SEMIBOLD, ink) }
+        .Quote => Shape { style: type_style(12.5, 0, k.muted) }
+        .Bullet => Shape { style: type_style(12.5, 0, ink), pad: 3.0 }
+        .Lang => Shape { style: mono(10.5, k.faint), pad: 4.0 }
+        .Code => Shape { style: mono(11.5, ink) }
+        .Line => Shape { style: mono(11.5, ink), pad: 1.75 }
+        .Field => Shape { style: mono(11.5, ink), pad: 3.75 }
+        .Label => Shape { style: type_style(10.5, ui.FACE_SEMIBOLD, k.muted) }
+        .Note => Shape { style: type_style(11.5, 0, k.faint) }
+        .More => Shape { style: type_style(11.5, ui.FACE_MEDIUM, k.label) }
+        _ => Shape { style: type_style(12.5, 0, ink) }
+    }
+}
+
+priv fn rounded(color: ui.Color, over: ui.Color, radius: f32, top: bool, bottom: bool) -> ui.Style {
+    let above = if top { radius } else { 0.0 }
+    let below = if bottom { radius } else { 0.0 }
+    ui.Style { bg: .Some(color), hover_bg: .Some(over), radii: .Some(ui.CornerRadii { tl: above, tr: above, br: below, bl: below }) }
+}
+
+priv fn draw_straight_end(mut v: ui.View<Msg>, color: ui.Color, width: f32, top: bool, bottom: bool) {
+    if top == bottom { return }
+    let end = ui.PaintRect { at: ui.Rect.new(0.0, 0.0, width, 1.0), fill: color, pin_y: if top { .End } else { .Start } }
+    let _ = v.paint_rect(end)
+}
+
+priv fn draw_bar(mut v: ui.View<Msg>, k: Look, r: Row, ix: u64) {
+    if r.kind is .Toggle {
+        let tint = if r.tone == .Error { k.theme.soft_foreground(.Danger) } else { k.theme.muted }
+        v.describe(if r.open { ui.EXPANDED } else { 0 }, "")
+        hero.hero_icon(mut v, "arrow", if r.open { .ChevronDown } else { .ChevronRight }, 12.0, tint, "")
+    }
+    let lead = ui.tokens.fit(r.lead, 28, .Right)
+    let note = ui.tokens.fit(r.note, 60, .Right)
+    let taken = 6.5 * lead.str_width().to_f32() + 5.0 * note.str_width().to_f32() + if r.agent.is_empty() { 90.0 } else { 200.0 }
+    let text = ui.tokens.fit(r.text.replace("\n", " "), std.num.max((pane_width(mut v) - taken) / 5.0, 7.0).to_u64(), .Right)
+    if !lead.is_empty() { words(mut v, "lead", lead, 12.0, ui.FACE_SEMIBOLD, if r.card == .Prompt { k.label } else { k.ink }) }
+    v.text_box("text", text, .Hug, .Fixed { pt: 14.4 }, v.style(type_style(12.0, 0, if r.kind is .Step { k.ink } else { k.muted })))
+    v.space()
+    if !note.is_empty() { words(mut v, "note", note, 10.5, 0, if r.tone == .Error { k.bad } else { k.faint }) }
+    if !r.agent.is_empty() { v.row("open", ui.Box { w: .Hug, min_w: 109.0 }) { mut v => link(mut v, k, "agent", "Open subagent", Msg.Agent(ix)) } }
+}
+
+priv fn draw_text(mut v: ui.View<Msg>, k: Look, r: Row, style: ui.Style) {
+    if r.kind is .Quote { v.rect("bar", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: v.style(surface(k.faint)) }) }
+    if r.kind is .Field {
+        v.text_box("lead", r.lead, .Fixed { pt: FIELD_LABEL_W }, .Hug, v.style(type_style(11.5, 0, k.muted)))
+    } else if !r.lead.is_empty() {
+        v.text("lead", r.lead, v.style(ui.Style { color: .Some(k.faint), ..style }))
+    }
+    v.text_box("text", if r.text.is_empty() { " " } else { r.text }, .Fill, .Hug, v.style(style))
+    let failed = r.note.starts_with("error") || r.note.starts_with("failed")
+    if !r.note.is_empty() { words(mut v, "note", r.note, 10.5, 0, if failed { k.bad } else { k.faint }) }
+}
+
+priv fn draw_content(mut v: ui.View<Msg>, k: Look, r: Row, style: ui.Style, ix: u64) {
+    if !r.key.is_empty() { v.on_click(Msg.Toggle(ix)) }
+    match r.kind {
+        .Rule => { hero.separator(mut v, "line", .Horizontal, k.theme) }
+        .Head | .Toggle | .Step => { draw_bar(mut v, k, r, ix) }
+        _ => { draw_text(mut v, k, r, style) }
+    }
+}
+
+priv fn draw_foot(mut v: ui.View<Msg>, color: ui.Color, first: bool) {
+    v.row("cut", ui.Box { h: .Fill, align: if first { .Start } else { .End }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.rect("round", ui.Box { h: .Fixed { pt: 20.0 }, style: v.style(ui.Style { radius: 10.0, ..surface(color) }) })
+    }
+}
+
+priv fn draw_sheet_row(mut v: ui.View<Msg>, k: Look, t: Sheet, mark: Option<u64>, ix: u64, width: f32) {
+    let r: view Row = t.rows[ix]
+    let (before, zone, after) = (zone_of(t, ix.to_i64() - 1), zone_of(t, ix.to_i64()), zone_of(t, ix.to_i64() + 1))
+    let shape = shape_of(k, r)
+    let bar = shape.h > 0.0
+    let h: ui.Sizing = if bar { .Fixed { pt: shape.h } } else { .Hug }
+    let top = if bar { 0.0 } else if before == zone { shape.pad } else { 11.0 }
+    let bottom = if bar { 0.0 } else if after == zone { shape.pad } else { 11.0 }
+    let right = if r.agent.is_empty() { INDENT } else { INDENT - LINK_PAD }
+    let line = ui.Box { h, gap: 8.0, align: if bar { .Center } else { .Start }, pad: ui.Insets { left: INDENT, right, top, bottom } }
+    let color = match r.card { .Prompt => k.prompt, .Reply => k.card, .Quiet => k.panel }
+    let card = rounded(color, color, 10.0, before == .Outside, after == .Outside)
+    let pad = ui.Insets { left: WELL, right: WELL, bottom: if after == .Outside { WELL } else { 0.0 } }
+    let well = zone == .Well
+    let ground = if !well { color } else { match r.tone { .Add => k.good_bg, .Del => k.bad_bg, _ => k.code } }
+    let over = if r.key.is_empty() { ground } else { k.hover }
+    let first = if well { before != .Well } else { before == .Outside }
+    let last = if well { after != .Well } else { after == .Outside }
+    let style = v.style(rounded(ground, over, if well { 6.0 } else { 10.0 }, first, last))
+    v.stack_ix(ix, if well { ui.Box { style: v.style(card), pad } } else { ui.Box { h } }) { mut v =>
+        if zone == .Outside { return }
+        if mark is .Some(m) && m == r.item { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(-10.0, 0.0, 3.0, r.h), fill: k.blood }) }
+        if r.kind is .Foot { return draw_foot(mut v, color, before == .Outside) }
+        if well { draw_straight_end(mut v, color, width, before == .Outside, after == .Outside) }
+        v.row("body", ui.Box { style, ..line }) { mut v =>
+            draw_straight_end(mut v, ground, if well { width - 2.0 * WELL } else { width }, first, last)
+            draw_content(mut v, k, r, shape.style, ix)
+        }
+        if !r.key.is_empty() { draw_ring(mut v, v.scope_id().child("body")) }
+    }
+}
+
+pub fn draw_sheet(mut v: ui.View<Msg>, k: Look, t: Sheet, mark: Option<u64>) {
+    let span = t.shown(v.height())
+    let at = ui.ListAt { first: span.first, end: span.end, anchor: t.anchor, top: -t.within, sticky: .None, count: t.rows.len() }
+    let width = v.width() - SIDEBAR_W - 2.0 * MARGIN
+    let layout = ui.Box { h: .Fill, pad: ui.Insets.xy(MARGIN, 0.0) }
+    draw_rows(mut v, "timeline", layout, at, { dy => Msg.Wheel(dy) }) { mut v, ix => draw_sheet_row(mut v, k, t, mark, ix, width) }
+}
+
+fn pane_width(mut v: ui.View<Msg>) -> f32 { std.num.max(v.width() - SIDEBAR_W, 200.0) }
+
+struct Action { key: str, label: str, icon: hero.theme.IconName, msg: Msg }
+
+fn draw_top(mut v: ui.View<Msg>, s: State, title: str, badge: (str, hero.core.Color), facts: Vec<str>, actions: Vec<Action>) {
+    let k: view Look = s.look
+    let narrow = pane_width(mut v) < 480.0
+    let room = pane_width(mut v) - 36.0
+    for a in actions { room -= if narrow { 40.0 } else { 56.0 + v.measure_text(a.label, ui.Font { size_pt: k.buttons.font_xs, face: ui.FACE_MEDIUM }) } }
+    let line = loop (cells: u64 = 300) {
+        let first = ui.tokens.wrap_break(title, 0, title.len(), cells)
+        let share = room / v.measure_text(title[..first.end], ui.Font { size_pt: 20.0, face: serif() })
+        if share >= 1.0 || first.cols <= 2 { break first }
+        continue((first.cols.to_f32() * share).to_u64())
+    }
+    let style = v.style(surface(k.panel))
+    v.col("top", ui.Box { pad: ui.Insets { left: 20.0, top: 14.0, right: 16.0, bottom: 12.0 }, style }) { mut v =>
+        v.row("title", ui.Box { h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>
+            fitted_words(mut v, "name", title[..line.end], 20.0, serif(), k.ink)
+            for a in actions { action(mut v, k, a.key, a.label, a.icon, narrow, a.msg) }
+        }
+        if line.next < title.len() { fitted_words(mut v, "more", title[line.next..], 20.0, serif(), k.ink) }
+        v.row("facts", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { top: 6.0 } }) { mut v =>
+            hero.chip(mut v, "badge", badge.0, if badge.1 == .Accent { k.calm } else { k.theme }, hero.Chip { color: badge.1 })
+            fitted_words(mut v, "facts", joined(facts), 11.5, 0, k.muted)
+        }
+    }
+    hero.separator(mut v, "rule", .Horizontal, k.theme)
+}
+
+priv fn draw_crumb(mut v: ui.View<Msg>, k: Look, t: Timeline) {
+    v.row("crumb", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(16.0, 6.0), style: v.style(surface(k.quiet)) }) { mut v =>
+        action(mut v, k, "back", "Back", .ArrowLeft, false, Msg.Back)
+        words(mut v, "name", ui.tokens.fit("Subagent: ${t.name}", 40, .Right), 12.5, ui.FACE_SEMIBOLD, k.ink)
+        fitted_words(mut v, "note", t.note, 11.5, 0, k.muted)
+    }
+    hero.separator(mut v, "crumb-rule", .Horizontal, k.theme)
+}
+
+pub fn draw_detail(mut v: ui.View<Msg>, s: State) {
+    let k: view Look = s.look
+    let depth = s.trail.len()
+    if depth == 0 || s.header.is_none() { return draw_none(mut v, k, .Fill, .MessageSquare, "Select a session") }
+    let .Some(row) = s.header else { return }
+    let title = or_text(row.title, "").trim().replace("\n", " ")
+    let span = "${short_time(or_text(row.started_at, ""))} to ${short_time(or_text(row.ended_at, ""))}"
+    let facts: Vec<str> = [or_text(row.project, ""), or_text(row.git_branch, ""), span, "${row.message_count} messages"]
+    let actions: Vec<Action> = []
+    if !or_text(row.jsonl_path, "").is_empty() { actions.push(Action { key: "reveal", label: "Show in Finder", icon: .Folder, msg: .Reveal }) }
+    draw_top(mut v, s, if title.is_empty() { "Untitled session" } else { title }, (row.source.clone(), .Accent), facts, actions)
+    let t = s.trail[depth - 1]
+    if depth > 1 { draw_crumb(mut v, k, t) }
+    if t.sheet.rows.is_empty() {
+        draw_none(mut v, k, .Fill, .MessageSquare, "This session has no visible messages.")
+    } else {
+        draw_sheet(mut v, k, t.sheet, t.mark)
+    }
+}

@@ -1,0 +1,392 @@
+namespace obelisk.app
+
+const WINDOW: u64 = 200
+const HIT_LIMIT: u64 = 50
+const TYPING_PAUSE_MS: i64 = 150
+const REST_MS: i64 = 200
+const LONGEST_REST_MS: i64 = 10000
+const SLOW_SEARCH_MS: i64 = 100
+const HELD_ROWS: u64 = 20
+
+@derive(Copy, Eq, Show)
+pub enum Tab { Sessions, Memories, Settings }
+
+@derive(Copy, Eq)
+pub enum Pause { Over, Running, Overtaken }
+
+@derive(Eq)
+pub enum Msg {
+    Start,
+    Tab(Tab),
+    Find,
+    Memory(MemoryMsg),
+    Config(ConfigMsg),
+    Reload,
+    Changed,
+    Refresh,
+    Typed(str),
+    Search(u64),
+    Quiet(bool),
+    Source(obelisk.store.SourceFilter),
+    Project(str),
+    Scroll { dy: f32, view: f32 },
+    Move { by: i64, view: f32 },
+    Pick(u64),
+    PickHit(u64),
+    ToggleHits,
+    Open(u64),
+    Wheel(f32),
+    Page(f32),
+    Toggle(u64),
+    Agent(u64),
+    Back,
+    Reveal,
+    Look(bool),
+}
+
+pub struct State {
+    pub db_path: str,
+    pub paths: obelisk.store.Paths = obelisk.store.Paths { layout: .Legacy, config_dir: "", data_dir: "", settings_path: "", db_path: "", writer_lock_path: "", recap_dir: "", legacy_dir: "", legacy_db_path: "" },
+    pub tab: Tab = .Sessions,
+    pub memories: MemoryList = MemoryList {},
+    pub config: Config = Config {},
+    pub warning: str = "",
+    pub notice: str = "",
+    pub ready: bool = false,
+    pub error: str = "",
+    pub text: str = "",
+    pub typed: u64 = 0,
+    pub quiet: bool = false,
+    pub source: obelisk.store.SourceFilter = .All,
+    pub project: str = "",
+    pub page: obelisk.store.CataloguePage = obelisk.store.CataloguePage { rows: [], total: 0 },
+    pub first: u64 = 0,
+    pub top: f32 = 0.0,
+    pub view: f32 = 0.0,
+    pub cursor: Option<u64> = .None,
+    pub waiting: bool = false,
+    pub selected: Option<obelisk.store.Session> = .None,
+    pub header: Option<obelisk.store.Session> = .None,
+    pub hits: Vec<obelisk.store.SearchHit> = [],
+    pub hits_open: bool = true,
+    pub sources: Vec<obelisk.store.SourceStat> = [],
+    pub projects: Vec<obelisk.store.ProjectFacet> = [],
+    pub stats: obelisk.store.Stats = obelisk.store.Stats { total_sessions: 0, titled_sessions: 0, quiet_sessions: 0, active_memories: 0, archived_memories: 0, sources: [], db_bytes: 0, wal_bytes: 0 },
+    pub now: i64 = 0,
+    pub trail: Vec<Timeline> = [],
+    pub spent: Vec<Timeline> = [],
+    pub due: bool = false,
+    pub rest_ms: i64 = 200,
+    pub search_ms: i64 = 0,
+    pub stamp: str = "",
+    pub moves: u64 = 0,
+    pub look: Look = Look.of(true),
+    pub glow: bool = false,
+    pub want: Want = Want {},
+    pub goal: Option<Goal> = .None,
+    pub pause: Pause = .Over,
+    pub pressed_in: Option<obelisk.store.CatalogueQuery> = .None,
+    pub to_sessions: bool = false,
+    pub busy: bool = false,
+}
+
+pub fn State.row(s: State, ix: u64) -> Option<view obelisk.store.Session> {
+    if ix < s.first { return .None }
+    s.page.rows.get_view(ix - s.first)
+}
+
+pub fn follow(top: f32, ix: u64, view: f32) -> f32 {
+    let y = ix.to_f32() * ROW_H
+    if y < top { return y }
+    if y + ROW_H > top + view { y + ROW_H - view } else { top }
+}
+
+pub fn max_top(total: u64, view: f32) -> f32 { std.num.max(total.to_f32() * ROW_H - view, 0.0) }
+
+priv fn State.on_sheet(mut s: State, act: |mut Sheet, Option<u64>| -> bool from {}) -> bool {
+    let top = s.trail.len()
+    match s.tab {
+        .Sessions => {
+            if top == 0 { return false }
+            let mark = s.trail[top - 1].mark
+            act(mut s.trail[top - 1].sheet, mark)
+        }
+        .Memories => act(mut s.memories.sheet, .None)
+        .Settings => false
+    }
+}
+
+pub fn State.settle(mut s: State, w: ui.Scene<Msg>) -> bool { s.on_sheet { mut t, mark => t.settle(w, mark) } }
+
+fn State.show_file(mut s: State, path: str) needs { ui.desktop.Host } {
+    let shown = try ui.desktop.reveal_file(path)
+    if shown.is_err() { s.notice = "Finder could not show $path." }
+}
+
+priv fn State.list_anew(mut s: State) { s.want = Want { list: true, hits: true, ..s.want } }
+
+fn State.reload(mut s: State) { s.want = Want { refresh: true, reload: true, hits: true, files: true, ..s.want } }
+
+fn State.reach(mut s: State, move goal: Goal) {
+    if s.pause is .Running && !(goal is .Agent(_)) { s.pause = .Overtaken }
+    if goal is .Picked { s.waiting = true }
+    s.goal = .Some(move goal)
+    s.want.goal = true
+}
+
+priv fn State.query(s: State) -> obelisk.store.CatalogueQuery {
+    obelisk.store.CatalogueQuery { source: s.source.clone(), project: s.project.clone(), quiet: s.quiet, text: s.text.clone(), limit: WINDOW }
+}
+
+priv fn State.needed_rows(s: State) -> Option<u64> {
+    let top = if s.waiting && s.cursor is .Some(at) && s.row(at) is .None { follow(s.top, at, s.view) } else { s.top }
+    missing_rows(s.page, s.first, top, s.view)
+}
+
+priv fn State.show_rows(mut s: State, top: f32, view: f32) {
+    s.top = top
+    s.view = view
+    s.want.rows = s.needed_rows().is_some()
+}
+
+pub fn State.handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock, ui.desktop.Host } {
+    s.now = std.sys.Clock.wall().ns / 1000000000
+    if !(msg is .Config(.Tick) | .Changed | .Refresh | .Look(_)) { s.notice = "" }
+    let top = s.trail.len()
+    match move msg {
+        .Start => { s.want = Want { refresh: true, reload: true, list: true, hits: true } }
+        .Reload => { s.reload() }
+        .Refresh => { s.want = Want { refresh: true, files: true, hits: s.want.hits || s.search_ms < SLOW_SEARCH_MS, ..s.want } }
+        .Changed => {
+            if s.due { return }
+            s.due = true
+            cmds.after(std.time.millis(s.rest_ms), Msg.Refresh)
+        }
+        .Tab(tab) => {
+            s.tab = tab
+            s.to_sessions = false
+            s.want = Want { files: true, facets: true, memories: s.want.memories || tab is .Memories, pragmas: s.want.pragmas || tab is .Settings, ..s.want }
+        }
+        .Find => {
+            if s.tab is .Settings { s.tab = .Sessions }
+            cmds.focus(ui.key("app").child("side").child("head").child(if s.tab is .Memories { "recall" } else { "search" }))
+        }
+        .Typed(text) => {
+            s.text = move text
+            s.typed += 1
+            cmds.after(std.time.millis(TYPING_PAUSE_MS), Msg.Search(s.typed))
+        }
+        .Search(n) => { if n == s.typed { s.list_anew() } }
+        .Quiet(on) => {
+            s.quiet = on
+            s.list_anew()
+        }
+        .Source(filter) => {
+            s.source = move filter
+            s.project = ""
+            s.want.facets = true
+            s.list_anew()
+        }
+        .Project(name) => {
+            s.project = move name
+            s.list_anew()
+        }
+        .Scroll { dy, view } => { s.show_rows(std.num.clamp(s.top + dy, 0.0, max_top(s.page.total, view)), view) }
+        .Move { by, view } => {
+            if s.page.total == 0 { return }
+            let last = s.page.total.to_i64() - 1
+            let next = if s.cursor is .Some(at) { std.num.clamp(at.to_i64() + by, 0, last).to_u64() } else { 0 }
+            s.cursor = .Some(next)
+            s.waiting = true
+            s.show_rows(follow(s.top, next, view), view)
+            s.pressed_in = if s.want.rows && !s.want.list { .Some(s.query()) } else { .None }
+            s.moves += 1
+            s.pause = .Running
+            cmds.after(std.time.millis(TYPING_PAUSE_MS), Msg.Open(s.moves))
+        }
+        .Open(n) => { if n == s.moves && std.mem.replace(mut s.pause, .Over) != .Overtaken { s.reach(.Picked) } }
+        .Pick(ix) => {
+            s.cursor = .Some(ix)
+            s.reach(.Picked)
+        }
+        .PickHit(ix) => {
+            if s.hits.get_view(ix) is .Some(hit) {
+                s.reach(.Hit { session: hit.session_id.clone(), uuid: hit.uuid.clone(), at: or_text(hit.timestamp, "") })
+            }
+        }
+        .Agent(row) => {
+            if top > 0 && s.goal is .None && s.trail[top - 1].sheet.rows.get_view(row) is .Some(r) && !r.agent.is_empty() {
+                s.reach(.Agent(r.agent.clone()))
+            }
+        }
+        .ToggleHits => { s.hits_open = !s.hits_open }
+        .Wheel(dy) => { let _ = s.on_sheet { mut t, _mark => t.scroll(dy) } }
+        .Page(pages) => { let _ = s.on_sheet { mut t, _mark => t.scroll(pages * std.num.max(t.view - KEPT_ON_PAGE, 0.0)) } }
+        .Toggle(row) => { if top > 0 { s.trail[top - 1].toggle(row) } }
+        .Back => {
+            if s.goal is .Some(.Agent(_)) {
+                s.goal = .None
+                s.want.goal = false
+            } else if top > 1 && s.trail.try_pop() is .Some(t) {
+                s.spent.push(move t)
+            }
+        }
+        .Reveal => { if s.header is .Some(shown) && shown.jsonl_path is .Some(path) { s.show_file(path) } }
+        .Memory(m) => { s.recall(move m, mut cmds) }
+        .Config(c) => { s.configure(move c, mut cmds) }
+        .Look(dark) => { if s.look.theme.is_dark() != dark { s.look = Look.of(dark) } }
+    }
+}
+
+priv fn State.pick_cursor(mut s: State) -> bool {
+    let .Some(at) = s.cursor else { return false }
+    let .Some(row) = s.row(at) else { return false }
+    s.selected = .Some(row.to_owned())
+    true
+}
+
+pub fn State.next_job(mut s: State) -> Option<Job> {
+    if s.waiting { s.waiting = !s.pick_cursor() && (s.busy || s.want.rows) }
+    let goal = s.want.goal && !s.waiting
+    let rest = Want { goal: false, ..s.want }
+    let key = s.waiting && rest.rows && s.pressed_in.is_some()
+    let want = if goal { Want { goal: true } } else if rest.trail { Want { trail: true } } else if key { Want { rows: true } } else { rest }
+    if s.busy || (want == (Want {}) && s.spent.is_empty()) { return .None }
+    if goal { s.want = rest } else if rest.trail { s.want.trail = false } else if key { s.want.rows = false } else { s.want = Want { goal: s.want.goal } }
+    s.busy = want != (Want {})
+    let held: Vec<str> = []
+    if want.refresh && s.top > 0.0 {
+        let from = (s.top / ROW_H).to_u64()
+        for ix in from..from + HELD_ROWS { if s.row(ix) is .Some(r) { held.push(r.id.clone()) } else { break } }
+    }
+    .Some(Job {
+        want,
+        tab: s.tab,
+        db_path: s.db_path.clone(),
+        paths: if want.files || want.marker { .Some(s.paths.clone()) } else { .None },
+        query: obelisk.store.CatalogueQuery { offset: s.needed_rows() ?? s.first, ..if key && s.pressed_in is .Some(list) { list.clone() } else { s.query() } },
+        top: s.top,
+        held,
+        goal: if want.goal { s.goal.clone() } else { .None },
+        moves: s.moves,
+        recall: s.memories.text.clone(),
+        memory: if want.card { s.memories.current() } else { .None },
+        spent: std.mem.take(mut s.spent),
+        stamp: s.stamp.clone(),
+        selected: if !want.goal { .None } else if s.goal is .Some(.Agent(_)) { s.header.clone() } else { s.selected.clone() },
+        trail: if want.goal || want.trail || want.refresh { s.trail.map { t => t.shell() } } else { [] },
+    })
+}
+
+priv fn trade<T: std.Storable>(mut mine: T, mut read: Option<T>) -> bool {
+    let taken = std.mem.replace(mut read, .None)
+    let .Some(new) = move taken else { return false }
+    read = .Some(std.mem.replace(mut mine, move new))
+    true
+}
+
+priv fn State.take_rows(mut s: State, mut j: Job) {
+    let anew = j.want.list
+    let unwanted = if anew { s.want.list } else { !j.again && s.needed_rows() is .None }
+    if unwanted || !trade(mut s.page, mut j.page) { return }
+    s.first = j.query.offset
+    if anew {
+        s.top = 0.0
+        s.cursor = .None
+    } else if j.again {
+        s.top = std.num.clamp(s.top + j.shift.to_f32() * ROW_H, 0.0, max_top(s.page.total, 0.0))
+        if !s.waiting && s.cursor is .Some(was) && s.selected is .Some(picked) {
+            let at = s.page.rows.find_index { r => r.id == picked.id }
+            if at is .None && s.pause is .Running && j.moves == s.moves { s.pause = .Overtaken }
+            s.cursor = if at is .Some(i) { .Some(s.first + i) } else if s.page.total == 0 { .None } else { .Some(std.num.min(was, s.page.total - 1)) }
+        }
+    }
+    s.want.rows = s.needed_rows() is .Some(offset) && offset != s.first
+}
+
+priv fn State.take_trail(mut s: State, mut j: Job) {
+    let goal = j.want.goal
+    if goal {
+        if s.want.goal || s.goal is .None { return }
+        s.goal = .None
+        let leave = std.mem.replace(mut s.to_sessions, false)
+        if !j.reached {
+            if j.failed is .None && s.selected != s.header { s.reach(.Picked) }
+            return
+        }
+        if leave { s.tab = .Sessions }
+    }
+    if j.reached {
+        s.header = j.selected.clone()
+        let moved_on = if goal { s.pause is .Running } else { j.moves != s.moves }
+        if !moved_on && !(s.goal is .Some(.Picked)) { std.mem.swap(mut s.selected, mut j.selected) }
+    }
+    for i in 0..std.num.min(s.trail.len(), j.trail.len()) {
+        if s.trail[i].session != j.trail[i].session || s.trail[i].agent != j.trail[i].agent { continue }
+        let fresh = j.trail[i].fresh
+        if fresh && (i == 0 || !goal) { j.trail[i].carry_on(mut s.trail[i]) }
+        if fresh != goal { std.mem.swap(mut s.trail[i], mut j.trail[i]) }
+    }
+    if !goal { return }
+    std.mem.swap(mut s.trail, mut j.trail)
+    if s.trail.is_empty() { return }
+    s.want.trail = s.trail[0].part
+    let top = s.trail.len() - 1
+    if j.message is .Some(m) && !s.trail[top].reveal(m.0) {
+        s.trail[top].approach(m.1)
+        s.notice = "This message is folded into another one. Showing the closest one."
+    }
+}
+
+pub fn State.accept(mut s: State, mut j: Job) {
+    s.busy = false
+    if j.want.refresh {
+        s.due = false
+        std.mem.swap(mut s.stamp, mut j.stamp)
+        if j.again && !j.want.reload { s.rest_ms = std.num.clamp(j.ms * 10, REST_MS, LONGEST_REST_MS) }
+    }
+    if j.failed is .Some(e) {
+        if e is .NotFound { .. } { s.ready = false }
+        s.error = e.message()
+        s.stamp = ""
+    } else if j.reads() {
+        s.ready = true
+        s.error = ""
+    }
+    if !j.notice.is_empty() && !s.want.goal { std.mem.swap(mut s.notice, mut j.notice) }
+    if j.want.files {
+        std.mem.swap(mut s.config.files, mut j.config.files)
+        s.config.marked = j.config.marked
+    }
+    if j.config.pragmas.is_some() { std.mem.swap(mut s.config.pragmas, mut j.config.pragmas) }
+    if !s.want.facets && trade(mut s.stats, mut j.stats) {
+        s.sources = s.stats.sources.clone()
+        let _ = trade(mut s.projects, mut j.projects)
+    }
+    if !s.want.list && trade(mut s.hits, mut j.hits) { s.search_ms = j.search_ms }
+    s.take_rows(mut j)
+    s.take_trail(mut j)
+    if !s.want.memories && j.memories.is_some() {
+        let open = s.memories.current()
+        let _ = trade(mut s.memories.all, mut j.memories)
+        s.memories.refilter()
+        if s.memories.current() != open { s.want.card = true }
+    }
+    if j.want.card && !s.want.card { s.memories.sheet.replace(mut j.card, s.memories.sheet.anchor) }
+    j.want = Want {}
+}
+
+pub fn update_with_db(mut s: State, mut live: LiveDb, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    s.handle(move msg, mut cmds)
+    while s.next_job() is .Some(next) {
+        let job = move next
+        live.run(mut job)
+        s.accept(mut job)
+    }
+}
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    let live = LiveDb.empty()
+    defer live.close()
+    update_with_db(mut s, mut live, move msg, mut cmds)
+}

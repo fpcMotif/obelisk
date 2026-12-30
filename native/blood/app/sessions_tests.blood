@@ -1,0 +1,183 @@
+namespace obelisk.app
+
+const MANY: str = """
+    WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
+    INSERT INTO sessions(id, title, project, started_at, message_count, source)
+    SELECT 's' || i, 'Session ' || i, CASE WHEN i % 4 = 0 THEN 'loom' ELSE 'obelisk' END,
+           strftime('%Y-%m-%dT%H:%M:%SZ', 1700000000 - i * 60, 'unixepoch'), 1, CASE WHEN i % 2 = 0 THEN 'claude' ELSE 'codex' END FROM n;
+    INSERT INTO sessions(id, title, started_at, source) VALUES ('quiet', NULL, '2026-01-01T00:00:00Z', 'claude');
+    INSERT INTO messages(uuid, session_id, type, role, timestamp, text, content_type) VALUES
+      ('m1', 's700', 'user', 'user', '2026-01-01T00:00:00Z', 'the needle is here', 'text');
+"""
+
+fn write_many(path: str) needs { obelisk.store.Sqlite, std.sys.Fs } fails { obelisk.store.DbError, std.sys.IoError, std.Malformed } {
+    let schema = std.sys.Fs.read_text("../../packages/core/src/schema.sql")?
+    obelisk.store.write_fixture(path, "PRAGMA journal_mode = WAL; $schema $MANY")?
+}
+
+fn send(mut s: State, msg: Msg) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut s, msg.clone(), mut cmds)
+}
+
+test "starting without an index explains it, and checking again finds a new index" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        let s = State { db_path: path.clone() }
+        send(mut s, .Start)
+        assert !s.ready && s.error.contains("obelisk --build") && s.error.contains(path)
+        write_many(path)?
+        send(mut s, .Reload)
+        assert s.ready && s.error.is_empty() && s.page.total == 1000
+        assert s.stats.titled_sessions == 1000 && s.stats.quiet_sessions == 1
+    }
+}
+
+test "scrolling loads only the rows around the visible range" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_many(path)?
+        let s = State { db_path: path }
+        send(mut s, .Start)
+        assert s.page.rows.len() == 200 && s.first == 0
+        send(mut s, .Scroll { dy: 620.0, view: 620.0 })
+        assert s.first == 0 && s.top == 620.0
+        send(mut s, .Scroll { dy: ROW_H * 500.0, view: 620.0 })
+        assert s.first > 0 && s.page.rows.len() == 200
+        assert s.row(510) is .Some(r) && r.id == "s510"
+        assert s.row(521) is .Some(_) && s.row(0) is .None
+        send(mut s, .Scroll { dy: 1000000.0, view: 620.0 })
+        assert s.top == max_top(1000, 620.0)
+        assert s.row(999) is .Some(last) && last.id == "s999"
+        send(mut s, .Scroll { dy: -1000000.0, view: 620.0 })
+        assert s.top == 0.0 && s.row(0) is .Some(_)
+    }
+}
+
+test "arrow keys move the selection and keep it in view" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_many(path)?
+        let s = State { db_path: path }
+        send(mut s, .Start)
+        send(mut s, .Move { by: 1, view: 620.0 })
+        assert s.selected is .Some(a) && a.id == "s0"
+        for _ in 0..250 { send(mut s, .Move { by: 1, view: 620.0 }) }
+        assert s.selected is .Some(b) && b.id == "s250"
+        assert s.top == 251.0 * ROW_H - 620.0
+        for _ in 0..300 { send(mut s, .Move { by: -1, view: 620.0 }) }
+        assert s.selected is .Some(c) && c.id == "s0" && s.top == 0.0
+    }
+}
+
+test "filters and search narrow the list, and only the last typed text is searched" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_many(path)?
+        let s = State { db_path: path }
+        send(mut s, .Start)
+        send(mut s, .Source(.Only("codex")))
+        assert s.page.total == 500
+        send(mut s, .Project("obelisk"))
+        assert s.page.total == 500
+        send(mut s, .Source(.Only("claude")))
+        assert s.project.is_empty() && s.page.total == 500
+        send(mut s, .Project("loom"))
+        assert s.page.total == 250
+        send(mut s, .Source(.All))
+        send(mut s, .Quiet(true))
+        assert s.page.total == 1
+        send(mut s, .Quiet(false))
+        send(mut s, .Typed("nee"))
+        send(mut s, .Typed("needle"))
+        assert s.page.total == 1000
+        send(mut s, .Search(1))
+        assert s.page.total == 1000
+        send(mut s, .Search(2))
+        assert s.page.total == 1 && s.hits.len() == 1 && s.hits[0].session_id == "s700"
+        send(mut s, .PickHit(0))
+        assert s.selected is .Some(hit) && hit.id == "s700"
+    }
+}
+
+test "pills wrap into lines that fit the sidebar" {
+    assert pill_lines([], 100.0, 4.0) == []
+    assert pill_lines([40.0, 40.0, 40.0], 100.0, 4.0) == [2, 3]
+    assert pill_lines([300.0, 10.0], 100.0, 4.0) == [1, 2]
+}
+
+test "searching draws the message matches under a shorter session list" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_many(path)?
+        let s = State { db_path: path }
+        send(mut s, .Start)
+        send(mut s, .Typed("needle"))
+        send(mut s, .Search(1))
+        let w = ui.Scene.open<Msg>(1024, 1120.0, 760.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let text = ui.OutlineText {}
+        let _ = w.step_with(s, mut sh, text, draw)
+        let side = ui.key("app").child("side")
+        let .Some(list) = w.rect_of(side.child("sessions")) else { assert false; return }
+        let .Some(head) = w.rect_of(side.child("hits-head")) else { assert false; return }
+        let .Some(hits) = w.rect_of(side.child("hits")) else { assert false; return }
+        assert head.y == list.y + list.h && hits.y == head.y + head.h && hits.y + hits.h == 760.0
+        assert w.rect_of(side.child("hits").index(0)) is .Some(hit) && hit.w == 369.0
+        w.input_with(mut s, .Activate { id: side.child("hits-head") }, draw) { mut s, move msg, move cmds =>
+            update(mut s, move msg, mut cmds)
+            cmds
+        }
+        let _ = w.step_with(s, mut sh, text, draw)
+        assert !s.hits_open && w.rect_of(side.child("hits")) is .None
+        assert w.rect_of(side.child("sessions")) is .Some(tall) && tall.h > list.h
+    }
+}
+
+test "the drawn list scrolls with the wheel and opens the clicked session" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("obelisk.sqlite")?
+        write_many(path)?
+        let s = State { db_path: path }
+        send(mut s, .Start)
+        let w = ui.Scene.open<Msg>(1024, 1120.0, 760.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let text = ui.OutlineText {}
+        let _ = w.step_with(s, mut sh, text, draw)
+        let list = ui.key("app").child("side").child("sessions")
+        let .Some(box) = w.rect_of(list) else { assert false; return }
+        assert box.w == 369.0 && box.y + box.h == 760.0
+        let .Some(row) = w.rect_of(list.index(0)) else { assert false; return }
+        assert row.h == ROW_H && row.y == box.y
+        w.input_with(mut s, .Wheel { x: box.x + 50.0, y: box.y + 50.0, dy: ROW_H * 300.0 }, draw) { mut s, move msg, move cmds =>
+            update(mut s, move msg, mut cmds)
+            cmds
+        }
+        assert s.top == ROW_H * 300.0
+        let _ = w.step_with(s, mut sh, text, draw)
+        let at = ui.Input.Down { x: box.x + 50.0, y: box.y + 10.0 }
+        w.input_with(mut s, at, draw) { mut s, move msg, move cmds =>
+            update(mut s, move msg, mut cmds)
+            cmds
+        }
+        w.input_with(mut s, .Up { x: box.x + 50.0, y: box.y + 10.0 }, draw) { mut s, move msg, move cmds =>
+            update(mut s, move msg, mut cmds)
+            cmds
+        }
+        assert s.selected is .Some(picked) && picked.id == "s300"
+    }
+}

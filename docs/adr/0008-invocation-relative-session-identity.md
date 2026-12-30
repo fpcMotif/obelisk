@@ -11,8 +11,8 @@ invoking this retrieval*, never "every recently active session".
 
 Two facts opened a better channel. First, the CLI runs as a descendant of the
 agent runtime, and every provider flushes the tool-call record to its
-transcript **before the tool finishes executing** — verified for Kimi Code
-(live `wire.jsonl` inspection), Claude Code (`tool_use`/`tool_result`
+transcript **before the tool finishes executing** — verified for
+Claude Code (`tool_use`/`tool_result`
 timestamp deltas), Codex (rollout `function_call` vs `function_call_output`
 deltas), and Pi (source: `agent-loop.ts` persists `message_end` via
 synchronous `appendFileSync` before `executeToolCalls`). Second, the pre-query

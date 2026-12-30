@@ -85,20 +85,16 @@ export class ProviderIndexFailure extends Error {
 // source file mtime per unit; marker rows carry `__` prefixes and are not
 // transcripts. Keep the limit in sync with the watcher's DEFAULT_MAX_HOT_FILES.
 //
-// Unit keys are not always files: Kimi's key is the session directory, whose
-// mtime does not track appends to the wire files inside. Directory keys are
-// expanded to the transcripts they contain (bounded, mtime-ranked); missing
-// keys are dropped. Both run in the indexer worker, never on the Electron
-// main thread. The authoritative wire-layout knowledge lives in the Kimi
-// provider (kimi.ts sessionDirectoryFromWirePath and its discover walk) —
-// this generic expansion deliberately relies on file mtime instead of
-// duplicating that layout logic; if the Kimi wire layout changes, revisit
-// both.
+// Unit keys are not always files: a Claude session whose main transcript is
+// gone is keyed by its subagents directory, whose mtime does not track appends
+// to the files inside. Directory keys are expanded to the transcripts they
+// contain (bounded, mtime-ranked); missing keys are dropped. Both run in the
+// indexer worker, never on the Electron main thread.
 const WATCH_HINT_LIMIT = 64;
 const HINT_DIRECTORY_FILE_LIMIT = 4;
-// Candidates collected before ranking by mtime — a Kimi session dir holds
-// several wire files (main + agents), and readdir order says nothing about
-// which one is actively appended.
+// Candidates collected before ranking by mtime: a directory can hold several
+// transcripts, and readdir order says nothing about which one is actively
+// appended.
 const HINT_DIRECTORY_CANDIDATE_LIMIT = 16;
 
 function expandHintDirectory(dir: string): string[] {
@@ -119,9 +115,8 @@ function expandHintDirectory(dir: string): string[] {
     }
   };
   walk(dir, 0);
-  // Rank by file mtime: the actively appended wire (the main one in
-  // practice) is the most recently written, while a plain readdir/DFS order
-  // would systematically pick stale agent wires first.
+  // Rank by file mtime: the actively appended transcript is the most recently
+  // written, while a plain readdir/DFS order could pick stale ones first.
   return candidates
     .map((file) => {
       try {

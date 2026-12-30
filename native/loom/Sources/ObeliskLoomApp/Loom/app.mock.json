@@ -14,8 +14,7 @@
       "claude",
       "codex",
       "antigravity",
-      "pi",
-      "kimi"
+      "pi"
     ],
     "projects": [
       {
@@ -550,94 +549,6 @@
           "lastIndexed": ""
         },
         {
-          "id": "copilot",
-          "name": "GitHub Copilot",
-          "vendor": "GitHub",
-          "color": "#8957e5",
-          "rootPath": "/Users/dev/Library/Application Support/Code/User",
-          "status": "warn",
-          "statusText": "No sessions found",
-          "sessionCount": 0,
-          "lastIndexed": ""
-        },
-        {
-          "id": "deepseek",
-          "name": "DeepSeek Harness",
-          "vendor": "DeepSeek",
-          "color": "#4d6bfe",
-          "rootPath": "/Users/dev/.dsh/sessions",
-          "status": "error",
-          "statusText": "Folder not found",
-          "sessionCount": 0,
-          "lastIndexed": ""
-        },
-        {
-          "id": "devin",
-          "name": "Devin",
-          "vendor": "Cognition",
-          "color": "#14b8a6",
-          "rootPath": "/Users/dev/.local/share/devin/cli",
-          "status": "error",
-          "statusText": "Folder not found",
-          "sessionCount": 0,
-          "lastIndexed": ""
-        },
-        {
-          "id": "dsbot",
-          "name": "DS Bot",
-          "vendor": "Fei2411",
-          "color": "#06b6d4",
-          "rootPath": "/Users/dev/.ds-bot/sessions",
-          "status": "error",
-          "statusText": "Folder not found",
-          "sessionCount": 0,
-          "lastIndexed": ""
-        },
-        {
-          "id": "hermes",
-          "name": "Hermes Agent",
-          "vendor": "Nous Research",
-          "color": "#FFD700",
-          "rootPath": "/Users/dev/.hermes",
-          "status": "error",
-          "statusText": "Folder not found",
-          "sessionCount": 0,
-          "lastIndexed": ""
-        },
-        {
-          "id": "kimi",
-          "name": "Kimi Code",
-          "vendor": "Moonshot AI",
-          "color": "#6d6afc",
-          "rootPath": "/Users/dev/.kimi-code",
-          "status": "ok",
-          "statusText": "Connected",
-          "sessionCount": 1,
-          "lastIndexed": "2026-12-15"
-        },
-        {
-          "id": "kiro",
-          "name": "Kiro",
-          "vendor": "AWS",
-          "color": "#9046ff",
-          "rootPath": "/Users/dev/Library/Application Support/kiro-cli/data.sqlite3",
-          "status": "error",
-          "statusText": "Folder not found",
-          "sessionCount": 0,
-          "lastIndexed": ""
-        },
-        {
-          "id": "minimax",
-          "name": "MiniMax Code",
-          "vendor": "MiniMax",
-          "color": "#f43f5e",
-          "rootPath": "/Users/dev/.minimax",
-          "status": "error",
-          "statusText": "Folder not found",
-          "sessionCount": 0,
-          "lastIndexed": ""
-        },
-        {
           "id": "omp",
           "name": "OMP",
           "vendor": "Oh My Pi",
@@ -669,17 +580,6 @@
           "statusText": "Connected",
           "sessionCount": 3,
           "lastIndexed": "2026-12-15"
-        },
-        {
-          "id": "zcode",
-          "name": "ZCode",
-          "vendor": "Z.ai",
-          "color": "#3b82f6",
-          "rootPath": "/Users/dev/.zcode/cli",
-          "status": "error",
-          "statusText": "Folder not found",
-          "sessionCount": 0,
-          "lastIndexed": ""
         }
       ]
     }
@@ -698,8 +598,7 @@
           "claude",
           "codex",
           "antigravity",
-          "pi",
-          "kimi"
+          "pi"
         ],
         "projects": [
           {
@@ -1305,94 +1204,6 @@
                 "lastIndexed": ""
               },
               {
-                "id": "copilot",
-                "name": "GitHub Copilot",
-                "vendor": "GitHub",
-                "color": "#8957e5",
-                "rootPath": "/Users/dev/Library/Application Support/Code/User",
-                "status": "warn",
-                "statusText": "No sessions found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "deepseek",
-                "name": "DeepSeek Harness",
-                "vendor": "DeepSeek",
-                "color": "#4d6bfe",
-                "rootPath": "/Users/dev/.dsh/sessions",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "devin",
-                "name": "Devin",
-                "vendor": "Cognition",
-                "color": "#14b8a6",
-                "rootPath": "/Users/dev/.local/share/devin/cli",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "dsbot",
-                "name": "DS Bot",
-                "vendor": "Fei2411",
-                "color": "#06b6d4",
-                "rootPath": "/Users/dev/.ds-bot/sessions",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "hermes",
-                "name": "Hermes Agent",
-                "vendor": "Nous Research",
-                "color": "#FFD700",
-                "rootPath": "/Users/dev/.hermes",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "kimi",
-                "name": "Kimi Code",
-                "vendor": "Moonshot AI",
-                "color": "#6d6afc",
-                "rootPath": "/Users/dev/.kimi-code",
-                "status": "ok",
-                "statusText": "Connected",
-                "sessionCount": 1,
-                "lastIndexed": "2026-12-15"
-              },
-              {
-                "id": "kiro",
-                "name": "Kiro",
-                "vendor": "AWS",
-                "color": "#9046ff",
-                "rootPath": "/Users/dev/Library/Application Support/kiro-cli/data.sqlite3",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "minimax",
-                "name": "MiniMax Code",
-                "vendor": "MiniMax",
-                "color": "#f43f5e",
-                "rootPath": "/Users/dev/.minimax",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
                 "id": "omp",
                 "name": "OMP",
                 "vendor": "Oh My Pi",
@@ -1424,17 +1235,6 @@
                 "statusText": "Connected",
                 "sessionCount": 3,
                 "lastIndexed": "2026-12-15"
-              },
-              {
-                "id": "zcode",
-                "name": "ZCode",
-                "vendor": "Z.ai",
-                "color": "#3b82f6",
-                "rootPath": "/Users/dev/.zcode/cli",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
               }
             ]
           }
@@ -1518,94 +1318,6 @@
                 "lastIndexed": ""
               },
               {
-                "id": "copilot",
-                "name": "GitHub Copilot",
-                "vendor": "GitHub",
-                "color": "#8957e5",
-                "rootPath": "/Users/dev/Library/Application Support/Code/User",
-                "status": "warn",
-                "statusText": "No sessions found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "deepseek",
-                "name": "DeepSeek Harness",
-                "vendor": "DeepSeek",
-                "color": "#4d6bfe",
-                "rootPath": "/Users/dev/.dsh/sessions",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "devin",
-                "name": "Devin",
-                "vendor": "Cognition",
-                "color": "#14b8a6",
-                "rootPath": "/Users/dev/.local/share/devin/cli",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "dsbot",
-                "name": "DS Bot",
-                "vendor": "Fei2411",
-                "color": "#06b6d4",
-                "rootPath": "/Users/dev/.ds-bot/sessions",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "hermes",
-                "name": "Hermes Agent",
-                "vendor": "Nous Research",
-                "color": "#FFD700",
-                "rootPath": "/Users/dev/.hermes",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "kimi",
-                "name": "Kimi Code",
-                "vendor": "Moonshot AI",
-                "color": "#6d6afc",
-                "rootPath": "/Users/dev/.kimi-code",
-                "status": "ok",
-                "statusText": "Connected",
-                "sessionCount": 1,
-                "lastIndexed": "2026-12-15"
-              },
-              {
-                "id": "kiro",
-                "name": "Kiro",
-                "vendor": "AWS",
-                "color": "#9046ff",
-                "rootPath": "/Users/dev/Library/Application Support/kiro-cli/data.sqlite3",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "minimax",
-                "name": "MiniMax Code",
-                "vendor": "MiniMax",
-                "color": "#f43f5e",
-                "rootPath": "/Users/dev/.minimax",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
                 "id": "omp",
                 "name": "OMP",
                 "vendor": "Oh My Pi",
@@ -1637,17 +1349,6 @@
                 "statusText": "Connected",
                 "sessionCount": 3,
                 "lastIndexed": "2026-12-15"
-              },
-              {
-                "id": "zcode",
-                "name": "ZCode",
-                "vendor": "Z.ai",
-                "color": "#3b82f6",
-                "rootPath": "/Users/dev/.zcode/cli",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
               }
             ]
           }
@@ -1731,94 +1432,6 @@
                 "lastIndexed": ""
               },
               {
-                "id": "copilot",
-                "name": "GitHub Copilot",
-                "vendor": "GitHub",
-                "color": "#8957e5",
-                "rootPath": "/Users/dev/Library/Application Support/Code/User",
-                "status": "warn",
-                "statusText": "No sessions found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "deepseek",
-                "name": "DeepSeek Harness",
-                "vendor": "DeepSeek",
-                "color": "#4d6bfe",
-                "rootPath": "/Users/dev/.dsh/sessions",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "devin",
-                "name": "Devin",
-                "vendor": "Cognition",
-                "color": "#14b8a6",
-                "rootPath": "/Users/dev/.local/share/devin/cli",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "dsbot",
-                "name": "DS Bot",
-                "vendor": "Fei2411",
-                "color": "#06b6d4",
-                "rootPath": "/Users/dev/.ds-bot/sessions",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "hermes",
-                "name": "Hermes Agent",
-                "vendor": "Nous Research",
-                "color": "#FFD700",
-                "rootPath": "/Users/dev/.hermes",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "kimi",
-                "name": "Kimi Code",
-                "vendor": "Moonshot AI",
-                "color": "#6d6afc",
-                "rootPath": "/Users/dev/.kimi-code",
-                "status": "ok",
-                "statusText": "Connected",
-                "sessionCount": 1,
-                "lastIndexed": "2026-12-15"
-              },
-              {
-                "id": "kiro",
-                "name": "Kiro",
-                "vendor": "AWS",
-                "color": "#9046ff",
-                "rootPath": "/Users/dev/Library/Application Support/kiro-cli/data.sqlite3",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
-                "id": "minimax",
-                "name": "MiniMax Code",
-                "vendor": "MiniMax",
-                "color": "#f43f5e",
-                "rootPath": "/Users/dev/.minimax",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
-              },
-              {
                 "id": "omp",
                 "name": "OMP",
                 "vendor": "Oh My Pi",
@@ -1850,17 +1463,6 @@
                 "statusText": "Connected",
                 "sessionCount": 3,
                 "lastIndexed": "2026-12-15"
-              },
-              {
-                "id": "zcode",
-                "name": "ZCode",
-                "vendor": "Z.ai",
-                "color": "#3b82f6",
-                "rootPath": "/Users/dev/.zcode/cli",
-                "status": "error",
-                "statusText": "Folder not found",
-                "sessionCount": 0,
-                "lastIndexed": ""
               }
             ]
           }

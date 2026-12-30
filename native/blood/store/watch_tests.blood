@@ -1,0 +1,44 @@
+namespace obelisk.store
+
+fn wait_for_change(mut w: IndexWatch) -> bool needs { std.os.KqueueSys, std.sys.Fs, std.sys.Clock } {
+    for _ in 0..200 {
+        if w.sync() > 0 { return true }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    false
+}
+
+fn count_rows(path: str) -> Vec<i64> needs { Sqlite, std.sys.Fs } fails { DbError } {
+    let db = Db.open(path)?
+    defer db.close()
+    db.query("read", "SELECT COUNT(*) FROM t", []) { r => r.int(0) }?
+}
+
+test "the watcher sees an index appear, grow and be replaced, and reading it is not a change" {
+    provide { std.sys.Host, Sqlite, std.os.KqueueSys } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = dir.join("later/obelisk.sqlite")?
+        let w = IndexWatch.open(path)
+        defer w.close()
+        assert w.fd() >= 0 && w.sync() == 0 && index_stamp(path).is_empty()
+        std.sys.Fs.make_dir_all(dir.join("later")?)?
+        assert wait_for_change(mut w)
+        write_fixture(path, "PRAGMA journal_mode = WAL; CREATE TABLE t(a);")?
+        assert wait_for_change(mut w)
+        while w.sync() > 0 {}
+        let first = index_stamp(path)
+        assert count_rows(path)? == [0]
+        assert index_stamp(path) == first && w.sync() == 0
+        write_fixture(path, "INSERT INTO t VALUES (1);")?
+        assert wait_for_change(mut w) && index_stamp(path) != first
+        while w.sync() > 0 {}
+        let other = dir.join("later/new.sqlite")?
+        write_fixture(other, "CREATE TABLE t(a);")?
+        std.sys.Fs.rename(other, path)?
+        assert wait_for_change(mut w)
+        while w.sync() > 0 {}
+        write_fixture(path, "INSERT INTO t VALUES (2);")?
+        assert wait_for_change(mut w)
+    }
+}

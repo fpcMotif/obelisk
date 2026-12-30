@@ -1,0 +1,136 @@
+namespace obelisk.store
+
+priv fn is_blank(text: Option<str>) -> bool {
+    if text is .Some(t) { t.is_empty() } else { true }
+}
+
+priv fn text_of(text: Option<str>) -> str {
+    if text is .Some(t) { t.clone() } else { "" }
+}
+
+priv fn cmp_msg(a: Message, b: Message) -> Ordering {
+    let by_time: Ordering = match a.timestamp {
+        .Some(ta) => match b.timestamp {
+            .Some(tb) => ta.cmp(tb)
+            .None => ta.cmp("")
+        }
+        .None => match b.timestamp {
+            .Some(tb) => "".cmp(tb)
+            .None => Ordering.Equal
+        }
+    }
+    if by_time == .Equal { a.uuid.cmp(b.uuid) } else { by_time }
+}
+
+priv fn is_think_child_id(uuid: str, parent: str) -> bool {
+    let bytes: [u8] = uuid
+    uuid.starts_with(parent) && std.bytes.starts_with(bytes[parent.len()..bytes.len()], ":think")
+}
+
+priv fn Message.is_assistant(m: Message, content_type: str) -> bool { m.kind == "assistant" && m.content_type == content_type }
+
+priv fn Message.ran_skill(m: Message) -> bool { m.tool_calls.find_index { c => c.is_skill }.is_some() }
+
+pub fn assemble_timeline(move rows: TimelineRows) -> Vec<Message> {
+    let raw = std.mem.take(mut rows.messages)
+    let n = raw.len()
+    if n == 0 { return [] }
+    let sorted = for k in 1..n {
+        if cmp_msg(raw[k - 1], raw[k]) == .Greater { break false }
+    } else {
+        true
+    }
+    if !sorted { raw.sort_by { a, b => cmp_msg(a, b) } }
+    let at: Map<str, u64> = Map.new()
+    let omitted: Vec<bool> = Vec.filled(n, false)
+    for i in 0..n {
+        at.insert(raw[i].uuid.clone(), i)
+        omitted[i] = raw[i].content_type == "tool_result" && is_blank(raw[i].text)
+    }
+    let result_at: Map<str, (u64, u64)> = Map.new()
+    for i in 0..rows.results.len() {
+        if at.lookup(rows.results[i].message_uuid) is .Some(message) { result_at.insert(rows.results[i].tool_use_id.clone(), (i, message)) }
+    }
+    let subagent_at: Map<str, u64> = Map.new()
+    for i in 0..rows.subagents.len() {
+        if !rows.subagents[i].parent_call_id.is_empty() { subagent_at.insert(rows.subagents[i].parent_call_id.clone(), i) }
+    }
+    let workflow_at: Map<str, u64> = Map.new()
+    for i in 0..rows.workflows.len() {
+        if rows.workflows[i].parent_call_id is .Some(id) && !id.is_empty() { workflow_at.insert(id.clone(), i) }
+    }
+    let calls = std.mem.take(mut rows.calls)
+    for call in move calls {
+        let full = move call
+        if at.lookup(full.message_uuid) is .Some(owner) {
+            if result_at.lookup(full.id) is .Some((i, message)) {
+                if raw[message].content_type == "tool_result" { omitted[message] = true }
+                full.result = .Some(std.mem.take(mut rows.results[i]))
+            }
+            if subagent_at.lookup(full.id) is .Some(i) { full.subagent = .Some(std.mem.take(mut rows.subagents[i])) }
+            if workflow_at.lookup(full.id) is .Some(i) { full.workflow = .Some(std.mem.take(mut rows.workflows[i])) }
+            raw[owner].tool_calls.push(full)
+        }
+    }
+    for i in 0..n {
+        if raw[i].is_assistant("thinking") && raw[i].parent_uuid is .Some(id) && at.lookup(id) is .Some(p) && p != i {
+            if raw[p].kind == "assistant" && raw[p].content_type != "thinking" && is_think_child_id(raw[i].uuid, raw[p].uuid) {
+                let part = std.mem.take(mut raw[i].text) ?? ""
+                let thinking = std.mem.take(mut raw[p].thinking) ?? ""
+                if !thinking.is_empty() { thinking.push("\n\n") }
+                thinking.push(part)
+                raw[p].thinking = .Some(thinking)
+                omitted[i] = true
+            }
+        }
+    }
+    let out: Vec<Message> = Vec.with_capacity(n)
+    let i: u64 = 0
+    while i < n {
+        if omitted[i] {
+            i += 1
+            continue
+        }
+        let next = i + 1
+        if raw[i].is_assistant("thinking") {
+            let joined = std.mem.take(mut raw[i].text) ?? ""
+            while next < n && !omitted[next] && raw[next].is_assistant("thinking") {
+                joined.push("\n\n")
+                joined.push(std.mem.take(mut raw[next].text) ?? "")
+                next += 1
+            }
+            if next < n && raw[next].kind == "assistant" {
+                raw[next].thinking = .Some(joined)
+            } else {
+                let alone = std.mem.take(mut raw[i])
+                alone.text = .Some(joined)
+                out.push(alone)
+            }
+            i = next
+            continue
+        }
+        let m = std.mem.take(mut raw[i])
+        if m.kind == "assistant" {
+            let tool_use = m.content_type == "tool_use"
+            let skill_only = tool_use && m.tool_calls.len() == 1 && m.tool_calls[0].is_skill
+            while next < n {
+                if !omitted[next] {
+                    if raw[next].content_type == "skill_instructions" && !is_blank(raw[next].text) && (tool_use || m.ran_skill()) {
+                        m.skill_md = std.mem.take(mut raw[next].text)
+                    } else if !skill_only && raw[next].is_assistant("tool_use") && is_blank(raw[next].thinking) {
+                        let calls = std.mem.take(mut raw[next].tool_calls)
+                        Vec.append_move(mut m.tool_calls, move calls)
+                        if raw[next].turn_duration_ms.is_some() { m.turn_duration_ms = raw[next].turn_duration_ms }
+                        if tool_use && is_blank(m.text) && !is_blank(raw[next].text) { m.text = std.mem.take(mut raw[next].text) }
+                    } else {
+                        break
+                    }
+                }
+                next += 1
+            }
+        }
+        out.push(m)
+        i = next
+    }
+    out
+}

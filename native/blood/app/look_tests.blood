@@ -1,0 +1,41 @@
+namespace obelisk.app
+
+fn flat(c: ui.Color) -> hero.core.RgbaColor { hero.core.RgbaColor { r: c.r, g: c.g, b: c.b } }
+
+fn readable(name: str, inks: [ui.Color], grounds: [ui.Color]) -> bool {
+    let fine = true
+    for i in 0..inks.len() {
+        for g in 0..grounds.len() {
+            let ratio = hero.core.contrast(flat(inks[i]), flat(grounds[g]))
+            if ratio < 4.5 {
+                dbg("$name ink $i on ground $g: $ratio")
+                fine = false
+            }
+        }
+    }
+    fine
+}
+
+test "every text color reads at 4.5 to 1 on the grounds it is drawn on, in both looks" {
+    for dark in [true, false] {
+        let k = Look.of(dark)
+        assert k.theme.is_dark() == dark
+        let grounds = [k.page, k.panel, k.card, k.quiet, k.prompt, k.picked, k.hover, k.code]
+        assert readable("text", [k.ink, k.muted, k.faint, k.label, k.rose], grounds)
+        assert readable("notice", [k.warn, k.good, k.bad], [k.page, k.panel, k.card, k.quiet, k.code])
+        assert readable("added", [k.good], [k.good_bg]) && readable("removed", [k.bad], [k.bad_bg])
+        assert readable("button", [hero.ink(k.theme.accent_foreground)], [hero.ink(k.theme.accent)])
+        assert readable("segment", [hero.ink(k.theme.segment_foreground)], [hero.ink(k.theme.segment)])
+    }
+}
+
+test "the look follows macOS without clearing a notice" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let s = State { db_path: "/nonexistent/obelisk.sqlite", notice: "Created a file." }
+        assert s.look.theme.is_dark()
+        send(mut s, .Look(false))
+        assert !s.look.theme.is_dark() && s.notice == "Created a file."
+        send(mut s, .Look(true))
+        assert s.look.theme.is_dark()
+    }
+}

@@ -208,13 +208,13 @@ test "renders Memories active and archived tabs, sync-ready metadata, markdown b
     expectCall("obelisk.loadSession", args: ["sess-02"], count: 1)
 }
 
-test "renders Settings DB path, Finder reveal, Spotlight .metadata_never_index creation, obelisk --build, and 17 providers" {
+test "renders Settings DB path, Finder reveal, Spotlight .metadata_never_index creation, obelisk --build, and 8 providers" {
     select("nav-segments", 2)
     advance(50)
     expect(state("navTab") == 2)
     expectCall("obelisk.loadSettings", count: 1)
     expect(element("settings-db-path").visible && element("settings-db-path").text == "/Users/dev/.obelisk/obelisk.sqlite")
-    expect(count(state("settings").providers) == 17)
+    expect(count(state("settings").providers) == 8)
     expect(element("provider-row-antigravity").exists && element("provider-row-claude").exists)
 
     tap("reveal-db-btn")

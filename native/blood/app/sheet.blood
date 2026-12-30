@@ -1,0 +1,104 @@
+namespace obelisk.app
+
+const OVERSCAN: f32 = 300.0
+const KEPT_ON_PAGE: f32 = 40.0
+
+pub struct Sheet {
+    pub rows: Vec<Row> = [],
+    pub anchor: u64 = 0,
+    pub within: f32 = 0.0,
+    pub view: f32 = 0.0,
+    pub stale: bool = true,
+}
+
+@derive(Copy)
+pub struct Span { pub first: u64, pub end: u64 }
+
+fn Row.looks_like(r: Row, other: Row) -> bool { r.kind == other.kind && r.text == other.text }
+
+pub fn Sheet.replace(mut t: Sheet, mut rows: Vec<Row>, anchor: u64) {
+    let seen = t.shown(t.view)
+    for ix in seen.first..seen.end {
+        if anchor + ix < t.anchor { continue }
+        let at = anchor + ix - t.anchor
+        if at < rows.len() && rows[at].looks_like(t.rows[ix]) { rows[at].h = t.rows[ix].h }
+    }
+    std.mem.swap(mut t.rows, mut rows)
+    t.anchor = anchor
+    if t.anchor >= t.rows.len() {
+        t.anchor = 0
+        t.within = 0.0
+    }
+    t.stale = true
+}
+
+fn Sheet.splice(mut t: Sheet, from: u64, to: u64, mut fresh: Vec<Row>) {
+    let end = t.rows.len()
+    let until = from + fresh.len()
+    for _ in to..until { t.rows.push(Row { kind: .Gap }) }
+    let room = t.rows.len()
+    if until > to { std.slice.rotate(mut t.rows, to, end, room) } else { std.slice.rotate(mut t.rows, until, to, room) }
+    t.rows.truncate(end + until - to)
+    for i in 0..fresh.len() { std.mem.swap(mut t.rows[from + i], mut fresh[i]) }
+    t.stale = true
+}
+
+priv fn Sheet.down(t: Sheet, room: f32) -> (u64, f32) {
+    let end = t.anchor
+    let below = -t.within
+    while end < t.rows.len() && below < room {
+        below += t.rows[end].h
+        end += 1
+    }
+    (end, below)
+}
+
+pub fn Sheet.shown(t: Sheet, view: f32) -> Span {
+    let first = t.anchor
+    let above: f32 = 0.0
+    while first > 0 && above < OVERSCAN {
+        first -= 1
+        above += t.rows[first].h
+    }
+    Span { first, end: t.down(view + OVERSCAN).0 }
+}
+
+pub fn Sheet.settle(mut t: Sheet, w: ui.Scene<Msg>, mark: Option<u64>) -> bool {
+    let list = ui.key("app").child("detail").child("timeline")
+    let .Some(box) = w.rect_of(list) else { return false }
+    t.view = box.h
+    let late = w.wants_frame_now()
+    if std.mem.replace(mut t.stale, false) && late { return t.scroll(0.0) }
+    let redraw = false
+    let drawn = t.shown(w.vp().h)
+    for ix in drawn.first..drawn.end {
+        let .Some(r) = w.rect_of(list.index(ix)) else { continue }
+        redraw = redraw || (r.h != t.rows[ix].h && mark == .Some(t.rows[ix].item))
+        t.rows[ix].h = r.h
+    }
+    let moved = t.scroll(0.0)
+    let end = t.down(t.view).0
+    redraw || moved || (!late && end > 0 && w.rect_of(list.index(end - 1)) is .None)
+}
+
+priv fn Sheet.move_by(mut t: Sheet, dy: f32) {
+    t.within += dy
+    while t.within < 0.0 && t.anchor > 0 {
+        t.anchor -= 1
+        t.within += t.rows[t.anchor].h
+    }
+    while t.anchor + 1 < t.rows.len() && t.within >= t.rows[t.anchor].h {
+        t.within -= t.rows[t.anchor].h
+        t.anchor += 1
+    }
+    t.within = std.num.max(t.within, 0.0)
+}
+
+pub fn Sheet.scroll(mut t: Sheet, dy: f32) -> bool {
+    let anchor = t.anchor
+    let within = t.within
+    t.move_by(dy)
+    let short = t.view - t.down(t.view).1
+    if short > 0.0 { t.move_by(-short) }
+    anchor != t.anchor || within != t.within
+}

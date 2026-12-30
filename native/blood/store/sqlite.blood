@@ -1,0 +1,295 @@
+namespace obelisk.store
+
+pub enum DbError {
+    NotFound { path: str },
+    Sqlite { op: str, code: i32, detail: str },
+    BadText { op: str },
+}
+
+pub enum Bind {
+    Int(i64),
+    Float(f64),
+    Text(str),
+}
+
+pub shareable extern service Sqlite {
+    fn open_v2(path: std.ffi.CStr, mut db: u64, flags: i32, vfs: u64) -> i32 = "sqlite3_open_v2";
+    fn close_v2(db: u64) -> i32 = "sqlite3_close_v2";
+    fn errmsg(db: u64) -> u64 = "sqlite3_errmsg";
+    fn exec(db: u64, sql: std.ffi.CStr, cb: u64, ctx: u64, err: u64) -> i32 = "sqlite3_exec";
+    fn prepare_tail(db: u64, sql: std.ffi.CStr, n: i32, mut st: u64, mut tail: u64) -> i32 = "sqlite3_prepare_v2";
+    fn bind_text(st: u64, i: i32, @ptr text: [u8], n: i32, destructor: i64) -> i32 = "sqlite3_bind_text";
+    fn bind_int64(st: u64, i: i32, v: i64) -> i32 = "sqlite3_bind_int64";
+    fn bind_double(st: u64, i: i32, v: f64) -> i32 = "sqlite3_bind_double";
+    fn step(st: u64) -> i32 = "sqlite3_step";
+    fn reset(st: u64) -> i32 = "sqlite3_reset";
+    fn clear_bindings(st: u64) -> i32 = "sqlite3_clear_bindings";
+    fn stmt_busy(st: u64) -> i32 = "sqlite3_stmt_busy";
+    fn stmt_readonly(st: u64) -> i32 = "sqlite3_stmt_readonly";
+    fn finalize(st: u64) -> i32 = "sqlite3_finalize";
+    fn column_count(st: u64) -> i32 = "sqlite3_column_count";
+    fn column_name(st: u64, i: i32) -> u64 = "sqlite3_column_name";
+    fn column_type(st: u64, i: i32) -> i32 = "sqlite3_column_type";
+    fn column_text(st: u64, i: i32) -> u64 = "sqlite3_column_text";
+    fn column_bytes(st: u64, i: i32) -> i32 = "sqlite3_column_bytes";
+    fn column_int64(st: u64, i: i32) -> i64 = "sqlite3_column_int64";
+    fn column_double(st: u64, i: i32) -> f64 = "sqlite3_column_double";
+    fn value_text(v: u64) -> u64 = "sqlite3_value_text";
+    fn value_bytes(v: u64) -> i32 = "sqlite3_value_bytes";
+    fn result_int(ctx: u64, v: i32) = "sqlite3_result_int";
+    fn create_function(
+        db: u64, name: std.ffi.CStr, args: i32, flags: i32, ctx: u64, call: std.ffi.CFn<fn(u64, i32, u64) -> ()>, step: u64, done: u64,
+    ) -> i32 = "sqlite3_create_function";
+    @c_symbol("obelisk_catalogue_contains")
+    fn contains_fn() -> std.ffi.CFn<fn(u64, i32, u64) -> ()>;
+    fn holds(text: u64, text_bytes: u64, needle: u64, needle_bytes: u64) -> bool = "obelisk_holds";
+    fn strlen(at: u64) -> u64 = "strlen";
+    fn memcpy_words(@ptr mut dst: [u64], src: u64, n: u64) -> u64 = "memcpy";
+    fn memcpy(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "memcpy";
+    @target(os: "macos")
+    fn mach_task_self() -> u32 = "mach_task_self";
+    @target(os: "macos")
+    fn task_info(task: u32, flavor: u32, @ptr mut info: [u64], mut count: u32) -> i32 = "task_info";
+}
+
+const SQLITE_OK: i32 = 0
+const SQLITE_ROW: i32 = 100
+const SQLITE_DONE: i32 = 101
+const SQLITE_INTEGER: i32 = 1
+const SQLITE_FLOAT: i32 = 2
+const SQLITE_NULL: i32 = 5
+const SQLITE_CANTOPEN: i32 = 14
+const SQLITE_MISUSE: i32 = 21
+const OPEN_READONLY: i32 = 1
+const OPEN_READWRITE: i32 = 2
+const OPEN_NOMUTEX: i32 = 32768
+const UTF8_DETERMINISTIC: i32 = 2049
+const SQLITE_STATIC: i64 = 0
+const KEPT_STATEMENTS: u64 = 64
+
+priv struct Statement { sql: str, raw: u64 }
+
+priv struct Cache { statements: Vec<Statement> = [], hits: u64 = 0, misses: u64 = 0, memories: u64 = 0 }
+const CACHE_KEY: std.hot.BoxKey<Cache> = std.hot.box_key<Cache>()
+
+pub linear struct Db {
+    priv handle: u64,
+    priv cache: u64,
+}
+
+@derive(Copy)
+pub struct Row { priv stmt: u64 }
+
+pub fn DbError.message(e: DbError) -> str {
+    match e {
+        .NotFound { path } => "Obelisk database not found at $path; run `obelisk --build` to initialize the index"
+        .Sqlite { op, code, detail } => "Obelisk database could not $op: $detail (SQLite code $code)"
+        .BadText { op } => "Obelisk database could not $op: the text contains a NUL byte"
+    }
+}
+
+priv fn failure(handle: u64, op: str, code: i32) -> DbError needs { Sqlite } {
+    DbError.Sqlite { op: op.clone(), code, detail: c_text(Sqlite.errmsg(handle)) }
+}
+
+priv fn copy_text(at: u64, n: i32) -> str needs { Sqlite } {
+    if at == 0 || n <= 0 { return "" }
+    let length = n.to_u64()
+    if length <= 23 {
+        let short: [u8; 23] = [0; 23]
+        let _ = Sqlite.memcpy(mut short, at, length)
+        return std.text.from_utf8_lossy(short[0..length])
+    }
+    let long = std.bytes.Bytes.zeroed(length)
+    let _ = Sqlite.memcpy(mut long.slice_mut(0, length), at, length)
+    long.into_str_lossy()
+}
+
+priv fn c_text(at: u64) -> str needs { Sqlite } {
+    if at == 0 { "" } else { copy_text(at, Sqlite.strlen(at).to_i32()) }
+}
+
+@c_fn("obelisk_catalogue_contains")
+pub fn catalogue_contains(ctx: u64, argc: i32, argv: u64) needs { Sqlite } {
+    let found = argc == 4 && argv != 0 && any_holds_last(argv)
+    Sqlite.result_int(ctx, if found { 1 } else { 0 })
+}
+
+priv fn any_holds_last(argv: u64) -> bool needs { Sqlite } {
+    let values: [u64; 4] = [0; 4]
+    let _ = Sqlite.memcpy_words(mut values, argv, 32)
+    let needle = Sqlite.value_text(values[3])
+    if needle == 0 { return false }
+    let needle_bytes = Sqlite.value_bytes(values[3]).to_u64()
+    for value in values[0..3] {
+        let text = Sqlite.value_text(value)
+        if text != 0 && Sqlite.holds(text, Sqlite.value_bytes(value).to_u64(), needle, needle_bytes) { return true }
+    }
+    false
+}
+
+@c_fn("obelisk_holds")
+pub fn holds(text: [u8], needle: [u8]) -> bool {
+    if needle.len() > 256 || !std.bytes.is_ascii(needle) {
+        let wanted = std.text.lower(std.text.from_utf8_lossy(needle))
+        if std.bytes.is_ascii(text) && !std.text.is_ascii(wanted) { return false }
+        return std.text.lower(std.text.from_utf8_lossy(text)).contains(wanted)
+    }
+    if needle.is_empty() { return true }
+    let small = std.text.ascii_lower(needle[0])
+    let capital = std.text.ascii_upper(needle[0])
+    let from = std.bytes.find_byte2(text, 0, text.len(), small, capital)
+    while from + needle.len() <= text.len() {
+        let matched: u64 = 1
+        while matched < needle.len() && std.text.ascii_lower(text[from + matched]) == std.text.ascii_lower(needle[matched]) { matched += 1 }
+        if matched == needle.len() { return true }
+        from = std.bytes.find_byte2(text, from + 1, text.len(), small, capital)
+    }
+    false
+}
+
+pub fn Db.open(path: str) -> Db needs { Sqlite, std.sys.Fs } fails { DbError } {
+    if !(std.sys.Fs.exists(path) ?? false) { fail .NotFound { path: path.clone() } }
+    let settled = file_bytes("$path-wal") == 0
+    let (access, other) = if settled { (OPEN_READWRITE, OPEN_READONLY) } else { (OPEN_READONLY, OPEN_READWRITE) }
+    open_with(path, access) catch { e => {
+        if !settled && !(e is .Sqlite { code: SQLITE_CANTOPEN, .. }) { fail e }
+        open_with(path, other)?
+    } }
+}
+
+priv fn open_with(path: str, access: i32) -> Db needs { Sqlite } fails { DbError } {
+    let handle: u64 = 0
+    let op = "open the index"
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(path) catch { _ => { fail .BadText { op } } }
+        let rc = Sqlite.open_v2(name, mut handle, access | OPEN_NOMUTEX, 0)
+        if rc == SQLITE_OK {
+            op = "configure the connection"
+            let sql = c"PRAGMA query_only = ON; PRAGMA busy_timeout = 250; PRAGMA cache_size = -16000; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 67108864;"
+            rc = Sqlite.exec(handle, sql, 0, 0, 0)
+        }
+        if rc == SQLITE_OK {
+            op = "register catalogue search"
+            rc = Sqlite.create_function(handle, c"catalogue_contains", 4, UTF8_DETERMINISTIC, 0, Sqlite.contains_fn(), 0, 0)
+        }
+        if rc != SQLITE_OK {
+            let e = failure(handle, op, rc)
+            let _ = Sqlite.close_v2(handle)
+            fail e
+        }
+    }
+    Db { handle, cache: std.hot.box_new_shared(Cache {}) }
+}
+
+pub fn Db.close(move db: Db) needs { Sqlite } {
+    let Db { handle, cache } = move db
+    let last: Cache = std.hot.box_into_inner(cache)
+    for statement in last.statements { let _ = Sqlite.finalize(statement.raw) }
+    let _ = Sqlite.close_v2(handle)
+}
+
+priv fn db_memories_flags(db: Db) -> u64 { std.hot.with_box<Cache, u64>(db.cache) { cache => cache.memories } }
+
+priv fn db_set_memories_flags(db: Db, flags: u64) { std.hot.with_box_mut<Cache, ()>(db.cache) { cache => cache.memories = flags } }
+
+priv fn db_cache_hits(db: Db) -> u64 { std.hot.with_box<Cache, u64>(db.cache) { cache => cache.hits } }
+
+priv fn db_cache_misses(db: Db) -> u64 { std.hot.with_box<Cache, u64>(db.cache) { cache => cache.misses } }
+
+pub fn Row.is_null(r: Row, i: i32) -> bool needs { Sqlite } { Sqlite.column_type(r.stmt, i) == SQLITE_NULL }
+
+pub fn Row.text(r: Row, i: i32) -> str needs { Sqlite } {
+    let at = Sqlite.column_text(r.stmt, i)
+    copy_text(at, Sqlite.column_bytes(r.stmt, i))
+}
+
+pub fn Row.int(r: Row, i: i32) -> i64 needs { Sqlite } { Sqlite.column_int64(r.stmt, i) }
+
+pub fn Row.float(r: Row, i: i32) -> f64 needs { Sqlite } { Sqlite.column_double(r.stmt, i) }
+
+pub fn Row.text_opt(r: Row, i: i32) -> Option<str> needs { Sqlite } { if r.is_null(i) { .None } else { .Some(r.text(i)) } }
+
+pub fn Row.int_opt(r: Row, i: i32) -> Option<i64> needs { Sqlite } { if r.is_null(i) { .None } else { .Some(r.int(i)) } }
+
+priv fn Db.statement(db: Db, op: str, sql: str) -> u64 needs { Sqlite } fails { DbError } {
+    let .Claimed { value: ticket } = move std.hot.try_box_ticket(db.cache, CACHE_KEY) else { fail failure(db.handle, op, SQLITE_MISUSE) }
+    let (lease, cache) = std.hot.box_open(move ticket)
+    defer std.hot.box_restore(move lease, move cache)
+    for known in cache.statements {
+        if known.sql == sql && Sqlite.stmt_busy(known.raw) == 0 {
+            cache.hits += 1
+            return known.raw
+        }
+    }
+    cache.misses += 1
+    let raw: u64 = 0
+    let tail: u64 = 0
+    provide { std.mem.Arena } {
+        let text = std.ffi.CStr.from_str(sql) catch { _ => { fail .BadText { op: op.clone() } } }
+        let rc = Sqlite.prepare_tail(db.handle, text, -1, mut raw, mut tail)
+        if rc != SQLITE_OK { fail failure(db.handle, op, rc) }
+    }
+    if cache.statements.len() >= KEPT_STATEMENTS {
+        let idle = cache.statements.find_index { known => Sqlite.stmt_busy(known.raw) == 0 } ?? cache.statements.len()
+        if cache.statements.try_remove(idle) is .Some(oldest) { let _ = Sqlite.finalize(oldest.raw) }
+    }
+    cache.statements.push(Statement { sql: sql.clone(), raw })
+    raw
+}
+
+pub fn Db.query<T>(db: Db, op: str, sql: str, binds: Vec<Bind>, read: (Row) -> T) -> Vec<T> needs { Sqlite } fails { DbError } {
+    let stmt = db.statement(op, sql)?
+    if stmt == 0 { return [] }
+    defer {
+        let _ = Sqlite.clear_bindings(stmt)
+        let _ = Sqlite.reset(stmt)
+    }
+    for i in 0..binds.len() {
+        let at = i.to_i32() + 1
+        let rc = match binds[i] {
+            .Int(v) => Sqlite.bind_int64(stmt, at, v)
+            .Float(v) => Sqlite.bind_double(stmt, at, v)
+            .Text(s) => {
+                let raw: [u8] = s
+                Sqlite.bind_text(stmt, at, raw, raw.len().to_i32(), SQLITE_STATIC)
+            }
+        }
+        if rc != SQLITE_OK { fail failure(db.handle, op, rc) }
+    }
+    let out: Vec<T> = []
+    let rc = Sqlite.step(stmt)
+    while rc == SQLITE_ROW {
+        out.push(read(Row { stmt }))
+        rc = Sqlite.step(stmt)
+    }
+    if rc != SQLITE_DONE { fail failure(db.handle, op, rc) }
+    out
+}
+
+fn Db.snapshot<T>(db: Db, read: () -> T fails E) -> T needs { Sqlite } fails { DbError, E } {
+    let _ = db.query("start a snapshot", "SAVEPOINT snapshot", []) { _ => () }?
+    defer { let _ = db.query("end the snapshot", "RELEASE snapshot", []) { _ => () } ?? [] }
+    read()?
+}
+
+pub fn Db.into_ffi_slot(move db: Db) -> u64 needs { Sqlite } {
+    match std.hot.try_box_new_shared(move db) {
+        .Ok(slot) => slot
+        .Err(refused) => {
+            refused.close()
+            0
+        }
+    }
+}
+
+pub fn take_ffi_db(slot: u64) -> Option<Db> needs { Sqlite } { std.hot.try_box_take(slot) }
+
+pub fn restore_ffi_db(slot: u64, move db: Db) needs { Sqlite } {
+    if std.hot.try_box_put(slot, move db) is .Some(orphan) { orphan.close() }
+}
+
+pub fn close_ffi_slot(slot: u64) needs { Sqlite } {
+    let taken: Option<Db> = std.hot.try_box_into_inner(slot)
+    if move taken is .Some(db) { db.close() }
+}

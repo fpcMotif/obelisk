@@ -1,0 +1,21 @@
+Package {
+    name: "obelisk.app"
+    version: "0.2.0"
+    entry: "obelisk.app.main"
+    deps: [
+        Dep { name: "obelisk.store", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "hero.core", source: .Git { url: "https://github.com/Porabuild/BloodHeroUI.git", tag: "v0.2.0", path: "packages/core" } }
+        Dep { name: "hero.theme", source: .Git { url: "https://github.com/Porabuild/BloodHeroUI.git", tag: "v0.2.0", path: "packages/theme" } }
+        Dep { name: "hero", source: .Git { url: "https://github.com/Porabuild/BloodHeroUI.git", tag: "v0.2.0", path: "packages/components" } }
+    ]
+    ffi: Ffi {
+        symbols: ["obelisk_dark", "obelisk_wake", "obelisk_watch_look", "blood_mac_register_material"]
+        macos: Link {
+            c_sources: ["native/look_mac.c"]
+            frameworks: ["CoreFoundation"]
+        }
+    }
+}

@@ -1,0 +1,144 @@
+namespace obelisk.ffi
+
+priv fn copy_to_out(json: str, mut out: [u8]) -> i64 {
+    let raw: [u8] = json
+    let n = raw.len()
+    if n > out.len() {
+        if n <= 1 { return -2 }
+        return -(n.to_i64())
+    }
+    for i in 0..n {
+        out[i] = raw[i]
+    }
+    n.to_i64()
+}
+
+priv fn resolve_ffi_paths(raw_db: [u8]) -> Option<obelisk.store.Paths> needs { std.sys.Env, std.sys.Fs } {
+    let .Ok(s) = try std.text.from_utf8_slice(raw_db) else { return .None }
+    if s.is_empty() {
+        let def = try obelisk.store.default_paths()
+        return def.ok()
+    }
+    .Some(obelisk.store.explicit_paths(s))
+}
+
+priv fn answer_to_out(db_path: [u8], move request: obelisk.store.Request, mut out: [u8]) -> i64
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, obelisk.store.Sqlite } {
+    let .Some(paths) = resolve_ffi_paths(db_path) else { return -1 }
+    let answered = try obelisk.store.answer_json(paths, move request)
+    match answered {
+        .Ok(json) => copy_to_out(json, mut out)
+        .Err(_) => -1
+    }
+}
+
+priv fn search_query(query: [u8], limit: u64, snippet_tokens: i64, context_limit: u64) -> Option<obelisk.store.CliSearchQuery> {
+    if context_limit > 6 || snippet_tokens > 64 { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(query) else { return .None }
+    .Some(obelisk.store.CliSearchQuery {
+        text,
+        limit,
+        context_limit,
+        snippet_tokens: if snippet_tokens <= 0 { .None } else { .Some(snippet_tokens) },
+    })
+}
+
+@export("obelisk_blood_version")
+pub fn ffi_version() -> u32 {
+    200u32
+}
+
+@export("obelisk_blood_open")
+pub fn ffi_open(db_path: [u8]) -> u64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let .Some(paths) = resolve_ffi_paths(db_path) else { return 0 }
+        let opened = try obelisk.store.Db.open(paths.db_path)
+        match move opened {
+            .Ok(db) => db.into_ffi_slot()
+            .Err(_) => 0
+        }
+    }
+}
+
+@export("obelisk_blood_close")
+pub fn ffi_close(slot: u64) {
+    provide { obelisk.store.Sqlite } {
+        obelisk.store.close_ffi_slot(slot)
+    }
+}
+
+@export("obelisk_blood_search_handle_json")
+pub fn ffi_search_handle_json(slot: u64, query: [u8], limit: u64, snippet_tokens: i64, context_limit: u64, mut out: [u8]) -> i64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let .Some(q) = search_query(query, limit, snippet_tokens, context_limit) else { return -1 }
+        let .Some(db) = obelisk.store.take_ffi_db(slot) else { return -1 }
+        let answered = try obelisk.store.search_json(db, q)
+        obelisk.store.restore_ffi_db(slot, move db)
+        match answered {
+            .Ok(json) => copy_to_out(json, mut out)
+            .Err(_) => -1
+        }
+    }
+}
+
+@export("obelisk_blood_search_json")
+pub fn ffi_search_json(db_path: [u8], query: [u8], limit: u64, snippet_tokens: i64, context_limit: u64, mut out: [u8]) -> i64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let .Some(q) = search_query(query, limit, snippet_tokens, context_limit) else { return -1 }
+        answer_to_out(db_path, .Search(q), mut out)
+    }
+}
+
+@export("obelisk_blood_catalogue_json")
+pub fn ffi_catalogue_json(db_path: [u8], source: [u8], project: [u8], text: [u8], limit: u64, offset: u64, mut out: [u8]) -> i64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let .Ok(src_str) = try std.text.from_utf8_slice(source) else { return -1 }
+        let .Ok(proj_str) = try std.text.from_utf8_slice(project) else { return -1 }
+        let .Ok(text_str) = try std.text.from_utf8_slice(text) else { return -1 }
+        let q = obelisk.store.CatalogueQuery {
+            source: obelisk.store.source_filter(src_str),
+            project: proj_str,
+            text: text_str,
+            limit,
+            offset,
+        }
+        answer_to_out(db_path, .Sessions(q), mut out)
+    }
+}
+
+@export("obelisk_blood_session_detail_json")
+pub fn ffi_session_detail_json(db_path: [u8], session_id: [u8], mut out: [u8]) -> i64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let .Ok(sid) = try std.text.from_utf8_slice(session_id) else { return -1 }
+        if sid.is_empty() { return -1 }
+        answer_to_out(db_path, .Session(sid), mut out)
+    }
+}
+
+@export("obelisk_blood_diagnostics_json")
+pub fn ffi_diagnostics_json(db_path: [u8], mut out: [u8]) -> i64 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        answer_to_out(db_path, .Diagnostics, mut out)
+    }
+}
+
+@export("obelisk_blood_scan_jsonl")
+pub fn ffi_scan_jsonl(file_path: [u8], mut out_stats: [u64]) -> i32 {
+    provide { std.sys.Host } {
+        if out_stats.len() < 5 { return -1 }
+        let .Ok(path) = try std.text.from_utf8_slice(file_path) else { return -1 }
+        if path.is_empty() { return -1 }
+        let res = try obelisk.store.scan_jsonl_file(path)
+        match res {
+            .Ok(st) => {
+                out_stats[0] = st.bytes
+                out_stats[1] = st.lines
+                out_stats[2] = st.user_records
+                out_stats[3] = st.assistant_records
+                out_stats[4] = st.tool_records
+                0
+            }
+            .Err(_) => -1
+        }
+    }
+}

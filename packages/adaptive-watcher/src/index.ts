@@ -340,9 +340,8 @@ export function createAdaptiveWatcher({
         // Evicted while its stat was in flight: stay evicted — do not
         // re-insert a baseline or report (the hard cap must hold).
         if (isHot && !hotFiles.has(file)) continue;
-        // Unit keys are not always files (Kimi's key is the session
-        // directory); polling a directory cannot see appends to the wire
-        // file inside it, and the tree watch already covers it.
+        // Unit keys are not always files (a key can be a directory);
+        // polling a directory cannot see appends to the files inside it, and the tree watch already covers it.
         if (isHot && next !== null && next.isDirectory) {
           hotFiles.delete(file);
           baselines.delete(file);

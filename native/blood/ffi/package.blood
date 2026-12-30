@@ -1,0 +1,10 @@
+Package {
+    name: "obelisk.ffi"
+    version: "0.2.0"
+    deps: [
+        Dep { name: "obelisk.store", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["obelisk_blood_*"]
+    }
+}

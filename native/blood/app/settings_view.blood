@@ -1,0 +1,123 @@
+namespace obelisk.app
+
+const LABEL_W: f32 = 100.0
+const BUILD_NOTE: str = "Runs `obelisk --build`, which reads every session again. This app never writes to the index itself."
+const SPOTLIGHT_NOTE: str = "A .metadata_never_index file in the data folder asks Spotlight to skip the index files."
+
+priv fn draw_fact(mut v: ui.View<Msg>, k: Look, label: str, value: str, note: str) {
+    v.row(label, ui.Box { align: .Center }) { mut v =>
+        words(mut v, "label", label, 12.0, 0, k.muted)
+        v.space()
+        words(mut v, "value", value, 12.0, ui.FACE_MEDIUM, k.ink)
+        if !note.is_empty() { words(mut v, "note", note, 12.0, 0, k.faint) }
+    }
+}
+
+pub fn draw_glance(mut v: ui.View<Msg>, s: State) {
+    let k: view Look = s.look
+    let st: view obelisk.store.Stats = s.stats
+    v.scroll("glance", ui.Box { h: .Fill }) { mut v =>
+        v.col("facts", ui.Box { gap: 12.0, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+            hero.heading(mut v, "head", "Index at a glance", k.theme, .H6)
+            if !s.ready {
+                words(mut v, "none", "No index has been read yet.", 12.0, 0, k.faint)
+                return
+            }
+            v.col("size", ui.Box { gap: 4.0 }) { mut v =>
+                words(mut v, "value", bytes_label(st.db_bytes), 32.0, serif(), k.ink)
+                words(mut v, "label", "Index file", 12.0, 0, k.muted)
+            }
+            draw_fact(mut v, k, "Waiting in the WAL file", bytes_label(st.wal_bytes), "")
+            draw_fact(mut v, k, "Titled sessions", "${st.titled_sessions}", "")
+            draw_fact(mut v, k, "Quiet sessions", "${st.quiet_sessions}", "")
+            draw_fact(mut v, k, "Active memories", "${st.active_memories}", "")
+            draw_fact(mut v, k, "Archived memories", "${st.archived_memories}", "")
+            hero.separator(mut v, "rule", .Horizontal, k.theme)
+            hero.heading(mut v, "sources", "Sessions by source", k.theme, .H6)
+            for src in st.sources {
+                v.col("source ${src.source}", ui.Box { gap: 6.0 }) { mut v =>
+                    let when = " · indexed ${short_time(or_text(src.last_indexed, ""))}"
+                    draw_fact(mut v, k, ui.tokens.fit(src.source, 20, .Right), "${src.sessions}", when)
+                    let share = src.sessions.to_f32() / std.num.max(st.titled_sessions + st.quiet_sessions, 1).to_f32()
+                    hero.meter(mut v, "share", "", share, k.theme, hero.Progress { width: ROOM - 8.0, height: 4.0 })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_card(mut v: ui.View<Msg>, k: Look, key: str, title: str, note: str, body: (mut ui.View<Msg>) -> ()) {
+    hero.card(mut v, key, k.theme, hero.Card {}) { mut v =>
+        hero.card_title(mut v, title, k.theme)
+        if !note.is_empty() { hero.card_description(mut v, note, k.theme) }
+        body(mut v)
+    }
+}
+
+priv fn draw_file(mut v: ui.View<Msg>, k: Look, key: str, f: KnownFile, cells: u64) {
+    let pad = ui.Insets { right: if f.there { 0.0 } else { LINK_PAD } }
+    v.row(key, ui.Box { h: .Fixed { pt: 32.0 }, gap: 10.0, align: .Center, pad }) { mut v =>
+        v.text_box("label", f.label, .Fixed { pt: LABEL_W }, .Hug, v.style(type_style(12.0, 0, k.muted)))
+        fitted_words(mut v, "path", ui.tokens.fit(f.path, cells, .Left), 11.5, ui.FACE_MONO, k.ink)
+        if f.there {
+            link(mut v, k, "show", "Show in Finder", Msg.Config(.Show(f.path.clone())))
+        } else {
+            words(mut v, "missing", "Not created yet", 11.5, 0, k.faint)
+        }
+    }
+}
+
+priv fn draw_build(mut v: ui.View<Msg>, k: Look, c: Config, now: i64) {
+    if c.building {
+        v.row("busy", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            hero.spinner(mut v, "arc", "", k.theme, .Accent, 16.0)
+            words(mut v, "text", "Rebuilding the index, ${duration_label((now - c.started) * 1000)}", 12.5, ui.FACE_MEDIUM, k.ink)
+        }
+        return
+    }
+    v.row("go", ui.Box {}) { mut v => action(mut v, k, "build", "Rebuild index", .RefreshCw, false, Msg.Config(.Build)) }
+    if c.result is .Some(r) {
+        draw_alert(mut v, k, "result", r.summary, if r.ok { .Success } else { .Danger })
+        let well = ui.Box { pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { radius: 6.0, ..surface(k.code) }) }
+        if !r.output.is_empty() { v.col("output", well) { mut v => words(mut v, "text", r.output, 11.5, ui.FACE_MONO, k.muted) } }
+    }
+}
+
+pub fn draw_settings(mut v: ui.View<Msg>, s: State) {
+    let k: view Look = s.look
+    let c: view Config = s.config
+    let cells = std.num.max((pane_width(mut v) - LABEL_W - 200.0) / 7.1, 5.0).to_u64()
+    v.scroll("settings", ui.Box { h: .Fill }) { mut v =>
+        v.col("cards", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            draw_card(mut v, k, "files", "Files", layout_label(s.paths.layout)) { mut v =>
+                hero.card_content(mut v) { mut v =>
+                    for i in 0..c.files.len() { draw_file(mut v, k, "f$i", c.files[i], cells) }
+                }
+            }
+            draw_card(mut v, k, "build", "Index", BUILD_NOTE) { mut v => draw_build(mut v, k, c, s.now) }
+            draw_card(mut v, k, "spotlight", "Spotlight", SPOTLIGHT_NOTE) { mut v =>
+                if c.marked {
+                    hero.chip(mut v, "on", "The file is in place.", k.theme, hero.Chip { color: .Success, icon: .Some(.Check) })
+                } else {
+                    v.row("go", ui.Box {}) { mut v => action(mut v, k, "protect", "Create the file", .FilePlus, false, Msg.Config(.Protect)) }
+                }
+            }
+            let .Some(p) = c.pragmas else { return }
+            let facts = [
+                ("Access", if p.read_only { "Read only" } else { "Read and write" }), ("Journal", p.journal_mode.clone())
+                ("Wait when busy", "${p.busy_timeout_ms} ms"), ("Page cache", cache_label(p.cache_size))
+                ("Mapped memory", bytes_label(std.num.max(p.mmap_size, 0).to_u64()))
+            ]
+            draw_card(mut v, k, "connection", "Database connection", "") { mut v =>
+                hero.columns(mut v, "facts", hero.Columns { min_width: 96.0, gap: 12.0, most: 5 }) { mut v =>
+                    for (label, value) in facts {
+                        v.col(label, ui.Box { gap: 4.0 }) { mut v =>
+                            words(mut v, "label", label, 11.5, 0, k.muted)
+                            words(mut v, "value", value, 12.5, ui.FACE_MEDIUM, k.ink)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

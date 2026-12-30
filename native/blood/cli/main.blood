@@ -1,0 +1,184 @@
+namespace obelisk.cli
+
+priv fn resolve_cli_paths(override_db: Option<str>) -> Result<obelisk.store.Paths, str> needs { std.sys.Env, std.sys.Fs } {
+    if override_db is .Some(raw) {
+        return .Ok(obelisk.store.explicit_paths(raw))
+    }
+    let resolved = try obelisk.store.default_paths()
+    match resolved {
+        .Ok(p) => .Ok(p)
+        .Err(e) => .Err(e.message())
+    }
+}
+
+priv fn scan_path_tree(target: str) -> ScanJson needs { std.sys.Fs } fails { std.sys.IoError } {
+    let total = obelisk.store.JsonlScanStats.default()
+    let files: u64 = 0
+    let st = std.sys.Fs.stat(target)?
+    let found: Vec<str> = []
+    let stack: Vec<str> = []
+    if st.kind == .Dir { stack.push(target.clone()) } else { found.push(target.clone()) }
+    while (try stack.pop()).ok() is .Some(dir) {
+        let entries = std.sys.Fs.list(dir)?
+        entries.sort_by { a, b => a.name.cmp(b.name) }
+        for entry in entries {
+            if entry.name == "." || entry.name == ".." {
+                continue
+            }
+            let child = std.path.join(dir, entry.name)
+            if entry.kind == .Dir {
+                stack.push(child)
+            } else if entry.kind == .File && entry.name.ends_with(".jsonl") {
+                found.push(child)
+            } else if entry.kind == .Symlink && entry.name.ends_with(".jsonl") {
+                let linked = try std.sys.Fs.stat(child)
+                if linked is .Ok(info) && info.kind == .File { found.push(child) }
+            }
+        }
+    }
+    for path in found {
+        let part = obelisk.store.scan_jsonl_file(path)?
+        total.bytes += part.bytes
+        total.lines += part.lines
+        total.user_records += part.user_records
+        total.assistant_records += part.assistant_records
+        total.tool_records += part.tool_records
+        files += 1
+    }
+    ScanJson { files, stats: total, elapsed_ms: 0.0, mib_per_sec: 0.0 }
+}
+
+priv fn print_json(mut out: std.bytes.Bytes, json: str, compact: bool) -> u8 {
+    if compact {
+        out.push_str(json)
+    } else {
+        let options = std.json.PrettyOptions { max_output: std.u64.MAX }
+        std.json.format_pretty_into(json, options, mut out) catch { std.json.Bad { .. } => out.push_str(json) }
+    }
+    out.push_byte('\n')
+    0
+}
+
+priv fn print_error(mut out: std.bytes.Bytes, msg: str) -> u8 {
+    write_cli_error(mut out, msg)
+    1
+}
+
+priv fn exec_request(move request: obelisk.store.Request, db_path: Option<str>, compact: bool, mut out: std.bytes.Bytes) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, obelisk.store.Sqlite } {
+    let paths = match resolve_cli_paths(db_path) {
+        .Ok(p) => p
+        .Err(msg) => { return print_error(mut out, msg) }
+    }
+    let answered = try obelisk.store.answer_json(paths, move request)
+    match move answered {
+        .Ok(json) => print_json(mut out, json, compact)
+        .Err(e) => print_error(mut out, e.message())
+    }
+}
+
+priv fn exec_scan(path: str, compact: bool, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs } {
+    let t0 = std.perf.now_ns()
+    let scanned = try scan_path_tree(path)
+    let t1 = std.perf.now_ns()
+    let .Ok(report) = move scanned else {
+        return print_error(mut out, "Unable to scan JSONL path: $path")
+    }
+    let dt_ns = if t1 > t0 { t1 - t0 } else { 1u64 }
+    let secs = dt_ns.to_f64() / 1000000000.0
+    report.elapsed_ms = std.f64.max(0.001, round_3(dt_ns.to_f64() / 1000000.0))
+    if report.stats.bytes != 0 && secs > 0.0 {
+        report.mib_per_sec = round_3((report.stats.bytes.to_f64() / 1048576.0) / secs)
+    }
+    print_json(mut out, std.json.encode(report), compact)
+}
+
+priv fn exec_measure(db_path: Option<str>, compact: bool, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Env, std.sys.Fs, obelisk.store.Sqlite } {
+    let paths = match resolve_cli_paths(db_path) {
+        .Ok(p) => p
+        .Err(msg) => { return print_error(mut out, msg) }
+    }
+    let t0 = std.perf.now_ns()
+    let opened = try obelisk.store.Db.open(paths.db_path)
+    let t_open = std.perf.now_ns()
+    let db_initialized = false
+    let session_count: u64 = 0
+    let memory_count: u64 = 0
+    let t_query = t_open
+    match move opened {
+        .Ok(db) => {
+            let loaded = try {
+                let st = db.stats(paths.db_path)?
+                let _ = db.projects(.All)?
+                let _ = db.catalogue(obelisk.store.CatalogueQuery { limit: 100 })?
+                (st.total_sessions, st.active_memories)
+            }
+            t_query = std.perf.now_ns()
+            db.close()
+            match loaded {
+                .Ok((sessions, memories)) => {
+                    db_initialized = true
+                    session_count = sessions
+                    memory_count = memories
+                }
+                .Err(e) => { return print_error(mut out, e.message()) }
+            }
+        }
+        .Err(e) => {
+            if !(e is .NotFound { .. }) { return print_error(mut out, e.message()) }
+        }
+    }
+    let t_end = std.perf.now_ns()
+    let open_ns = if t_open > t0 { t_open - t0 } else { 1000u64 }
+    let query_ns = if t_query > t_open { t_query - t_open } else { 1000u64 }
+    let total_ns = if t_end > t0 { t_end - t0 } else { 1000u64 }
+    let json = measure_json(
+        paths.db_path,
+        db_initialized,
+        session_count,
+        memory_count,
+        std.f64.max(0.001, open_ns.to_f64() / 1000000.0),
+        std.f64.max(0.001, query_ns.to_f64() / 1000000.0),
+        std.f64.max(0.001, total_ns.to_f64() / 1000000.0),
+        obelisk.store.task_memory_info(),
+    )
+    print_json(mut out, json, compact)
+}
+
+priv fn run_cli(args: [str], mut out: std.bytes.Bytes, mut err: std.bytes.Bytes) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, obelisk.store.Sqlite } {
+    match move parse_cli_args(args) {
+        .Version => {
+            out.push_str("0.2.0\n")
+            0
+        }
+        .Help => {
+            out.push_str(usage_text())
+            0
+        }
+        .Search(a) => exec_request(.Search(a.query), a.db_path, a.compact, mut out)
+        .Read(request, db_path, compact) => exec_request(move request, db_path, compact, mut out)
+        .Scan(path, compact) => exec_scan(path, compact, mut out)
+        .Measure(db_path, compact) => exec_measure(db_path, compact, mut out)
+        .JsonError(msg) => print_error(mut out, msg)
+        .UsageError => {
+            err.push_str(usage_text())
+            1
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, obelisk.store.Sqlite } {
+        let argv = std.os.args()
+        let out = std.bytes.Bytes.with_capacity(16384)
+        let err = std.bytes.Bytes.new()
+        let code = run_cli(argv.view_of(), mut out, mut err)
+        if !out.is_empty() {
+            let _ = std.sys.Stdio.write_out_or_broken_pipe(out.view_of()) catch { std.sys.IoError { .. } => { return 1 } }
+        }
+        if !err.is_empty() {
+            let _ = std.sys.Stdio.write_err_bytes_no_sigpipe(err.view_of()) catch { std.sys.IoError { .. } => { return 1 } }
+        }
+        code
+    }
+}

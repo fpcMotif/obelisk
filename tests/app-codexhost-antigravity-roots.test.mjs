@@ -25,7 +25,7 @@ for (const runtime of ['Core', 'App', 'built CLI']) for (const nested of [false,
     const rootA = nested ? join(mappingRootB, 'excluded-a') : join(home, 'excluded-a');
     const config = join(home, 'config', 'obelisk', 'settings.json');
     const dbPath = join(home, 'data', 'obelisk', 'obelisk.sqlite');
-    const roots = Object.fromEntries(['antigravity-cli', 'claude', 'codex', 'copilot', 'deepseek', 'devin', 'dsbot', 'hermes', 'kimi', 'kiro', 'minimax', 'omp', 'opencode', 'pi', 'zcode']
+    const roots = Object.fromEntries(['antigravity-cli', 'claude', 'codex', 'omp', 'opencode', 'pi']
       .map(id => [id, '']));
     roots[sourceId] = rootA;
     const settings = { providerRoots: roots };
@@ -35,7 +35,7 @@ for (const runtime of ['Core', 'App', 'built CLI']) for (const nested of [false,
     const env = { ...process.env, HOME: home, USERPROFILE: home, OBELISK_USE_XDG: '1',
       XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'),
       XDG_CACHE_HOME: join(home, 'cache'), XDG_RUNTIME_DIR: join(home, 'runtime'),
-      CODEX_HOME: join(home, 'codex'), CODEXHOST_DATA_DIR: join(home, 'unused-env-root'), DSH_HOME: join(home, 'dsh'), HERMES_HOME: join(home, 'hermes') };
+      CODEX_HOME: join(home, 'codex'), CODEXHOST_DATA_DIR: join(home, 'unused-env-root') };
     delete env.OBELISK_HOME;
     const seed = (root, cwd) => {
       const mapping = structuredClone(mappingFixture);

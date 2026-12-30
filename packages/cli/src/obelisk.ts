@@ -8,14 +8,6 @@ import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { types as utilTypes } from 'node:util';
 
-import {
-  DB_PATH,
-  buildIndex,
-  searchText,
-  executeQuery,
-  executeAttune,
-} from '../../core/src/core.ts';
-
 async function main() {
   const args = process.argv.slice(2);
   const fail = (value: unknown): void => {
@@ -37,6 +29,7 @@ async function main() {
   }
   if (args[0] === '--build') {
     try {
+      const { DB_PATH, buildIndex } = await import('../../core/src/core.ts');
       const result = buildIndex({ force: true });
       if (!('complete' in result) || result.complete !== true) {
         const reason = 'reason' in result && typeof result.reason === 'string'
@@ -101,6 +94,14 @@ async function main() {
         else textParts.push(arg);
       }
       if (!textParts.length) throw new Error('--search requires text');
+      const bloodCli = process.env.OBELISK_BLOOD_CLI;
+      if (bloodCli && process.env.OBELISK_FAST_SEARCH === '1') {
+        const child = spawnSync(bloodCli, args, { stdio: 'inherit' });
+        if (child.error) throw child.error;
+        process.exitCode = child.status ?? 1;
+        return;
+      }
+      const { searchText } = await import('../../core/src/core.ts');
       emit(searchText(textParts.join(' '), searchOpts, { invocationNonce: nonce }));
     } catch (error) { fail(error); }
     return;
@@ -121,12 +122,17 @@ async function main() {
       const nonceCandidates = trimmed.length >= CONTENT_NONCE_MIN_CHARS
         ? [args[1], { value: trimmed, strict: true }]
         : [args[1]];
+      const { executeQuery } = await import('../../core/src/core.ts');
       emit(await executeQuery(script, { invocationNonce: nonceCandidates }));
     } catch (error) { fail(error); }
     return;
   }
   if (args[0] === '--attune' && args[1]) {
-    try { emit(await executeAttune(readFileSync(resolve(args[1]), 'utf8'))); } catch (error) { fail(error); }
+    try {
+      const script = readFileSync(resolve(args[1]), 'utf8');
+      const { executeAttune } = await import('../../core/src/core.ts');
+      emit(await executeAttune(script));
+    } catch (error) { fail(error); }
     return;
   }
   if (args[0] === 'install') {

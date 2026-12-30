@@ -1,0 +1,64 @@
+namespace obelisk.store
+
+priv fn starts(text: [u8], at: u64, prefix: str) -> bool {
+    std.bytes.starts_with(text[at..text.len()], prefix)
+}
+
+priv fn record_kind(data: [u8], at: u64) -> Option<u64> {
+    if starts(data, at, "\"role\":") || starts(data, at, "\"type\":") {
+        let value = if at + 7 < data.len() && data[at + 7] == ' ' { at + 8 } else { at + 7 }
+        if starts(data, value, "\"user\"") { return .Some(0) }
+        if starts(data, value, "\"assistant\"") { return .Some(1) }
+        return .None
+    }
+    if starts(data, at, "\"tool_use\"") || starts(data, at, "\"tool_calls\"") || starts(data, at, "\"function_call\"") { return .Some(2) }
+    .None
+}
+
+priv fn marks(data: [u8], at: u64) -> u32 {
+    if at + 33 <= data.len() {
+        let here = std.simd.u8x32.load(data, at)
+        let next = std.simd.u8x32.load(data, at + 1)
+        let key = (here == '"') & ((next == 'r') | (next == 't') | (next == 'f'))
+        return std.simd.boolx32.bitmask(key | (here == '\n'))
+    }
+    let mask: u32 = 0
+    for i in 0..data.len() - at {
+        if data[at + i] == '"' || data[at + i] == '\n' { mask = mask | (1u32 << i.to_u32()) }
+    }
+    mask
+}
+
+pub fn scan_jsonl_bytes(data: [u8]) -> JsonlScanStats {
+    let n = data.len()
+    let lines: u64 = 0
+    let records: [u64; 3] = [0, 0, 0]
+    let seen: [bool; 3] = [false, false, false]
+    let block: u64 = 0
+    while block < n {
+        let mask = marks(data, block).to_u64()
+        while mask != 0 {
+            let at = block + std.u64.trailing_zeros(mask)
+            mask = mask & (mask - 1)
+            if data[at] == '\n' {
+                lines += 1
+                seen = [false, false, false]
+            } else if record_kind(data, at) is .Some(kind) && !seen[kind] {
+                seen[kind] = true
+                records[kind] += 1
+            }
+        }
+        block += 32
+    }
+    if n > 0 && data[n - 1] != '\n' { lines += 1 }
+    JsonlScanStats { bytes: n, lines, user_records: records[0], assistant_records: records[1], tool_records: records[2] }
+}
+
+pub fn scan_jsonl_file(path: str) -> JsonlScanStats needs { std.sys.Fs } fails { std.sys.IoError } {
+    let os_path = std.path.OsPath.from_str(path)
+    if std.sys.Fs.stat_follow_os(os_path)?.len == 0 { return scan_jsonl_bytes([]) }
+    let map = std.sys.Fs.mmap_ro_os(os_path)?
+    let stats = scan_jsonl_bytes(map.view_of())
+    map.close() catch { std.os.Errno { code } => { fail std.sys.io_of(code, path) } }
+    stats
+}

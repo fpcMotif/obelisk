@@ -1,0 +1,72 @@
+namespace obelisk.store
+
+pub fn file_bytes(path: str) -> u64 needs { std.sys.Fs } {
+    let read = try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)? }
+    if read is .Ok(st) { st.len } else { 0 }
+}
+
+pub fn metadata_never_index_path(paths: Paths) -> str { std.path.join(paths.data_dir, ".metadata_never_index") }
+
+priv fn Db.pragma_int(db: Db, name: str) -> i64 needs { Sqlite } fails { DbError } {
+    db.query("read PRAGMA $name", "PRAGMA $name", []) { r => r.int(0) }?.get_cloned(0) ?? 0
+}
+
+pub fn Db.pragmas(db: Db) -> Pragmas needs { Sqlite } fails { DbError } {
+    let mode = db.query("read PRAGMA journal_mode", "PRAGMA journal_mode", []) { r => r.text(0) }?
+    Pragmas {
+        read_only: db.pragma_int("query_only")? != 0,
+        journal_mode: std.text.ascii_lower_str(mode.get_cloned(0) ?? ""),
+        busy_timeout_ms: db.pragma_int("busy_timeout")?,
+        cache_size: db.pragma_int("cache_size")?,
+        temp_store: db.pragma_int("temp_store")?,
+        mmap_size: db.pragma_int("mmap_size")?,
+    }
+}
+
+priv fn Db.source_counts(db: Db, op: str) -> Vec<(SourceStat, u64)> needs { Sqlite } fails { DbError } {
+    db.query(
+        op,
+        """
+        SELECT COALESCE(source, 'claude') AS name, SUM(sessions) AS total, MAX(newest), SUM(titled) FROM (
+          SELECT source, COUNT(*) AS sessions, MAX(COALESCE(ended_at, started_at)) AS newest, COUNT(NULLIF(title, '')) AS titled
+          FROM sessions GROUP BY source)
+        GROUP BY name ORDER BY total DESC, name ASC
+        """,
+        [],
+    ) { r => (SourceStat { source: r.text(0), sessions: r.int(1).to_u64(), last_indexed: r.text_opt(2) }, r.int(3).to_u64()) }?
+}
+
+pub fn Db.sources(db: Db) -> Vec<SourceStat> needs { Sqlite } fails { DbError } { db.source_counts("list sources")?.map { counted => counted.0.clone() } }
+
+pub fn Db.stats(db: Db, path: str) -> Stats needs { Sqlite, std.sys.Fs } fails { DbError } {
+    let sources = db.source_counts("count sessions")?
+    let total = sources.fold(0u64) { sum, counted => sum + counted.0.sessions }
+    let titled = sources.fold(0u64) { sum, counted => sum + counted.1 }
+    let archived = "SELECT COUNT(*) - COUNT(deleted_at), COUNT(deleted_at) FROM memories"
+    let memories = db.query("count memories", archived, []) { r => (r.int(0).to_u64(), r.int(1).to_u64()) }?
+    Stats {
+        total_sessions: total,
+        titled_sessions: titled,
+        quiet_sessions: total - titled,
+        active_memories: memories[0].0,
+        archived_memories: memories[0].1,
+        sources: sources.map { counted => counted.0.clone() },
+        db_bytes: file_bytes(path),
+        wal_bytes: file_bytes("$path-wal"),
+    }
+}
+
+pub fn missing_diagnostics(paths: Paths) -> DiagnosticsInfo needs { std.sys.Fs } {
+    let marker = metadata_never_index_path(paths)
+    DiagnosticsInfo {
+        db_exists: false,
+        db_bytes: 0,
+        wal_bytes: 0,
+        page_size_bytes: 0,
+        metadata_never_index_present: std.sys.Fs.exists(marker) ?? false,
+        metadata_never_index_path: marker,
+        paths: paths.clone(),
+        pragmas: Pragmas { read_only: true, journal_mode: "none", busy_timeout_ms: 0, cache_size: 0, temp_store: 0, mmap_size: 0 },
+        stats: Stats.default(),
+    }
+}

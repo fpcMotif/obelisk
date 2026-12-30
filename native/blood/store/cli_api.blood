@@ -1,0 +1,325 @@
+namespace obelisk.store
+
+const INVOCATION_RECENCY_MS: i64 = 900000
+const INVOCATION_COLLISION_MS: i64 = 10000
+
+priv fn floor_div_i64(a: i64, b: i64) -> i64 { std.i64.div_floor(a, b) }
+
+priv fn iso_millis_utc(ms: i64) -> str {
+    let sec = floor_div_i64(ms, 1000)
+    let base = std.time.format_rfc3339(std.time.Timestamp { ns: sec * 1000000000 })
+    if base.is_empty() { return "" }
+    let padded = "${1000 + ms - sec * 1000}"
+    let b = std.bytes.Bytes.with_capacity(base.len() + 4)
+    b.push_str_range(base, 0, base.len() - 1)
+    b.push_byte('.')
+    b.push_str_range(padded, 1, 3)
+    b.push_byte('Z')
+    b.into_str_lossy()
+}
+
+priv fn like_pattern(value: str) -> str {
+    let escaped = std.text.replace(std.text.replace(std.text.replace(value, "\\", "\\\\"), "%", "\\%"), "_", "\\_")
+    "%$escaped%"
+}
+
+priv fn json_escaped(value: str) -> str {
+    let out = std.text.replace(std.text.replace(value, "\\", "\\\\"), "\"", "\\\"")
+    std.text.replace(std.text.replace(std.text.replace(out, "\n", "\\n"), "\r", "\\r"), "\t", "\\t")
+}
+
+pub fn Db.resolve_invoking_session(db: Db, nonce: str) -> Option<str> needs { Sqlite, std.sys.Clock } fails { DbError } {
+    if nonce.is_empty() { return .None }
+    let tables_sql = "SELECT name FROM sqlite_master WHERE name IN ('messages_fts', 'messages', 'tool_calls')"
+    let tables = db.query("check nonce tables", tables_sql, []) { r => r.text(0) }?
+    if !tables.contains("messages") { return .None }
+    let cutoff = iso_millis_utc(floor_div_i64(std.sys.Clock.wall().ns, 1000000) - INVOCATION_RECENCY_MS)
+    let seen: Vec<(str, str)> = []
+    let fts = safe_fts_query(nonce, " ")
+    if !fts.is_empty() && tables.contains("messages_fts") {
+        let sql = """
+            SELECT COALESCE(m.session_id, ''), COALESCE(m.text, ''), COALESCE(m.timestamp, '')
+            FROM messages_fts mf JOIN messages m ON m.rowid = mf.rowid WHERE mf.text MATCH ?1 AND m.timestamp >= ?2
+            """
+        seen = db.query("resolve nonce fts", sql, [.Text(fts), .Text(cutoff.clone())]) { r =>
+            if r.text(1).contains(nonce) { (r.text(0), r.text(2)) } else { ("", "") }
+        } ?? []
+    }
+    if tables.contains("tool_calls") {
+        let sql = """
+            SELECT COALESCE(tc.session_id, m.session_id, ''), COALESCE(m.timestamp, '') FROM messages m CROSS JOIN tool_calls tc ON tc.message_uuid = m.uuid
+            WHERE m.timestamp >= ?1 AND (tc.input_json LIKE ?2 ESCAPE '\\' OR tc.input_json LIKE ?3 ESCAPE '\\')
+            """
+        let binds: Vec<Bind> = [.Text(cutoff), .Text(like_pattern(nonce)), .Text(like_pattern(json_escaped(nonce)))]
+        let calls = db.query("resolve nonce tool_calls", sql, binds) { r => (r.text(0), r.text(1)) }?
+        Vec.append_move(mut seen, move calls)
+    }
+    let newest: Map<str, str> = Map.new()
+    for pair in move seen {
+        let (sid, ts) = move pair
+        if sid.is_empty() || ts.is_empty() { continue }
+        if newest.get_view(sid) is .Some(previous) && ts.cmp(previous) != .Greater { continue }
+        newest.insert(sid, ts)
+    }
+    let times: Vec<(i64, str)> = []
+    let entries = newest.into_entries()
+    for entry in move entries {
+        let (sid, ts) = move entry
+        let parsed = try std.time.parse_rfc3339(ts)
+        let .Ok(stamp) = parsed else { return .None }
+        times.push((floor_div_i64(stamp.ns, 1000000), sid))
+    }
+    times.sort_by { a, b => b.0.cmp(a.0) }
+    if times.is_empty() || (times.len() > 1 && times[0].0 - times[1].0 <= INVOCATION_COLLISION_MS) { return .None }
+    .Some(times[0].1.clone())
+}
+
+priv fn visible(column: str, include_inactive: bool) -> str {
+    if include_inactive { "COALESCE($column, 'visible') IN ('visible', 'inactive')" } else { "COALESCE($column, 'visible') = 'visible'" }
+}
+
+priv fn is_canonical_iso_ms(ts: str) -> bool {
+    let shape: [u8] = "0000-00-00T00:00:00.000Z"
+    let bytes: [u8] = ts
+    if bytes.len() != shape.len() { return false }
+    for i in 0..shape.len() {
+        let fits = if shape[i] == '0' { std.text.is_ascii_digit(bytes[i]) } else { bytes[i] == shape[i] }
+        if !fits { return false }
+    }
+    true
+}
+
+priv fn Db.hit_context(db: Db, hit: CliSearchHit, q: CliSearchQuery) -> Vec<ContextMsg> needs { Sqlite } fails { DbError } {
+    if hit.session_id.is_empty() { return [] }
+    let meta = if q.include_meta { "" } else { " AND COALESCE(is_meta, 0) = 0" }
+    let filter = "session_id = ?1 AND uuid != ?2$meta AND ${visible("visibility", q.include_inactive)}"
+    let columns = """
+        uuid, text, content_type, COALESCE(is_meta, 0), role, timestamp, model, COALESCE(visibility, 'visible'), COALESCE(NULLIF(source, ''), 'claude')
+        """
+    let ts = text_of(hit.timestamp)
+    let op = if hit.timestamp.is_none() { "scan null search context" } else { "scan search context" }
+    let sql = "SELECT $columns FROM messages WHERE $filter ORDER BY ABS(JULIANDAY(timestamp) - JULIANDAY(?3)), rowid LIMIT 6"
+    if is_canonical_iso_ms(ts) {
+        op = "read search context"
+        let near = "SELECT rowid AS message_rowid FROM messages WHERE $filter AND timestamp"
+        sql = """
+            WITH null_rows AS ($near IS NULL ORDER BY rowid LIMIT 6),
+              before_rows AS ($near <= ?3 ORDER BY timestamp DESC, rowid ASC LIMIT 6),
+              after_rows AS ($near > ?3 ORDER BY timestamp ASC, rowid ASC LIMIT 6),
+              candidates AS (SELECT * FROM null_rows UNION ALL SELECT * FROM before_rows UNION ALL SELECT * FROM after_rows)
+            SELECT $columns FROM candidates JOIN messages ON messages.rowid = candidates.message_rowid
+            ORDER BY ABS(JULIANDAY(messages.timestamp) - JULIANDAY(?3)), candidates.message_rowid LIMIT 6
+            """
+    }
+    let context = db.query(op, sql, [.Text(hit.session_id.clone()), .Text(hit.uuid.clone()), .Text(ts)]) { r =>
+        ContextMsg {
+            uuid: r.text(0),
+            text: r.text_opt(1),
+            content_type: r.text_opt(2),
+            is_meta: r.int(3),
+            role: r.text_opt(4),
+            timestamp: r.text_opt(5),
+            model: r.text_opt(6),
+            visibility: r.text(7),
+            source: r.text(8),
+        }
+    }?
+    let limit = std.num.min(q.context_limit, 6)
+    if context.len() > limit { context.truncate(limit) }
+    context.sort_by { a, b => a.timestamp.cmp(b.timestamp) }
+    context
+}
+
+priv fn Db.cli_search_with(db: Db, q: CliSearchQuery, fts: str) -> Vec<CliSearchHit> needs { Sqlite } fails { DbError } {
+    let binds: Vec<Bind> = []
+    let text_columns = "m.text, NULL"
+    if q.snippet_tokens is .Some(tokens) {
+        binds.push(.Int(std.num.clamp(tokens, 1, 64)))
+        text_columns = "snippet(messages_fts, 2, '', '', '…', ?), length(m.text)"
+    }
+    binds.push(.Text(fts.clone()))
+    let clauses: Vec<str> = ["mf.text MATCH ?"]
+    let filters: Vec<(str, str)> = [
+        ("mf.session_id = ?", q.session_id.clone()),
+        ("s.project LIKE ?", q.project.clone()),
+        ("s.project_path = ?", q.project_path.clone()),
+        ("m.timestamp > ?", q.after.clone()),
+        ("m.timestamp < ?", q.before.clone()),
+        ("m.cwd LIKE ?", q.cwd.clone()),
+        ("COALESCE(m.source, s.source, 'claude') = ?", if q.source == "all" { "" } else { q.source.clone() }),
+    ]
+    for filter in move filters {
+        let (clause, value) = move filter
+        if value.is_empty() { continue }
+        clauses.push(clause)
+        binds.push(.Text(value))
+    }
+    if !q.include_meta { clauses.push("COALESCE(m.is_meta, 0) = 0") }
+    clauses.push(visible("m.visibility", q.include_inactive))
+    binds.push(.Int(q.limit.to_i64()))
+    let where_sql = std.text.join(clauses, " AND ")
+    let sql = """
+        SELECT m.uuid, COALESCE(m.session_id, ''), $text_columns, m.content_type, COALESCE(m.is_meta, 0), m.role, m.timestamp, m.model, m.cwd,
+          COALESCE(m.visibility, 'visible'), COALESCE(NULLIF(m.source, ''), NULLIF(s.source, ''), 'claude'),
+          s.id, s.title, s.project, s.started_at, COALESCE(NULLIF(s.source, ''), NULLIF(m.source, ''), 'claude'), mf.rank
+        FROM messages_fts mf JOIN messages m ON m.rowid = mf.rowid LEFT JOIN sessions s ON s.id = m.session_id
+        WHERE $where_sql ORDER BY mf.rank LIMIT ?
+        """
+    let is_snippet = q.snippet_tokens.is_some()
+    db.query("cli search messages", sql, binds) { r =>
+        CliSearchHit {
+            uuid: r.text(0),
+            session_id: r.text(1),
+            text: r.text_opt(2),
+            text_length: r.int_opt(3),
+            is_snippet,
+            content_type: r.text_opt(4),
+            is_meta: r.int(5),
+            role: r.text_opt(6),
+            timestamp: r.text_opt(7),
+            model: r.text_opt(8),
+            cwd: r.text_opt(9),
+            visibility: r.text(10),
+            source: r.text(11),
+            s_id: r.text_opt(12),
+            s_title: r.text_opt(13),
+            s_project: r.text_opt(14),
+            s_started_at: r.text_opt(15),
+            s_source: r.text(16),
+            is_invoking: false,
+            rank: r.float(17),
+            context: [],
+        }
+    }?
+}
+
+pub fn Db.cli_search(db: Db, q: CliSearchQuery) -> Vec<CliSearchHit> needs { Sqlite, std.sys.Clock } fails { DbError } {
+    if q.text.trim().is_empty() || q.limit == 0 { return [] }
+    let first = try db.cli_search_with(q, q.text)
+    let hits = match move first {
+        .Ok(rows) => rows
+        .Err(_) => {
+            let safe = safe_fts_query(q.text, " ")
+            if safe.is_empty() { [] } else { db.cli_search_with(q, safe)? }
+        }
+    }
+    if hits.is_empty() && q.fallback_or {
+        let broad = safe_fts_query(q.text, " OR ")
+        if !broad.is_empty() { hits = db.cli_search_with(q, broad)? }
+    }
+    if hits.is_empty() { return hits }
+    let invoking: Option<str> = if q.nonce.is_empty() { .None } else { db.resolve_invoking_session(q.nonce)? }
+    for i in 0..hits.len() {
+        if invoking is .Some(id) && hits[i].s_id is .Some(sid) && sid == id { hits[i].is_invoking = true }
+        if q.context_limit > 0 { hits[i].context = db.hit_context(hits[i], q)? }
+    }
+    hits
+}
+
+pub fn Db.diagnostics_info(db: Db, paths: Paths) -> DiagnosticsInfo needs { Sqlite, std.sys.Fs } fails { DbError } {
+    let marker = metadata_never_index_path(paths)
+    let present = std.sys.Fs.exists(marker) ?? false
+    let page_size = db.query("read page_size", "PRAGMA page_size", []) { r => r.int(0) }?.get_cloned(0) ?? 4096
+    DiagnosticsInfo {
+        paths: paths.clone(),
+        metadata_never_index_path: marker,
+        metadata_never_index_present: present,
+        db_exists: true,
+        db_bytes: file_bytes(paths.db_path),
+        wal_bytes: file_bytes("${paths.db_path}-wal"),
+        page_size_bytes: page_size,
+        pragmas: db.pragmas()?,
+        stats: db.stats(paths.db_path)?,
+    }
+}
+
+priv fn is_sql_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 11u8 || b == 12u8
+}
+
+priv fn has_readonly_prefix(bytes: [u8]) -> bool {
+    let start: u64 = 0
+    while start < bytes.len() && is_sql_space(bytes[start]) { start += 1 }
+    let end = start
+    while end < bytes.len() && (std.text.is_ascii_alnum(bytes[end]) || bytes[end] == '_') { end += 1 }
+    std.bytes.eq_ignore_ascii_case(bytes, start, end, "select") || std.bytes.eq_ignore_ascii_case(bytes, start, end, "with")
+}
+
+priv fn is_blank_or_comment_tail(bytes: [u8], start: u64) -> bool {
+    let i = start
+    let n = bytes.len()
+    while i < n {
+        if is_sql_space(bytes[i]) {
+            i += 1
+        } else if bytes[i] == '-' && i + 1 < n && bytes[i + 1] == '-' {
+            i = std.bytes.find_byte(bytes, i + 2, n, '\n')
+        } else if bytes[i] == '/' && i + 1 < n && bytes[i + 1] == '*' {
+            let close = std.bytes.find(bytes, i + 2, n, "*/")
+            if close == n { return false }
+            i = close + 2
+        } else {
+            return false
+        }
+    }
+    true
+}
+
+pub fn Db.exec_readonly_sql(db: Db, sql: str) -> SqlTableResult needs { Sqlite } fails { DbError } {
+    let bytes: [u8] = sql
+    let read_only = "sql() only supports read-only SELECT/WITH queries"
+    if !has_readonly_prefix(bytes) { fail .BadText { op: read_only } }
+    let stmt: u64 = 0
+    let tail_offset: u64 = bytes.len()
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(sql) catch { _ => { fail .BadText { op: "execute SQL query" } } }
+        let base = c.as_ptr()
+        let tail: u64 = 0
+        let rc = Sqlite.prepare_tail(db.handle, c, bytes.len().to_i32(), mut stmt, mut tail)
+        if rc != SQLITE_OK {
+            let e = failure(db.handle, "execute SQL query", rc)
+            if stmt != 0 { let _ = Sqlite.finalize(stmt) }
+            fail e
+        }
+        if tail >= base { tail_offset = std.num.min(tail - base, bytes.len()) }
+    }
+    defer {
+        if stmt != 0 { let _ = Sqlite.finalize(stmt) }
+    }
+    if !is_blank_or_comment_tail(bytes, tail_offset) {
+        fail .BadText { op: "sql() accepts exactly one SQL statement per call; split multiple statements into separate sql() calls" }
+    }
+    if stmt == 0 || Sqlite.stmt_readonly(stmt) == 0 { fail .BadText { op: read_only } }
+    let count = Sqlite.column_count(stmt)
+    let columns: Vec<str> = []
+    for c in 0..count { columns.push(c_text(Sqlite.column_name(stmt, c))) }
+    let rows: Vec<Vec<SqlCell>> = []
+    let rc = Sqlite.step(stmt)
+    while rc == SQLITE_ROW {
+        let row: Vec<SqlCell> = Vec.with_capacity(columns.len())
+        for c in 0..count {
+            let cell = match Sqlite.column_type(stmt, c) {
+                SQLITE_INTEGER => SqlCell.Int(Sqlite.column_int64(stmt, c))
+                SQLITE_FLOAT => SqlCell.Float(Sqlite.column_double(stmt, c))
+                SQLITE_NULL => SqlCell.Null
+                _ => SqlCell.Text(copy_text(Sqlite.column_text(stmt, c), Sqlite.column_bytes(stmt, c)))
+            }
+            row.push(cell)
+        }
+        rows.push(row)
+        rc = Sqlite.step(stmt)
+    }
+    if rc != SQLITE_DONE { fail failure(db.handle, "execute SQL query", rc) }
+    SqlTableResult { columns, rows }
+}
+
+pub fn task_memory_info() -> MemoryFootprint needs { Sqlite } {
+    if std.os.target() is .MacOs {
+        let task = Sqlite.mach_task_self()
+        let buf: [u64; 64] = [0u64; 64]
+        let count: u32 = 38
+        if Sqlite.task_info(task, 22, mut buf, mut count) == 0 { return MemoryFootprint { rss_bytes: buf[2], footprint_bytes: buf[18] } }
+        let basic_count: u32 = 12
+        if Sqlite.task_info(task, 20, mut buf, mut basic_count) == 0 { return MemoryFootprint { rss_bytes: buf[1], footprint_bytes: buf[1] } }
+    }
+    MemoryFootprint { rss_bytes: 0, footprint_bytes: 0 }
+}
