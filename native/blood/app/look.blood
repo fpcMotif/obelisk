@@ -4,70 +4,31 @@ namespace obelisk.app
 pub enum Age { Fresh, Recent, Older, Old }
 
 pub struct Look {
-    pub theme: hero.theme.Theme,
-    pub panel: ui.Color,
-    pub page: ui.Color,
-    pub card: ui.Color,
-    pub quiet: ui.Color,
-    pub prompt: ui.Color,
-    pub picked: ui.Color,
-    pub hover: ui.Color,
-    pub code: ui.Color,
-    pub line: ui.Color,
-    pub ink: ui.Color,
-    pub muted: ui.Color,
-    pub faint: ui.Color,
-    pub blood: ui.Color,
-    pub label: ui.Color,
-    pub rose: ui.Color,
-    pub warn: ui.Color,
-    pub good: ui.Color,
-    pub good_bg: ui.Color,
-    pub bad: ui.Color,
-    pub bad_bg: ui.Color,
-    pub fresh: ui.Color,
-    pub recent: ui.Color,
-    pub older: ui.Color,
-    pub old: ui.Color,
+    pub theme: hero.theme.Theme, calm: hero.theme.Theme, buttons: hero.theme.Theme, links: hero.theme.Theme, ages: [ui.Color; 4],
+    page: ui.Color, panel: ui.Color, card: ui.Color, quiet: ui.Color, prompt: ui.Color, picked: ui.Color, hover: ui.Color, code: ui.Color,
+    ink: ui.Color, muted: ui.Color, faint: ui.Color, on_picked: ui.Color, label: ui.Color, rose: ui.Color, blood: ui.Color,
+    warn: ui.Color, good: ui.Color, good_bg: ui.Color, bad: ui.Color, bad_bg: ui.Color,
 }
 
-pub fn hex(value: u32) -> hero.core.RgbaColor { hero.core.rgba32((value << 8) | 0xff) }
+priv fn hex(dark: bool, night: u32, day: u32) -> hero.core.RgbaColor { hero.core.rgba32(((if dark { night } else { day }) << 8) | 0xff) }
 
-priv fn some(value: u32) -> Option<hero.core.RgbaColor> { .Some(hex(value)) }
+priv fn token(dark: bool, night: u32, day: u32) -> Option<hero.core.RgbaColor> { .Some(hex(dark, night, day)) }
 
-priv fn sized(d: hero.theme.ThemeDocument) -> hero.theme.Theme {
+priv fn shade(dark: bool, night: u32, day: u32) -> ui.Color { hero.ink(hex(dark, night, day)) }
+
+priv fn theme_of(dark: bool) -> hero.theme.Theme {
     hero.theme.ThemeDocument {
-        preset: .BloodRed
-        radius: .Some(4.0), field_radius: .Some(8.0), field_border_width: .Some(1.0)
+        appearance: if dark { .Dark } else { .Light }, preset: .BloodRed
+        radius: .Some(4.0), field_radius: .Some(8.0), field_border_width: .Some(1.0), line_height: .Some(1.07)
         font_xs: .Some(11.5), font_sm: .Some(12.5), font_md: .Some(14.0), font_lg: .Some(17.0), font_xl: .Some(24.0)
-        ..d
+        background: token(dark, 0x0b0809, 0xfaf6f3), surface: token(dark, 0x1a1416, 0xfffdfb)
+        foreground: token(dark, 0xf4eae4, 0x24161a), muted: token(dark, 0xb3a5a1, 0x66545a), link: token(dark, 0xff8a92, 0x9f1126)
+        accent: token(dark, 0xd8152d, 0xb3122a), accent_foreground: token(dark, 0xfff7f3, 0xffffff), focus: token(dark, 0xff5a69, 0xb3122a)
+        segment: token(dark, 0x513339, 0xf0c8c7), segment_foreground: token(dark, 0xf4eae4, 0x5c1019)
+        default: token(dark, 0x241b1d, 0xece2dc), fill: token(dark, 0x1d1618, 0xe8ddd7), separator: token(dark, 0x271d1f, 0xe6dbd5)
+        success: token(dark, 0x5fbf87, 0x2f7d4f), warning: token(dark, 0xf0b35a, 0x9a5b00), danger: token(dark, 0xff7a59, 0xc2410c)
+        field: token(dark, 0x1a1416, 0xfffdfb), field_placeholder: token(dark, 0x9a8b86, 0x746061), field_border: token(dark, 0x392c2e, 0xdccfc9)
     }.resolve()
-}
-
-priv fn dark_theme() -> hero.theme.Theme {
-    sized(hero.theme.ThemeDocument {
-        appearance: .Dark
-        background: some(0x0b0809), foreground: some(0xf4eae4), muted: some(0xb3a5a1)
-        surface: some(0x1a1416), surface_secondary: some(0x221a1c), surface_tertiary: some(0x2a2123), overlay: some(0x1f1719)
-        segment: some(0x513339), default: some(0x241b1d), fill: some(0x1d1618), fill_hover: some(0x261d1f)
-        accent: some(0xd8152d), accent_foreground: some(0xfff7f3)
-        success: some(0x5fbf87), warning: some(0xf0b35a), danger: some(0xff7a59)
-        field: some(0x1a1416), field_placeholder: some(0x9a8b86), field_border: some(0x392c2e)
-        border: some(0x392c2e), separator: some(0x271d1f), focus: some(0xff5a69), link: some(0xff8a92)
-    })
-}
-
-priv fn light_theme() -> hero.theme.Theme {
-    sized(hero.theme.ThemeDocument {
-        appearance: .Light
-        background: some(0xfaf6f3), foreground: some(0x24161a), muted: some(0x66545a)
-        surface: some(0xfffdfb), surface_secondary: some(0xf6efea), surface_tertiary: some(0xefe5df), overlay: some(0xfffdfb)
-        segment: some(0xf4d5d4), segment_foreground: some(0x5c1019), default: some(0xece2dc), fill: some(0xe8ddd7), fill_hover: some(0xe2d5ce)
-        accent: some(0xb3122a), accent_foreground: some(0xffffff)
-        success: some(0x2f7d4f), warning: some(0x9a5b00), danger: some(0xc2410c)
-        field: some(0xfffdfb), field_placeholder: some(0x746061), field_border: some(0xdccfc9)
-        border: some(0xdfd3cd), separator: some(0xe6dbd5), focus: some(0xb3122a), link: some(0x9f1126)
-    })
 }
 
 priv fn tint(t: hero.theme.Theme, role: hero.core.Color) -> ui.Color {
@@ -75,39 +36,28 @@ priv fn tint(t: hero.theme.Theme, role: hero.core.Color) -> ui.Color {
     hero.ink(hero.core.mix(t.surface, hero.core.with_alpha(c, 1.0), c.a))
 }
 
-priv fn shade(dark: bool, night: u32, day: u32) -> ui.Color { hero.ink(hex(if dark { night } else { day })) }
-
 pub fn Look.of(dark: bool) -> Look {
-    let t = if dark { dark_theme() } else { light_theme() }
+    let t = theme_of(dark)
+    let ground = hex(dark, 0x120d0f, 0xf2eae5)
     Look {
-        panel: shade(dark, 0x120d0f, 0xf2eae5)
-        page: hero.ink(t.background)
-        card: hero.ink(t.surface)
-        quiet: shade(dark, 0x130e10, 0xf5eeea)
-        prompt: shade(dark, 0x2b1318, 0xfae5e3)
-        picked: shade(dark, 0x3a121a, 0xf6d9d7)
-        hover: shade(dark, 0x211719, 0xf0e2dd)
-        code: shade(dark, 0x0f0a0c, 0xf4ece7)
-        line: hero.ink(t.separator)
-        ink: hero.ink(t.foreground)
-        muted: hero.ink(t.muted)
-        faint: shade(dark, 0x9f918c, 0x705c5d)
-        blood: hero.ink(t.accent)
-        label: hero.ink(t.link)
-        rose: shade(dark, 0xd3a7aa, 0x8a3a44)
-        warn: hero.ink(t.soft_foreground(.Warning))
-        good: hero.ink(t.soft_foreground(.Success))
-        good_bg: tint(t, .Success)
-        bad: hero.ink(t.soft_foreground(.Danger))
-        bad_bg: tint(t, .Danger)
-        fresh: shade(dark, 0xe5192f, 0xc4162f)
-        recent: shade(dark, 0x99202e, 0xd97780)
-        older: shade(dark, 0x5a2a31, 0xddb3b1)
-        old: shade(dark, 0x3a2c2f, 0xd8cac4)
-        theme: move t
+        calm: hero.theme.Theme {
+            surface: ground, default: ground, default_hover: .Some(t.default), foreground: t.muted, accent: hex(dark, 0xffb9c0, 0x9b0f24), font_sm: 11.5, ..t
+        }
+        buttons: hero.theme.Theme {
+            surface: t.fill, accent: t.segment, accent_hover: .Some(t.segment), accent_foreground: t.segment_foreground
+            default_foreground: t.muted, radius: 8.0, ..t
+        }
+        links: hero.theme.Theme { default_foreground: t.link, radius: 8.0, ..t }
+        ages: [shade(dark, 0xec2e40, 0xc4162f), shade(dark, 0xcb5661, 0xbf4854), shade(dark, 0xa86d74, 0xa05c61), shade(dark, 0x877a7b, 0x7d6e69)]
+        page: hero.ink(t.background), panel: hero.ink(ground), card: hero.ink(t.surface), quiet: shade(dark, 0x130e10, 0xf5eeea)
+        prompt: shade(dark, 0x2b1318, 0xfae5e3), picked: shade(dark, 0x3a121a, 0xf6d9d7), hover: shade(dark, 0x211719, 0xf0e2dd)
+        code: shade(dark, 0x0f0a0c, 0xf4ece7), ink: hero.ink(t.foreground), muted: hero.ink(t.muted), faint: shade(dark, 0x9f918c, 0x705c5d)
+        on_picked: shade(dark, 0xbeb0ab, 0x54434a), label: hero.ink(t.link), rose: shade(dark, 0xd3a7aa, 0x8a3a44), blood: hero.ink(t.accent)
+        warn: hero.ink(t.soft_foreground(.Warning)), good: hero.ink(t.soft_foreground(.Success)), bad: hero.ink(t.soft_foreground(.Danger))
+        good_bg: tint(t, .Success), bad_bg: tint(t, .Danger), theme: move t
     }
 }
 
 pub fn Look.age(k: Look, age: Age) -> ui.Color {
-    match age { .Fresh => k.fresh, .Recent => k.recent, .Older => k.older, .Old => k.old }
+    match age { .Fresh => k.ages[0], .Recent => k.ages[1], .Older => k.ages[2], .Old => k.ages[3] }
 }

@@ -7,7 +7,7 @@ extern service Shade {
     @target(os: "macos") fn register(host: u64, slot: u32, source: [u8], entry: [u8]) -> u32 = "blood_mac_register_material"
 }
 
-pub fn load_glow(sh: ui.Window) -> bool needs { Shade } {
+pub fn load_glow(sh: ui.Window) -> bool needs { Shade, ui.WindowHost } {
     if !(std.os.target() is .MacOs) { return false }
     Shade.register(sh.core.host_handle(), GLOW, GLOW_SHADER, "glow_row_fs") == GLOW
 }
@@ -52,7 +52,6 @@ fragment QuadFOut glow_row_fs(
     float inset = max(-d, 0.0f), out = max(d, 0.0f);
 
     float fall = (0.55f * exp(-out / 2.6f) + 0.45f * exp(-out / 6.0f)) * smoothstep(reach, 0.0f, out);
-    float3 halo = float3(0.34f, 0.008f, 0.018f) * fall * 0.50f;
 
     float across = p.x / size.x, down = p.y / size.y;
     float flow = float(q.second_ink.x);
@@ -62,20 +61,15 @@ fragment QuadFOut glow_row_fs(
     float vein = exp(-abs(n - 0.5f) * 34.0f);
     float quiet = 0.16f + 0.84f * smoothstep(0.22f, 0.58f, across) * smoothstep(size.x - 80.0f, size.x - 190.0f, p.x);
 
-    float3 glass = mix(float3(0.092f, 0.0060f, 0.0125f), float3(0.036f, 0.0026f, 0.0060f), smoothstep(0.0f, 1.0f, down));
-    glass *= 0.72f + 0.56f * bend.x;
-    glass += float3(0.105f, 0.0070f, 0.0120f) * vein * quiet;
-    glass += float3(0.105f, 0.0070f, 0.0110f) * exp(-inset / 3.4f);
-    glass += float3(0.300f, 0.0900f, 0.0800f) * exp(-inset / 0.8f) * smoothstep(0.55f, 0.0f, down);
-
-    if (q.second_ink.y > 0.5f) {
-        halo = float3(0.62f, 0.10f, 0.13f) * fall * 0.30f;
-        glass = mix(float3(0.955f, 0.700f, 0.690f), float3(0.905f, 0.560f, 0.555f), smoothstep(0.0f, 1.0f, down));
-        glass *= 0.96f + 0.08f * bend.x;
-        glass -= float3(0.030f, 0.150f, 0.145f) * vein * quiet;
-        glass -= float3(0.050f, 0.200f, 0.190f) * exp(-inset / 2.4f);
-        glass += float3(0.110f, 0.260f, 0.260f) * exp(-inset / 0.8f) * smoothstep(0.55f, 0.0f, down);
-    }
+    bool day = q.second_ink.y > 0.5f;
+    float3 top = day ? float3(0.955f, 0.700f, 0.690f) : float3(0.092f, 0.006f, 0.0125f);
+    float3 low = day ? float3(0.905f, 0.560f, 0.555f) : float3(0.036f, 0.0026f, 0.006f);
+    float3 streak = day ? float3(-0.030f, -0.150f, -0.145f) : float3(0.105f, 0.007f, 0.012f);
+    float3 rim = day ? float3(-0.050f, -0.200f, -0.190f) : float3(0.105f, 0.007f, 0.011f);
+    float3 shine = day ? float3(0.110f, 0.260f, 0.260f) : float3(0.300f, 0.090f, 0.080f);
+    float3 halo = (day ? float3(0.186f, 0.030f, 0.039f) : float3(0.170f, 0.004f, 0.009f)) * fall;
+    float3 glass = mix(top, low, smoothstep(0.0f, 1.0f, down)) * (day ? 0.96f + 0.08f * bend.x : 0.72f + 0.56f * bend.x);
+    glass += streak * vein * quiet + rim * exp(-inset / (day ? 2.4f : 3.4f)) + shine * exp(-inset / 0.8f) * smoothstep(0.55f, 0.0f, down);
 
     float solid = inside * 0.93f;
     float3 c = glass * solid + halo * (1.0f - inside);
