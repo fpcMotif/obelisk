@@ -35,9 +35,7 @@ import {
 } from './provider-settings.ts';
 import { coreSchemaNeedsMigration } from './schema-migrations.ts';
 import type { ProviderRegistry } from './providers/registry.ts';
-import { openCopilotChronicleWithNodeSqlite } from './providers/copilot-node.ts';
 import type { NodeSqliteDb, SqliteDb } from './sqlite-types.ts';
-import { openHermesStoreWithNodeSqlite } from './providers/hermes-node.ts';
 import { openOpencodeDatabaseWithNodeSqlite } from './providers/opencode-node.ts';
 
 interface SkippedFile {
@@ -271,8 +269,6 @@ function buildIndex({ force = false, ignoreRecentBuild = false, ignoreDaemonOwne
         return { skip: true, reason: 'settings_unavailable', error: settings.error };
       }
       registry = createConfiguredBuiltinProviderRuntime(settings.settings, {
-        openCopilotChronicle: openCopilotChronicleWithNodeSqlite,
-        openHermesStore: openHermesStoreWithNodeSqlite,
         openOpencodeDatabase: openOpencodeDatabaseWithNodeSqlite,
       }).registry;
     }

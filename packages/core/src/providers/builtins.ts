@@ -7,9 +7,6 @@ import { createAntigravityCliProvider, createAntigravityProvider, type Antigravi
 import { createClaudeProvider } from './claude.ts';
 import { createCodexProvider } from './codex.ts';
 import { createCodexHostAntigravityProvider } from './codexhost-antigravity.ts';
-import { createCopilotProvider, type CopilotChronicleOpener } from './copilot.ts';
-import { createDevinProvider, type DevinDatabaseOpener } from './devin.ts';
-import { createHermesProvider, type HermesStoreOpener } from './hermes.ts';
 import { createOmpProvider } from './omp.ts';
 import { createOpencodeProvider, type OpencodeDatabaseOpener } from './opencode.ts';
 import { createPiProvider } from './pi.ts';
@@ -23,27 +20,19 @@ export function createBuiltinProviderRegistry(
     homeDir,
     codexHomeDir = homeDir,
     cwd,
-    copilotUserDataRoots,
     claudeSourceRoots,
     claudeDefaultRoot,
     codexRoots,
-    openCopilotChronicle,
-    openHermesStore,
     openOpencodeDatabase,
-    openDevinDatabase,
     openAntigravityDatabase,
   }: {
     homeDir?: string;
     codexHomeDir?: string;
     cwd?: string;
-    copilotUserDataRoots?: readonly string[];
     claudeSourceRoots?: readonly string[];
     claudeDefaultRoot?: string;
     codexRoots?: readonly string[];
-    openCopilotChronicle?: CopilotChronicleOpener;
-    openHermesStore?: HermesStoreOpener;
     openOpencodeDatabase?: OpencodeDatabaseOpener;
-    openDevinDatabase?: DevinDatabaseOpener;
     openAntigravityDatabase?: AntigravityDatabaseOpener;
   } = {},
 ): ProviderRegistry {
@@ -60,9 +49,6 @@ export function createBuiltinProviderRegistry(
     }),
     createCodexProvider({ rootDir: roots['codex'], roots: codexRoots, homeDir: codexHomeDir, cwd }),
     createCodexHostAntigravityProvider({ rootDir: roots['codexhost-antigravity'] }),
-    createCopilotProvider({ rootDir: roots['copilot'], userDataRoots: copilotUserDataRoots, openChronicle: openCopilotChronicle }),
-    createDevinProvider({ rootDir: roots['devin'], homeDir, openDatabase: openDevinDatabase }),
-    createHermesProvider({ rootDir: roots['hermes'], openStore: openHermesStore }),
     createOmpProvider({ rootDir: roots['omp'] }),
     createOpencodeProvider({ rootDir: roots['opencode'], homeDir, openDatabase: openOpencodeDatabase }),
     createPiProvider({ rootDir: roots['pi'], cwd }),

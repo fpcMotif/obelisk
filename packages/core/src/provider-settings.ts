@@ -14,27 +14,13 @@ import {
   type ProviderRegistry,
 } from './providers/registry.ts';
 import { resolveObeliskPaths } from './paths.ts';
-import type { CopilotChronicleOpener } from './providers/copilot.ts';
-import { defaultCopilotUserDataRoots } from './providers/copilot.ts';
 import { canonicalRootPath } from './providers/claude.ts';
-import type { HermesStoreOpener } from './providers/hermes.ts';
 import type { OpencodeDatabaseOpener } from './providers/opencode.ts';
-import type { DevinDatabaseOpener } from './providers/devin.ts';
 import type { AntigravityDatabaseOpener } from './providers/antigravity.ts';
 
 export type PersistedProviderSettings = Record<string, unknown> & {
   providerRoots?: Record<string, unknown>;
-  copilotEditions?: Record<string, unknown>;
 };
-
-export function getCopilotEditions(persisted: PersistedProviderSettings) {
-  const [stable, insiders] = defaultCopilotUserDataRoots();
-  const settings = persisted.copilotEditions;
-  return [
-    { id: 'stable', name: 'VS Code', path: stable!, enabled: settings?.stable !== false },
-    { id: 'insiders', name: 'VS Code Insiders', path: insiders!, enabled: settings?.insiders !== false },
-  ];
-}
 
 export interface ProviderSettingsReadResult {
   readonly ok: boolean;
@@ -239,24 +225,18 @@ export function createConfiguredBuiltinProviderRuntime(
     codexHomeDir = homeDir,
     cwd = process.cwd(),
     baseRoots = {},
-    openCopilotChronicle,
-    openHermesStore,
     openOpencodeDatabase,
-    openDevinDatabase,
     openAntigravityDatabase,
   }: {
     homeDir?: string;
     codexHomeDir?: string;
     cwd?: string;
     baseRoots?: BuiltinProviderRoots;
-    openCopilotChronicle?: CopilotChronicleOpener;
-    openHermesStore?: HermesStoreOpener;
     openOpencodeDatabase?: OpencodeDatabaseOpener;
-    openDevinDatabase?: DevinDatabaseOpener;
     openAntigravityDatabase?: AntigravityDatabaseOpener;
   } = {},
 ): { roots: Record<string, string>; registry: ProviderRegistry } {
-  const defaults = createBuiltinProviderRegistry(baseRoots, { cwd, homeDir, codexHomeDir, openCopilotChronicle, openHermesStore, openOpencodeDatabase, openDevinDatabase, openAntigravityDatabase });
+  const defaults = createBuiltinProviderRegistry(baseRoots, { cwd, homeDir, codexHomeDir, openOpencodeDatabase, openAntigravityDatabase });
   const roots = resolveProviderRoots(defaults, persisted, { homeDir, codexHomeDir });
   const codexConfiguredRoots = resolveCodexConfiguredRoots(persisted, { homeDir: codexHomeDir });
   const codexInvalidArray = (
@@ -266,12 +246,6 @@ export function createConfiguredBuiltinProviderRuntime(
     && Array.isArray(persisted.providerRoots['codex'])
     && codexConfiguredRoots === undefined
   );
-  const copilotUsesAutomaticRoots = baseRoots.copilot === undefined
-    && !hasExplicitProviderRoot(persisted, 'copilot');
-  const copilotUserDataRoots = copilotUsesAutomaticRoots
-    ? getCopilotEditions(persisted).filter((edition) => edition.enabled).map((edition) => edition.path)
-    : undefined;
-  if (copilotUserDataRoots?.[0]) roots.copilot = copilotUserDataRoots[0];
   const opencodeUsesAutomaticRoots = baseRoots.opencode === undefined
     && !hasExplicitProviderRoot(persisted, 'opencode');
   const claudeConfig = resolveConfiguredClaudeRoots(persisted, { homeDir });
@@ -282,12 +256,10 @@ export function createConfiguredBuiltinProviderRuntime(
     {
       ...baseRoots,
       ...roots,
-      ...(copilotUsesAutomaticRoots ? { copilot: undefined } : {}),
       ...(opencodeUsesAutomaticRoots ? { opencode: undefined } : {}),
     },
     {
-      cwd, homeDir, codexHomeDir, openCopilotChronicle, openHermesStore, openOpencodeDatabase, openDevinDatabase, openAntigravityDatabase,
-      copilotUserDataRoots,
+      cwd, homeDir, codexHomeDir, openOpencodeDatabase, openAntigravityDatabase,
       claudeSourceRoots,
       claudeDefaultRoot,
       codexRoots: codexConfiguredRoots,

@@ -76,7 +76,6 @@ test(`Electron main reads and saves settings through shared ${layout} config and
     'XDG_DATA_HOME',
     'PI_CODING_AGENT_DIR',
     'PI_CODING_AGENT_SESSION_DIR',
-    'KIMI_CODE_HOME',
   ].map(key => [key, process.env[key]]));
   Object.assign(process.env, {
     HOME: home,
@@ -87,7 +86,6 @@ test(`Electron main reads and saves settings through shared ${layout} config and
     XDG_DATA_HOME: join(home, 'xdg-data'),
     PI_CODING_AGENT_DIR: '',
     PI_CODING_AGENT_SESSION_DIR: '',
-    KIMI_CODE_HOME: '',
   });
 
   const ipcHandlers = new Map();

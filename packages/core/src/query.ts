@@ -8,10 +8,8 @@ import { isAbsolute, normalize, resolve, sep } from 'node:path';
 import { constants as sqliteConstants } from 'node:sqlite';
 import { storedRawCursor, storedSessionCursor } from './provider-indexing.ts';
 import { createBuiltinProviderRegistry } from './providers/builtins.ts';
-import { openCopilotChronicleWithNodeSqlite } from './providers/copilot-node.ts';
 import type { ProviderRegistry } from './providers/registry.ts';
 import type { SqliteDb, SqliteRow, SqliteStatement } from './sqlite-types.ts';
-import { openHermesStoreWithNodeSqlite } from './providers/hermes-node.ts';
 import { openOpencodeDatabaseWithNodeSqlite } from './providers/opencode-node.ts';
 import { PUBLIC_TABLES, QUERY_CONTRACT } from './query-contract.ts';
 
@@ -388,8 +386,6 @@ function createQueryApi(
   db: SqliteDb,
   {
     providerRegistry = createBuiltinProviderRegistry({}, {
-      openCopilotChronicle: openCopilotChronicleWithNodeSqlite,
-      openHermesStore: openHermesStoreWithNodeSqlite,
       openOpencodeDatabase: openOpencodeDatabaseWithNodeSqlite,
     }),
     invokingSessionId = null,

@@ -33,9 +33,6 @@ const channels = [
 let failures = 0;
 const openCalls = [];
 const settingCalls = [];
-let stableEnabled = true;
-let stableWriteGate = null;
-let stableWritesCompleted = 0;
 let nextSettingsReadGate = null;
 let blockedSettingsReadStarted = false;
 let blockedSettingsReadReturned = false;
@@ -108,7 +105,7 @@ async function waitFor(webContents, expression, message, timeoutMs = 8_000) {
 function createSettingsGate() {
   let release;
   const promise = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('Copilot settings gate timed out')), 8_000);
+    const timeout = setTimeout(() => reject(new Error('Settings gate timed out')), 8_000);
     release = () => { clearTimeout(timeout); resolve(); };
   });
   return { promise, release: () => release() };
@@ -149,19 +146,14 @@ function registerHandlers() {
       indexError: INDEX_ERROR,
       recapDir: '/fixture/persisted-recap',
       sources: [{
-        id: 'copilot', name: 'GitHub Copilot', vendor: 'GitHub', color: '#8957e5',
-        path: '/fixture/Code/User', settingKey: 'providerRoots.copilot',
+        id: 'pi', name: 'Pi', vendor: 'Pi', color: '#f59e0b',
+        path: '/fixture/.pi/agent/sessions', settingKey: 'providerRoots.pi',
         status: 'warn', statusText: 'No sessions found', sessionCount: 0, lastIndexed: '',
       }, {
         id: 'codex', name: 'Codex', vendor: 'OpenAI', color: '#10a37f',
         paths: ['/fixture/Codex/sessions', '/fixture/.codex/sessions'], multiRoot: true,
         status: 'warn', statusText: 'No sessions found', sessionCount: 0, lastIndexed: '',
       }],
-      copilotEditions: [
-        { id: 'stable', name: 'VS Code', path: '/fixture/Code/User', enabled: stableEnabled },
-        { id: 'insiders', name: 'VS Code Insiders', path: '/fixture/Code - Insiders/User', enabled: true },
-      ],
-      copilotCustomRoot: false,
     };
     const gate = nextSettingsReadGate;
     nextSettingsReadGate = null;
@@ -173,13 +165,8 @@ function registerHandlers() {
     settingsReadsCompleted++;
     return snapshot;
   });
-  ipcMain.handle('settings:set', async (_event, key, value) => {
+  ipcMain.handle('settings:set', (_event, key, value) => {
     settingCalls.push({ key, value });
-    if (key === 'copilotEditions.stable') {
-      if (stableWriteGate !== null) await stableWriteGate;
-      stableEnabled = value;
-      stableWritesCompleted++;
-    }
     return { settingsRecovery: RECOVERY_NOTICE };
   });
   ipcMain.handle('file-ref:open', (_event, ref) => {
@@ -349,52 +336,6 @@ async function run() {
     codexRootState.hint.includes('providerRoots.codex'),
     `Codex multi-root hint names its settings key (${codexRootState.hint.trim()})`,
   );
-
-  const copilotCheckboxes = await win.webContents.executeJavaScript(`(() =>
-    [...document.querySelectorAll('.copilot-edition input[type="checkbox"]')].map(input => input.checked)
-  )()`, true);
-  assert(JSON.stringify(copilotCheckboxes) === '[true,true]', 'Copilot settings default to both folders enabled');
-  await win.webContents.executeJavaScript(`document.querySelector('.copilot-edition input').click()`, true);
-  await waitFor(win.webContents, () => stableWritesCompleted === 1, 'Copilot Stable persistence');
-  await waitFor(win.webContents, `document.querySelector('.copilot-edition input')?.checked === false`, 'Copilot Stable toggle');
-  assert(settingCalls.some(call => call.key === 'copilotEditions.stable' && call.value === false), 'Copilot folder toggle persists through settings IPC');
-
-  const beforeRapidToggle = settingCalls.length;
-  const writes = createSettingsGate();
-  stableWriteGate = writes.promise;
-  try {
-    await win.webContents.executeJavaScript(`(() => {
-      const input = document.querySelector('.copilot-edition input');
-      input.click(); input.click();
-    })()`, true);
-    await waitFor(win.webContents, () => settingCalls.length === beforeRapidToggle + 2, 'both Copilot changes reach IPC');
-    assert(JSON.stringify(settingCalls.slice(beforeRapidToggle).map(call => call.value)) === '[true,false]',
-      'rapid Copilot changes save each actual checkbox selection while a previous write is pending');
-  } finally {
-    writes.release();
-    stableWriteGate = null;
-  }
-  await waitFor(win.webContents, () => stableWritesCompleted === 3, 'rapid Copilot changes finish persistence');
-  assert(stableEnabled === false, 'the last Copilot selection remains persisted after both writes');
-  await waitFor(win.webContents, `document.querySelector('.copilot-edition input')?.checked === false`, 'final Copilot selection');
-
-  const oldRead = createSettingsGate();
-  blockedSettingsReadStarted = false;
-  blockedSettingsReadReturned = false;
-  nextSettingsReadGate = oldRead.promise;
-  try {
-    await win.webContents.executeJavaScript(`document.querySelector('.copilot-edition input').click()`, true);
-    await waitFor(win.webContents, () => blockedSettingsReadStarted, 'old Copilot settings snapshot captured');
-    await win.webContents.executeJavaScript(`document.querySelector('.copilot-edition input').click()`, true);
-    await waitFor(win.webContents, () => stableWritesCompleted === 5, 'new Copilot selection persisted');
-    await waitFor(win.webContents, `document.querySelector('.copilot-edition input')?.checked === false`, 'new Copilot selection displayed');
-  } finally {
-    oldRead.release();
-    nextSettingsReadGate = null;
-  }
-  await waitFor(win.webContents, () => blockedSettingsReadReturned, 'old Copilot settings snapshot returned');
-  assert(await win.webContents.executeJavaScript(`document.querySelector('.copilot-edition input').checked === false`, true),
-    'an older settings response cannot overwrite the latest Copilot selection');
 
   await win.webContents.executeJavaScript(
     `document.querySelector('.editor-picker-trigger').click()`, true,

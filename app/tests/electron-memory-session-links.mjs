@@ -384,8 +384,6 @@ function registerHandlers() {
     indexError: null,
     recapDir: '/fixture/recap',
     sources: [],
-    copilotEditions: [],
-    copilotCustomRoot: false,
   }));
   ipcMain.handle('updates:getState', () => ({ revision: 0, phase: 'disabled' }));
 }

@@ -355,18 +355,14 @@ function buildIndex({
         ...(codexDir !== undefined ? { codex: codexDir } : {}),
         ...providerRoots,
       };
-      const openCopilotChronicle = (sourcePath: string) => new DatabaseImpl(sourcePath, { readonly: true, fileMustExist: true });
-      const openHermesStore = (sourcePath: string) => new DatabaseImpl(sourcePath, { readonly: true, fileMustExist: true });
       const openOpencodeDatabase = (sourcePath: string) => new DatabaseImpl(sourcePath, { readonly: true, fileMustExist: true, timeout: 500 });
-      const openDevinDatabase = (sourcePath: string) => new DatabaseImpl(sourcePath, { readonly: true, fileMustExist: true, timeout: 500 });
       const openAntigravityDatabase = (sourcePath: string) => new DatabaseImpl(sourcePath, { readonly: true, fileMustExist: true, timeout: 500 });
       const registry = providerRegistry
         ?? (providerSettings === undefined
           ? createBuiltinProviderRegistry(roots, {
             homeDir: compatibilityHome,
             claudeDefaultRoot: effectiveDefaultClaudeDir,
-            openCopilotChronicle, openHermesStore, openOpencodeDatabase,
-            openDevinDatabase, openAntigravityDatabase,
+            openOpencodeDatabase, openAntigravityDatabase,
           })
           : createConfiguredBuiltinProviderRuntime(providerSettings, {
             homeDir: compatibilityHome,
@@ -374,14 +370,10 @@ function buildIndex({
             baseRoots: {
               ...roots,
               claude: effectiveDefaultClaudeDir,
-              ...(!hasExplicitProviderRoot(providerSettings, 'copilot') ? { copilot: undefined } : {}),
               ...(!hasExplicitProviderRoot(providerSettings, 'opencode') ? { opencode: undefined } : {}),
               ...(!hasExplicitProviderRoot(providerSettings, 'codex') && codexDir === undefined && !Object.prototype.hasOwnProperty.call(providerRoots, 'codex') ? { codex: undefined } : {}),
             },
-            openCopilotChronicle,
-            openHermesStore,
             openOpencodeDatabase,
-            openDevinDatabase,
             openAntigravityDatabase,
           }).registry);
       const claudeProvider = registry.get('claude');

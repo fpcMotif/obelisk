@@ -4,16 +4,11 @@
 import { parentPort } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 import { buildIndex } from './indexer.ts';
-import { createHermesProvider } from '../../../packages/core/src/providers/hermes.ts';
 import { createOpencodeProvider } from '../../../packages/core/src/providers/opencode.ts';
-import { createDevinProvider } from '../../../packages/core/src/providers/devin.ts';
 import type { RawLookup } from '../../../packages/core/src/providers/types.ts';
 
 if (!parentPort) throw new Error('indexer-worker must run as a worker thread');
 const port = parentPort;
-const hermesProvider = createHermesProvider({
-  openStore: sourcePath => new Database(sourcePath, { readonly: true, fileMustExist: true }),
-});
 const opencodeProvider = createOpencodeProvider({
   openDatabase: sourcePath => new Database(sourcePath, {
     readonly: true,
@@ -24,16 +19,9 @@ const opencodeProvider = createOpencodeProvider({
 
 port.on('message', ({ id, operation, args }: { id: number; operation?: string; args?: Record<string, unknown> }) => {
   try {
-    const result = operation === 'readHermesMessageText'
-      ? hermesProvider.raw(args as unknown as RawLookup)?.messageText ?? null
-      : operation === 'readOpencodeMessageText'
-        ? opencodeProvider.raw(args as unknown as RawLookup)?.messageText ?? null
-        : operation === 'readDevinMessageText'
-          ? createDevinProvider({
-            rootDir: typeof args?.rootDir === 'string' ? args.rootDir : undefined,
-            openDatabase: sourcePath => new Database(sourcePath, { readonly: true, fileMustExist: true, timeout: 500 }),
-          }).raw(args as unknown as RawLookup)?.messageText ?? null
-          : buildIndex(args || {});
+    const result = operation === 'readOpencodeMessageText'
+      ? opencodeProvider.raw(args as unknown as RawLookup)?.messageText ?? null
+      : buildIndex(args || {});
     port.postMessage({ id, result });
   } catch (error) {
     port.postMessage({

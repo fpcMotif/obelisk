@@ -27,13 +27,9 @@ test('worker build client resolves build results from a worker thread', async ()
       queueMicrotask(() => {
         this.handlers.message({
           id: message.id,
-          result: message.operation === 'readHermesMessageText'
-            ? 'complete Hermes text'
-            : message.operation === 'readHermesMessageText'
-              ? 'complete Hermes text'
-              : message.operation === 'readDevinMessageText'
-                ? 'complete Devin text'
-                : { files: 1, reason: message.args.reason },
+          result: message.operation === 'readOpencodeMessageText'
+            ? 'complete OpenCode text'
+            : { files: 1, reason: message.args.reason },
         });
       });
     }
@@ -49,17 +45,10 @@ test('worker build client resolves build results from a worker thread', async ()
   assert.equal(instances.length, 1);
   assert.equal(instances[0].workerPath, '/tmp/indexer-worker.js');
   assert.deepEqual(result, { files: 1, reason: 'watch' });
-  const fullText = await client.readHermesMessageText({ source: 'hermes', messageUuid: 'hermes:message' });
-  assert.equal(fullText, 'complete Hermes text');
-  assert.equal(instances[0].messages[1].operation, 'readHermesMessageText');
-  const hermesText = await client.readHermesMessageText({ source: 'hermes', messageUuid: 'hermes:message' });
-  assert.equal(hermesText, 'complete Hermes text');
-  assert.equal(instances[0].messages[2].operation, 'readHermesMessageText');
-
-  const devinText = await client.readDevinMessageText({ source: 'devin', messageUuid: 'devin:message', rootDir: '/workspace/devin' });
-  assert.equal(devinText, 'complete Devin text');
-  assert.equal(instances[0].messages[3].operation, 'readDevinMessageText');
-  assert.equal(instances[0].messages[3].args.rootDir, '/workspace/devin');
+  const fullText = await client.readOpencodeMessageText({ source: 'opencode', messageUuid: 'opencode:message' });
+  assert.equal(fullText, 'complete OpenCode text');
+  assert.equal(instances[0].messages[1].operation, 'readOpencodeMessageText');
+  assert.equal(instances[0].messages[1].args.messageUuid, 'opencode:message');
 
   client.stop();
   assert.equal(instances[0].terminated, true);

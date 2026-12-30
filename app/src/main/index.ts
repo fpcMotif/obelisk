@@ -26,8 +26,6 @@ import { createBuiltinProviderRegistry } from '../../../packages/core/src/provid
 import { defaultCodexHome } from '../../../packages/core/src/providers/codex.ts';
 import {
   createConfiguredBuiltinProviderRuntime,
-  getCopilotEditions,
-  hasExplicitProviderRoot,
   readPersistedProviderSettings,
   resolveCodexConfiguredRoots,
   resolveConfiguredClaudeRoots,
@@ -104,10 +102,6 @@ function getRuntimePaths(persisted = loadPersistedSettings()) {
     baseRoots: {
       claude: DEFAULT_CLAUDE_DIR,
     },
-    openCopilotChronicle: sourcePath => new Database(sourcePath, {
-      readonly: true,
-      fileMustExist: true,
-    }),
   });
   const providerRoots = runtime.roots;
   const providerRegistry = runtime.registry;
@@ -626,8 +620,6 @@ async function savePersistedSettings(settings: PersistedProviderSettings) {
 ipcMain.handle('settings:get', async () => {
   const persisted = loadPersistedSettings();
   const paths = getRuntimePaths(persisted);
-  const copilotEditions = getCopilotEditions(persisted);
-  const copilotCustomRoot = hasExplicitProviderRoot(persisted, 'copilot');
   const {
     providerRoots,
     providerRegistry,
@@ -665,7 +657,6 @@ ipcMain.handle('settings:get', async () => {
       indexError = `Index database could not be read: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
-  const selectedCopilotEditions = copilotEditions.filter((edition) => edition.enabled);
   const claudeRootConfig = resolveConfiguredClaudeRoots(persisted);
   const claudeHasArrayConfig = Array.isArray(persisted.providerRoots?.claude);
   const configuredClaudeList = claudeHasArrayConfig ? (claudeRootConfig.roots ?? []) : [];
@@ -675,7 +666,6 @@ ipcMain.handle('settings:get', async () => {
     ...(codexConfiguredRoots ?? []),
     ...providerRegistry.catalog().map((provider) => providerRoots[provider.id] ?? provider.defaultRoot),
     ...configuredClaudeList,
-    ...(!copilotCustomRoot ? selectedCopilotEditions.map((edition) => edition.path) : []),
   ]);
   const existingPaths = new Set((await Promise.all([...sourcePaths].map(async (sourcePath) => {
     try {
@@ -685,15 +675,12 @@ ipcMain.handle('settings:get', async () => {
       return null;
     }
   }))).filter((sourcePath): sourcePath is string => sourcePath !== null));
-  const copilotCatalogRoot = selectedCopilotEditions.find((edition) => existingPaths.has(edition.path))
-    ?? selectedCopilotEditions[0];
   const codexCatalogRoot = codexConfiguredRoots?.find((root) => existingPaths.has(root))
     ?? codexConfiguredRoots?.[0];
   const sources = buildSourceCatalog({
     registry: providerRegistry,
     roots: {
       ...providerRoots,
-      ...(!copilotCustomRoot ? { copilot: copilotCatalogRoot?.path ?? '' } : {}),
       ...(codexCatalogRoot !== undefined ? { codex: codexCatalogRoot } : {}),
     },
     stats: sourceStats,
@@ -724,10 +711,6 @@ ipcMain.handle('settings:get', async () => {
         paths: codexConfiguredRoots ?? [],
       };
     }
-    if (source.id !== 'copilot' || copilotCustomRoot) return source;
-    if (selectedCopilotEditions.length === 0) {
-      return { ...source, exists: false, status: 'warn', statusText: 'No folders selected' };
-    }
     return source;
   });
   const sessionCount = sources.reduce((sum, source) => sum + source.sessionCount, 0);
@@ -738,8 +721,6 @@ ipcMain.handle('settings:get', async () => {
   return {
     version: app.getVersion(),
     providerRoots,
-    copilotEditions,
-    copilotCustomRoot,
     claudeDir,
     codexDir,
     configDir,

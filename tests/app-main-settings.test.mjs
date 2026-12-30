@@ -11,8 +11,6 @@ import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSy
 import { join } from 'node:path';
 
 import { acquireWriterLease } from '../packages/core/src/writer-lease.ts';
-import { defaultDevinRoot } from '../packages/core/src/providers/devin.ts';
-import { defaultCopilotUserDataRoots } from '../packages/core/src/providers/copilot.ts';
 import { makeTempDir } from './temp-dirs.mjs';
 
 const require = createRequire(import.meta.url);
@@ -146,8 +144,6 @@ function defaultIndexerWorkerClient() {
   return {
     createWorkerBuildIndex: () => ({
       buildIndex: async () => ({ files: 0, affectedSessionIds: [] }),
-      readHermesMessageText: async () => null,
-      readDevinMessageText: async () => null,
       stop() {},
     }),
   };
@@ -257,7 +253,6 @@ test('main process watches every root declared by the built-in provider registry
   const originalAppData = process.env.APPDATA;
   const originalXdgConfig = process.env.XDG_CONFIG_HOME;
   const originalCodexHome = process.env.CODEX_HOME;
-  const originalHermesHome = process.env.HERMES_HOME;
   const originalCodexHostData = process.env.CODEXHOST_DATA_DIR;
   const home = makeTempDir(`obelisk-main-watch-dirs-${Date.now()}`);
   const claudeDir = join(home, '.claude');
@@ -271,9 +266,7 @@ test('main process watches every root declared by the built-in provider registry
   process.env.APPDATA = join(home, 'AppData', 'Roaming');
   process.env.XDG_CONFIG_HOME = join(home, '.config');
   process.env.CODEX_HOME = join(home, '.codex');
-  process.env.HERMES_HOME = join(home, '.hermes');
   process.env.CODEXHOST_DATA_DIR = join(home, '.codexhost');
-  const [stableCopilotRoot, insidersCopilotRoot] = defaultCopilotUserDataRoots();
 
   const serviceOptions = [];
   const workerCalls = [];
@@ -288,7 +281,7 @@ test('main process watches every root declared by the built-in provider registry
       return {
         get: () => null,
         all: () => sql.includes("GROUP BY COALESCE(source")
-          ? [{ source: 'copilot', session_count: 2, last_indexed: '2026-10-08' }]
+          ? [{ source: 'pi', session_count: 2, last_indexed: '2026-10-08' }]
           : [],
         run: () => ({}),
       };
@@ -359,17 +352,6 @@ test('main process watches every root declared by the built-in provider registry
       { kind: 'file', path: join(codexDir, 'session_index.jsonl') },
       { kind: 'tree', path: join(home, '.codexhost', 'antigravity-history') },
       { kind: 'tree', path: join(home, '.codexhost', 'mapping-store', 'threads') },
-      { kind: 'file', path: join(stableCopilotRoot, 'globalStorage', 'github.copilot-chat', 'session-store.db') },
-      { kind: 'file', path: join(stableCopilotRoot, 'globalStorage', 'github.copilot-chat', 'session-store.db-wal') },
-      { kind: 'tree', path: join(stableCopilotRoot, 'workspaceStorage') },
-      { kind: 'file', path: join(insidersCopilotRoot, 'globalStorage', 'github.copilot-chat', 'session-store.db') },
-      { kind: 'file', path: join(insidersCopilotRoot, 'globalStorage', 'github.copilot-chat', 'session-store.db-wal') },
-      { kind: 'tree', path: join(insidersCopilotRoot, 'workspaceStorage') },
-      { kind: 'file', path: join(defaultDevinRoot({ homeDir: home }), 'sessions.db') },
-      { kind: 'file', path: join(defaultDevinRoot({ homeDir: home }), 'sessions.db-wal') },
-      { kind: 'file', path: join(home, '.hermes', 'state.db') },
-      { kind: 'file', path: join(home, '.hermes', 'state.db-wal') },
-      { kind: 'tree', path: join(home, '.hermes', 'profiles'), fileNames: ['state.db', 'state.db-wal'] },
       { kind: 'tree', path: join(home, '.omp', 'agent', 'sessions') },
       { kind: 'file', path: join(home, '.local', 'share', 'opencode', 'opencode.db') },
       { kind: 'file', path: join(home, '.local', 'share', 'opencode', 'opencode.db-wal') },
@@ -383,21 +365,20 @@ test('main process watches every root declared by the built-in provider registry
     assert.equal(serviceOptions[0].watchTargets.some((t) => t.path === codexDir), false);
     await serviceOptions[0].buildIndex({ reason: 'settings-transfer' });
     assert.deepEqual(workerCalls[0].providerSettings, {});
-    mkdirSync(insidersCopilotRoot, { recursive: true });
-    const defaultSettings = await ipcHandlers.get('settings:get')();
-    assert.deepEqual(defaultSettings.copilotEditions.map((edition) => edition.enabled), [true, true]);
-    const copilotSource = defaultSettings.sources.find((source) => source.id === 'copilot');
-    assert.equal(copilotSource.exists, true);
-    assert.equal(copilotSource.sessionCount, 2);
-    assert.equal(copilotSource.status, 'ok', 'Insiders-only indexed history is connected without a warning');
-    assert.equal(copilotSource.statusText, 'Connected');
-    await ipcHandlers.get('settings:set')(null, 'copilotEditions.stable', false);
-    assert.deepEqual((await ipcHandlers.get('settings:get')()).copilotEditions.map((edition) => edition.enabled), [false, true]);
+    const defaultPi = join(home, '.pi', 'agent', 'sessions');
+    mkdirSync(defaultPi, { recursive: true });
+    const piSource = (await ipcHandlers.get('settings:get')()).sources.find((source) => source.id === 'pi');
+    assert.equal(piSource.exists, true);
+    assert.equal(piSource.sessionCount, 2);
+    assert.equal(piSource.status, 'ok');
+    assert.equal(piSource.statusText, 'Connected');
+    const customPi = join(home, 'custom-pi');
+    await ipcHandlers.get('settings:set')(null, 'providerRoots.pi', customPi);
     assert.equal(serviceOptions.length, 2);
-    assert.equal(serviceOptions[1].watchTargets.some((target) => target.path.startsWith(stableCopilotRoot)), false);
-    assert.equal(serviceOptions[1].watchTargets.some((target) => target.path.startsWith(insidersCopilotRoot)), true);
+    assert.equal(serviceOptions[1].watchTargets.some((target) => target.path === defaultPi), false);
+    assert.equal(serviceOptions[1].watchTargets.some((target) => target.path === customPi), true);
     await serviceOptions[1].buildIndex({ reason: 'settings-transfer' });
-    assert.deepEqual(workerCalls[1].providerSettings.copilotEditions, { stable: false });
+    assert.deepEqual(workerCalls[1].providerSettings.providerRoots, { pi: customPi });
   } finally {
     restore();
     restoreEnvVar('HOME', originalHome);
@@ -405,7 +386,6 @@ test('main process watches every root declared by the built-in provider registry
     restoreEnvVar('APPDATA', originalAppData);
     restoreEnvVar('XDG_CONFIG_HOME', originalXdgConfig);
     restoreEnvVar('CODEX_HOME', originalCodexHome);
-    restoreEnvVar('HERMES_HOME', originalHermesHome);
     restoreEnvVar('CODEXHOST_DATA_DIR', originalCodexHostData);
     rmSync(home, { recursive: true, force: true });
   }
@@ -663,21 +643,17 @@ test('usage IPC aggregates normalized tokens across all indexed providers', asyn
   setup.prepare('INSERT INTO sessions (id,source) VALUES (?,?)')
     .run('pi:session', 'pi');
   setup.prepare('INSERT INTO sessions (id,source,jsonl_path) VALUES (?,?,?)')
-    .run('hermes:session', 'hermes', '/tmp/hermes/state.db#session:source');
+    .run('opencode:session', 'opencode', '/tmp/opencode/opencode.db#session:source');
   setup.prepare('INSERT INTO messages (uuid,session_id,type,role,text,source) VALUES (?,?,?,?,?,?)')
-    .run('hermes:full-text', 'hermes:session', 'assistant', 'assistant', 'truncated Hermes text', 'hermes');
-  setup.prepare('INSERT INTO sessions (id,source,jsonl_path) VALUES (?,?,?)')
-    .run('devin:session', 'devin', '/workspace/devin/sessions.db#example');
-  setup.prepare('INSERT INTO messages (uuid,session_id,type,role,text,source) VALUES (?,?,?,?,?,?)')
-    .run('devin:full-text', 'devin:session', 'assistant', 'assistant', 'truncated Devin text', 'devin');
+    .run('opencode:full-text', 'opencode:session', 'assistant', 'assistant', 'truncated OpenCode text', 'opencode');
   setup.prepare('INSERT INTO sessions (id,source) VALUES (?,?)')
-    .run('hermes:child', 'hermes');
+    .run('opencode:child', 'opencode');
   setup.prepare('INSERT INTO messages (uuid,session_id,type,role,text,visibility,source,agent_id) VALUES (?,?,?,?,?,?,?,?)')
-    .run('hermes:child:message', 'hermes:child', 'assistant', 'assistant', 'child response', 'visible', 'hermes', 'hermes:child');
+    .run('opencode:child:message', 'opencode:child', 'assistant', 'assistant', 'child response', 'visible', 'opencode', 'opencode:child');
   setup.prepare('INSERT INTO tool_calls (id,message_uuid,session_id,name,input_json) VALUES (?,?,?,?,?)')
-    .run('hermes:child:call', 'hermes:child:message', 'hermes:child', 'Read', '{}');
+    .run('opencode:child:call', 'opencode:child:message', 'opencode:child', 'Read', '{}');
   setup.prepare('INSERT INTO tool_results (tool_use_id,message_uuid,session_id,content) VALUES (?,?,?,?)')
-    .run('hermes:child:call', 'hermes:child:message', 'hermes:child', 'read result');
+    .run('opencode:child:call', 'opencode:child:message', 'opencode:child', 'read result');
   setup.prepare(`
     INSERT INTO summaries (
       id, session_id, timestamp, source, content, visibility, input_tokens, output_tokens
@@ -771,16 +747,10 @@ test('usage IPC aggregates normalized tokens across all indexed providers', asyn
     [INDEXER_WORKER_URL, { namedExports: {
       createWorkerBuildIndex: () => ({
         buildIndex: async () => ({ files: 0, affectedSessionIds: [] }),
-        readHermesMessageText: async lookup => {
-          assert.equal(lookup.source, 'hermes');
-          assert.equal(lookup.messageUuid, 'hermes:full-text');
-          return 'complete Hermes text from worker';
-        },
-        readDevinMessageText: async lookup => {
-          assert.equal(lookup.source, 'devin');
-          assert.equal(lookup.messageUuid, 'devin:full-text');
-          assert.equal(lookup.rootDir, defaultDevinRoot({ homeDir: home }));
-          return 'complete Devin text from worker';
+        readOpencodeMessageText: async lookup => {
+          assert.equal(lookup.source, 'opencode');
+          assert.equal(lookup.messageUuid, 'opencode:full-text');
+          return 'complete OpenCode text from worker';
         },
         stop() {},
       }),
@@ -803,12 +773,12 @@ test('usage IPC aggregates normalized tokens across all indexed providers', asyn
       ipcHandlers.get('db:getSessionToolResults')(null, 'pi:session').map(row => row.tool_use_id),
       ['pi-visible-main-call'],
     );
-    assert.deepEqual(ipcHandlers.get('db:getSessionMessages')(null, 'hermes:child').map(row => row.uuid),
-      ['hermes:child:message'], 'first-class child detail includes its self-agent message');
-    assert.deepEqual(ipcHandlers.get('db:getSessionToolCalls')(null, 'hermes:child').map(row => row.id),
-      ['hermes:child:call']);
-    assert.deepEqual(ipcHandlers.get('db:getSessionToolResults')(null, 'hermes:child').map(row => row.tool_use_id),
-      ['hermes:child:call']);
+    assert.deepEqual(ipcHandlers.get('db:getSessionMessages')(null, 'opencode:child').map(row => row.uuid),
+      ['opencode:child:message'], 'first-class child detail includes its self-agent message');
+    assert.deepEqual(ipcHandlers.get('db:getSessionToolCalls')(null, 'opencode:child').map(row => row.id),
+      ['opencode:child:call']);
+    assert.deepEqual(ipcHandlers.get('db:getSessionToolResults')(null, 'opencode:child').map(row => row.tool_use_id),
+      ['opencode:child:call']);
     assert.deepEqual(ipcHandlers.get('db:getSubagentMessages')(null, 'pi:hidden-agent'), []);
     assert.deepEqual(ipcHandlers.get('db:getSubagentToolCalls')(null, 'pi:hidden-agent'), []);
     assert.deepEqual(ipcHandlers.get('db:getSubagentToolResults')(null, 'pi:hidden-agent'), []);
@@ -828,10 +798,8 @@ test('usage IPC aggregates normalized tokens across all indexed providers', asyn
     assert.equal(patch.changes.messages[0].tool_calls[0].result.content, 'main result');
     assert.equal(JSON.stringify(patch).includes('agent result'), false);
     assert.equal(await ipcHandlers.get('db:getMessageFullText')(null, 'pi-hidden-main'), null);
-    assert.equal(await ipcHandlers.get('db:getMessageFullText')(null, 'hermes:full-text'),
-      'complete Hermes text from worker');
-    assert.equal(await ipcHandlers.get('db:getMessageFullText')(null, 'devin:full-text'),
-      'complete Devin text from worker');
+    assert.equal(await ipcHandlers.get('db:getMessageFullText')(null, 'opencode:full-text'),
+      'complete OpenCode text from worker');
 
     const claudeOnly = ipcHandlers.get('db:getUsageStats')(null, {});
     assert.equal(claudeOnly.totalTokens, 72);

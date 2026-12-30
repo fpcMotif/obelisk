@@ -392,14 +392,9 @@ export function registerSessionQueryHandlers({ ipcMain, getDb, getRuntimePaths, 
       workflowAgent,
     };
     // Store-backed source reads belong in the worker: a custom root can live on a slow mount.
-    if (lookup.source === 'hermes' || lookup.source === 'opencode' || lookup.source === 'devin') {
+    if (lookup.source === 'opencode') {
       try {
-        const messageText = lookup.source === 'devin'
-          ? await getIndexerWorker()?.readDevinMessageText({ ...lookup, rootDir: paths.providerRoots.devin })
-          : lookup.source === 'opencode'
-            ? await getIndexerWorker()?.readOpencodeMessageText(lookup)
-            : await getIndexerWorker()?.readHermesMessageText(lookup);
-        return messageText ?? msg.text ?? null;
+        return await getIndexerWorker()?.readOpencodeMessageText(lookup) ?? msg.text ?? null;
       } catch {
         return msg.text ?? null;
       }

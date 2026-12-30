@@ -109,7 +109,7 @@ test('caller routes provider-declared exact files regardless of suffix', async (
 
 // A profile can appear after watcher startup. The tree carries Hermes's exact database names,
 // so its files reach the indexer without a synchronous enumeration on Electron's main thread.
-test('Hermes profile stores reach the indexer through the declared tree file names', async () => {
+test('stores in new folders reach the indexer through the declared tree file names', async () => {
   let captured = null;
   const ctx = mock.module(WATCHER_URL, {
     namedExports: {
@@ -120,23 +120,14 @@ test('Hermes profile stores reach the indexer through the declared tree file nam
     },
   });
   try {
-    const { createHermesProvider } = await import('../packages/core/src/providers/hermes.ts');
-    const { createIndexerService } = await import(`../app/src/main/indexer-service.ts?watcher-hermes=${Date.now()}`);
-    const home = makeTempDir('obelisk-hermes-wf-');
+    const { createIndexerService } = await import(`../app/src/main/indexer-service.ts?watcher-tree=${Date.now()}`);
+    const home = makeTempDir('obelisk-tree-wf-');
     const profileStore = join(home, 'profiles', 'coder', 'state.db');
     mkdirSync(join(home, 'profiles', 'coder'), { recursive: true });
     writeFileSync(profileStore, 'sqlite fixture');
     writeFileSync(`${profileStore}-wal`, '');
 
-    const provider = createHermesProvider({
-      rootDir: home,
-      openStore: () => { throw new Error('the watcher filter must not open a store'); },
-    });
-    const targets = provider.watchTargets(home);
-    assert.deepEqual(targets.find(target => target.kind === 'tree'), {
-      kind: 'tree', path: join(home, 'profiles'), fileNames: ['state.db', 'state.db-wal'],
-    });
-    assert.equal(targets.some(target => target.kind === 'file' && target.path === profileStore), false);
+    const targets = [{ kind: 'tree', path: join(home, 'profiles'), fileNames: ['state.db', 'state.db-wal'] }];
 
     const timers = manualTimers();
     const builds = [];
@@ -250,9 +241,8 @@ test('caller routes OpenCode dynamic channel databases without synchronous direc
   }
 });
 
-test('merged OpenCode predicate preserves Hermes profile database names', async () => {
+test('merged OpenCode predicate preserves the database names of another tree', async () => {
   const { createProviderRegistry } = await import('../packages/core/src/providers/registry.ts');
-  const { createHermesProvider } = await import('../packages/core/src/providers/hermes.ts');
   const { createOpencodeProvider } = await import('../packages/core/src/providers/opencode.ts');
   let captured;
   const ctx = mock.module(WATCHER_URL, { namedExports: { createAdaptiveWatcher: opts => {
@@ -265,7 +255,11 @@ test('merged OpenCode predicate preserves Hermes profile database names', async 
     mkdirSync(join(profiles, 'coder'), { recursive: true });
     const wal = join(profiles, 'coder', 'state.db-wal'); writeFileSync(wal, '');
     const targets = createProviderRegistry([
-      createHermesProvider({ rootDir: root }), createOpencodeProvider({ rootDir: profiles }),
+      {
+        name: 'other', descriptor: { id: 'other', name: 'Other', vendor: 'Test', color: '#000000', defaultRoot: root },
+        watchTargets: () => [{ kind: 'tree', path: profiles, fileNames: ['state.db', 'state.db-wal'] }], discover: () => [],
+      },
+      createOpencodeProvider({ rootDir: profiles }),
     ]).watchTargets();
     const timers = manualTimers(); const builds = [];
     const service = createIndexerService({ watchTargets: targets, stabilityMs: 0, timers,

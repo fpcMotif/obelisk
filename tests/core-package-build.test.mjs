@@ -29,10 +29,6 @@ test('build:core emits an importable package with its schema resource', async ()
   assert.equal(typeof pi.createPiProvider, 'function');
   assert.equal(pi.createPiProvider().descriptor.id, 'pi');
 
-  const copilot = await import(`${pathToFileURL(join(coreDist, 'providers', 'copilot.js')).href}?test=${Date.now()}`);
-  assert.equal(typeof copilot.createCopilotProvider, 'function');
-  assert.equal(copilot.createCopilotProvider().descriptor.id, 'copilot');
-
   const ompExport = await import('@obelisk/core/providers/omp');
   assert.equal(typeof ompExport.createOmpProvider, 'function');
   assert.equal(ompExport.createOmpProvider().descriptor.id, 'omp');
