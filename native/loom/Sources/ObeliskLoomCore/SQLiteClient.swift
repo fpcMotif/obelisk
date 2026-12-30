@@ -1247,13 +1247,6 @@ public final class ObeliskDatabase {
     public func loadSettingsSnapshot(
         env: [String: String] = ProcessInfo.processInfo.environment
     ) throws -> SettingsSnapshot {
-        try loadSettingsSnapshot(env: env, platformIsMacOS: ObeliskPaths.defaultPlatformIsMacOS)
-    }
-
-    public func loadSettingsSnapshot(
-        env: [String: String],
-        platformIsMacOS: Bool
-    ) throws -> SettingsSnapshot {
         let settingsResult = ObeliskPaths.readPersistedSettings(at: paths.settingsPath)
         let persisted = settingsResult.settings
 
@@ -1300,8 +1293,7 @@ public final class ObeliskDatabase {
             paths: paths,
             settingsResult: settingsResult,
             statsBySource: statsBySource,
-            env: env,
-            platformIsMacOS: platformIsMacOS
+            env: env
         )
 
         let effectiveRecapDir: String

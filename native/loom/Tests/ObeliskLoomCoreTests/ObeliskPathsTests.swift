@@ -201,8 +201,6 @@ final class ObeliskPathsTests: XCTestCase {
         XCTAssertNil(missingResult.error)
         XCTAssertTrue(missingResult.settings.autoRefresh)
         XCTAssertEqual(missingResult.settings.editorScheme, "vscode")
-        XCTAssertTrue(missingResult.settings.copilotEditions.stable)
-        XCTAssertTrue(missingResult.settings.copilotEditions.insiders)
 
         // Malformed JSON, non-object root, and array providerRoots must fail with ok == false.
         let badJsonPath = tempDir.appendingPathComponent("bad.json")
@@ -231,7 +229,6 @@ final class ObeliskPathsTests: XCTestCase {
             "opencode": "relative-invalid-path"
           },
           "piDir": "~/legacy-pi-sessions",
-          "copilotEditions": { "stable": false, "insiders": true },
           "autoRefresh": false,
           "editorScheme": "cursor",
           "recapDir": "~/my-recaps"
@@ -242,20 +239,11 @@ final class ObeliskPathsTests: XCTestCase {
         XCTAssertTrue(validRes.ok)
         XCTAssertFalse(validRes.settings.autoRefresh)
         XCTAssertEqual(validRes.settings.editorScheme, "cursor")
-        XCTAssertFalse(validRes.settings.copilotEditions.stable)
-        XCTAssertTrue(validRes.settings.copilotEditions.insiders)
         XCTAssertEqual(validRes.settings.recapDir, "~/my-recaps")
 
-        // Verify all 17 built-in providers on macOS and Linux.
-        let macCatalog = ObeliskPaths.builtinProviders(homeDir: "/Users/probe", env: [:], platformIsMacOS: true)
-        let linuxCatalog = ObeliskPaths.builtinProviders(homeDir: "/home/probe", env: [:], platformIsMacOS: false)
-        XCTAssertEqual(macCatalog.count, 11)
-        XCTAssertEqual(linuxCatalog.count, 11)
-
-        let macCopilot = macCatalog.first(where: { $0.id == "copilot" })
-        let linuxCopilot = linuxCatalog.first(where: { $0.id == "copilot" })
-        XCTAssertEqual(macCopilot?.defaultRoot, "/Users/probe/Library/Application Support/Code/User")
-        XCTAssertEqual(linuxCopilot?.defaultRoot, "/home/probe/.config/Code/User")
+        let catalog = ObeliskPaths.builtinProviders(homeDir: "/home/probe", env: [:])
+        XCTAssertEqual(catalog.count, 8)
+        XCTAssertEqual(catalog.first(where: { $0.id == "opencode" })?.defaultRoot, "/home/probe/.local/share/opencode")
 
         // Resolve provider statuses: ok vs warn vs error + insiders selection + dsbot collision.
         let probePaths = ObeliskPaths(
@@ -273,17 +261,15 @@ final class ObeliskPathsTests: XCTestCase {
         let existingPaths: Set<String> = [
             "/Users/probe/custom-claude-a",
             "/Users/probe/legacy-pi-sessions",
-            "/Users/probe/Library/Application Support/Code - Insiders/User",
         ]
         let statuses = ObeliskPaths.resolveProviderStatuses(
             paths: probePaths,
             settingsResult: validRes,
             statsBySource: ["claude": (sessionCount: 5, lastIndexed: "2026-12-17T10:00:00.000Z")],
             env: [:],
-            platformIsMacOS: true,
             pathExists: { existingPaths.contains($0) }
         )
-        XCTAssertEqual(statuses.count, 11)
+        XCTAssertEqual(statuses.count, 8)
 
         let claudeStatus = try XCTUnwrap(statuses.first(where: { $0.id == "claude" }))
         XCTAssertEqual(claudeStatus.rootPath, "/Users/probe/custom-claude-a")
@@ -295,10 +281,6 @@ final class ObeliskPathsTests: XCTestCase {
         XCTAssertEqual(piStatus.rootPath, "/Users/probe/legacy-pi-sessions")
         XCTAssertEqual(piStatus.status, "warn")
         XCTAssertEqual(piStatus.statusText, "No sessions found")
-
-        let copilotStatus = try XCTUnwrap(statuses.first(where: { $0.id == "copilot" }))
-        XCTAssertEqual(copilotStatus.rootPath, "/Users/probe/Library/Application Support/Code - Insiders/User")
-        XCTAssertEqual(copilotStatus.status, "warn")
 
         let opencodeStatus = try XCTUnwrap(statuses.first(where: { $0.id == "opencode" }))
         XCTAssertEqual(opencodeStatus.status, "error")
