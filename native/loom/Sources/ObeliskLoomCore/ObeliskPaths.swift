@@ -410,19 +410,6 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
             platformIsMacOS: platformIsMacOS
         )[0]
 
-        let kiroDefault: String
-        if platformIsMacOS {
-            kiroDefault = joinPosix(
-                joinPosix(joinPosix(joinPosix(home, "Library"), "Application Support"), "kiro-cli"),
-                "data.sqlite3"
-            )
-        } else {
-            kiroDefault = joinPosix(
-                joinPosix(joinPosix(joinPosix(home, ".local"), "share"), "kiro-cli"),
-                "data.sqlite3"
-            )
-        }
-
         return [
             BuiltinProviderDescriptor(
                 id: "antigravity",
@@ -467,13 +454,6 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
                 defaultRoot: copilotDefault
             ),
             BuiltinProviderDescriptor(
-                id: "deepseek",
-                name: "DeepSeek Harness",
-                vendor: "DeepSeek",
-                color: "#4d6bfe",
-                defaultRoot: joinPosix(joinPosix(home, ".dsh"), "sessions")
-            ),
-            BuiltinProviderDescriptor(
                 id: "devin",
                 name: "Devin",
                 vendor: "Cognition",
@@ -481,39 +461,11 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
                 defaultRoot: joinPosix(joinPosix(joinPosix(joinPosix(home, ".local"), "share"), "devin"), "cli")
             ),
             BuiltinProviderDescriptor(
-                id: "dsbot",
-                name: "DS Bot",
-                vendor: "Fei2411",
-                color: "#06b6d4",
-                defaultRoot: joinPosix(joinPosix(home, ".ds-bot"), "sessions")
-            ),
-            BuiltinProviderDescriptor(
                 id: "hermes",
                 name: "Hermes Agent",
                 vendor: "Nous Research",
                 color: "#FFD700",
                 defaultRoot: joinPosix(home, ".hermes")
-            ),
-            BuiltinProviderDescriptor(
-                id: "kimi",
-                name: "Kimi Code",
-                vendor: "Moonshot AI",
-                color: "#6d6afc",
-                defaultRoot: joinPosix(home, ".kimi-code")
-            ),
-            BuiltinProviderDescriptor(
-                id: "kiro",
-                name: "Kiro",
-                vendor: "AWS",
-                color: "#9046ff",
-                defaultRoot: kiroDefault
-            ),
-            BuiltinProviderDescriptor(
-                id: "minimax",
-                name: "MiniMax Code",
-                vendor: "MiniMax",
-                color: "#f43f5e",
-                defaultRoot: joinPosix(home, ".minimax")
             ),
             BuiltinProviderDescriptor(
                 id: "omp",
@@ -535,13 +487,6 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
                 vendor: "Pi",
                 color: "#f59e0b",
                 defaultRoot: joinPosix(joinPosix(joinPosix(home, ".pi"), "agent"), "sessions")
-            ),
-            BuiltinProviderDescriptor(
-                id: "zcode",
-                name: "ZCode",
-                vendor: "Z.ai",
-                color: "#3b82f6",
-                defaultRoot: joinPosix(joinPosix(home, ".zcode"), "cli")
             ),
         ]
     }
@@ -616,13 +561,6 @@ public struct ObeliskPaths: Sendable, Equatable, Codable {
             } else if !descriptor.requiresExplicitRoot {
                 resolvedRoots[descriptor.id] = descriptor.defaultRoot
             }
-        }
-
-        if let deepseekRoot = resolvedRoots["deepseek"],
-           let dsbotRoot = resolvedRoots["dsbot"],
-           canonicalOrNormalizedPath(deepseekRoot) == canonicalOrNormalizedPath(dsbotRoot)
-        {
-            invalidReasons["dsbot"] = "DS Bot root resolves to the same directory as DeepSeek Harness (\(deepseekRoot))"
         }
 
         return catalog.map { descriptor in

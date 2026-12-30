@@ -228,9 +228,7 @@ final class ObeliskPathsTests: XCTestCase {
           "providerRoots": {
             "claude": ["~/custom-claude-a", "/opt/claude-b"],
             "codex": ["~/custom-codex"],
-            "deepseek": "/shared/collision-dir",
-            "dsbot": "/shared/collision-dir",
-            "kimi": "relative-invalid-path"
+            "opencode": "relative-invalid-path"
           },
           "piDir": "~/legacy-pi-sessions",
           "copilotEditions": { "stable": false, "insiders": true },
@@ -251,18 +249,13 @@ final class ObeliskPathsTests: XCTestCase {
         // Verify all 17 built-in providers on macOS and Linux.
         let macCatalog = ObeliskPaths.builtinProviders(homeDir: "/Users/probe", env: [:], platformIsMacOS: true)
         let linuxCatalog = ObeliskPaths.builtinProviders(homeDir: "/home/probe", env: [:], platformIsMacOS: false)
-        XCTAssertEqual(macCatalog.count, 17)
-        XCTAssertEqual(linuxCatalog.count, 17)
+        XCTAssertEqual(macCatalog.count, 11)
+        XCTAssertEqual(linuxCatalog.count, 11)
 
         let macCopilot = macCatalog.first(where: { $0.id == "copilot" })
         let linuxCopilot = linuxCatalog.first(where: { $0.id == "copilot" })
         XCTAssertEqual(macCopilot?.defaultRoot, "/Users/probe/Library/Application Support/Code/User")
         XCTAssertEqual(linuxCopilot?.defaultRoot, "/home/probe/.config/Code/User")
-
-        let macKiro = macCatalog.first(where: { $0.id == "kiro" })
-        let linuxKiro = linuxCatalog.first(where: { $0.id == "kiro" })
-        XCTAssertEqual(macKiro?.defaultRoot, "/Users/probe/Library/Application Support/kiro-cli/data.sqlite3")
-        XCTAssertEqual(linuxKiro?.defaultRoot, "/home/probe/.local/share/kiro-cli/data.sqlite3")
 
         // Resolve provider statuses: ok vs warn vs error + insiders selection + dsbot collision.
         let probePaths = ObeliskPaths(
@@ -281,7 +274,6 @@ final class ObeliskPathsTests: XCTestCase {
             "/Users/probe/custom-claude-a",
             "/Users/probe/legacy-pi-sessions",
             "/Users/probe/Library/Application Support/Code - Insiders/User",
-            "/shared/collision-dir",
         ]
         let statuses = ObeliskPaths.resolveProviderStatuses(
             paths: probePaths,
@@ -291,7 +283,7 @@ final class ObeliskPathsTests: XCTestCase {
             platformIsMacOS: true,
             pathExists: { existingPaths.contains($0) }
         )
-        XCTAssertEqual(statuses.count, 17)
+        XCTAssertEqual(statuses.count, 11)
 
         let claudeStatus = try XCTUnwrap(statuses.first(where: { $0.id == "claude" }))
         XCTAssertEqual(claudeStatus.rootPath, "/Users/probe/custom-claude-a")
@@ -308,13 +300,9 @@ final class ObeliskPathsTests: XCTestCase {
         XCTAssertEqual(copilotStatus.rootPath, "/Users/probe/Library/Application Support/Code - Insiders/User")
         XCTAssertEqual(copilotStatus.status, "warn")
 
-        let kimiStatus = try XCTUnwrap(statuses.first(where: { $0.id == "kimi" }))
-        XCTAssertEqual(kimiStatus.status, "error")
-        XCTAssertTrue(kimiStatus.statusText.contains("must be absolute or start with ~"))
-
-        let dsbotStatus = try XCTUnwrap(statuses.first(where: { $0.id == "dsbot" }))
-        XCTAssertEqual(dsbotStatus.status, "error")
-        XCTAssertTrue(dsbotStatus.statusText.contains("same directory as DeepSeek Harness"))
+        let opencodeStatus = try XCTUnwrap(statuses.first(where: { $0.id == "opencode" }))
+        XCTAssertEqual(opencodeStatus.status, "error")
+        XCTAssertTrue(opencodeStatus.statusText.contains("must be absolute or start with ~"))
     }
 
     func testBridgeValueJsonRoundTripAndNonFiniteRejection() throws {
