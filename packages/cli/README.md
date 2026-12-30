@@ -1,7 +1,7 @@
 # Obelisk CLI
 
-The local Obelisk runtime used by coding agents. It indexes Claude Code, Codex, GitHub Copilot,
-Kimi Code, Kiro, OpenCode, and Pi transcripts into `~/.obelisk/obelisk.sqlite` and exposes the
+The local Obelisk runtime used by coding agents. It indexes Antigravity, Claude Code,
+Codex, OMP, OpenCode, and Pi transcripts into `~/.obelisk/obelisk.sqlite` and exposes the
 stable `build`, `search`, `query`, and `attune` process interface.
 
 CLI 0.3.0 adds bounded `messages` retrieval. The default query surface is
@@ -61,12 +61,6 @@ changed automatically.
 `obelisk install` installs the separate docs-only agent skill from
 `tommy0103/obelisk-skill`. The CLI itself remains daemon-free: each command
 refreshes the local index when write ownership is available, then exits.
-
-DeepSeek Harness history defaults to `$DSH_HOME/sessions`, or
-`~/.dsh/sessions` when `DSH_HOME` is unset or blank. Like DSH, Obelisk expands
-bare `~`, `~/` and `~\` home prefixes and resolves relative `DSH_HOME` values
-against the process working directory. An explicitly configured DeepSeek
-source directory takes precedence and already names the sessions directory.
 
 Codex history defaults to `$CODEX_HOME`, or `~/.codex` when `CODEX_HOME` is
 unset or blank (expanding bare `~`, `~/` and `~\` and resolving relative values

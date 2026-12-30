@@ -1,9 +1,9 @@
-# Vendor: DeepSeek Harness session-format decoder
+# Vendor: multi-frame Zstandard decoder
 
-Obelisk reads DeepSeek Harness session logs directly from `~/.dsh/sessions`.
-To do that it needs the DeepSeek Harness multi-frame Zstandard container
-decoder, which has no standalone package we could depend on. It is vendored
-here, adapted to be a self-contained read-only module.
+Codex archives old sessions as `.jsonl.zst`, a Zstandard container that can hold
+several frames. Node's one-shot decoder stops at the first frame, so Obelisk uses
+the decoder of DeepSeek Harness, which has no standalone package we could depend
+on. It is vendored here as a self-contained read-only module.
 
 ## Sources
 
@@ -22,8 +22,7 @@ The module preserves upstream logic verbatim and only adapts boundaries for
 Obelisk:
 
 - **Read-only**: the upstream write-side helpers (`compressZstdFrame`,
-  `decompressZstdPrefix`) are omitted — Obelisk never writes
-  DeepSeek Harness session logs.
+  `decompressZstdPrefix`) are omitted. Obelisk never writes session logs.
 - **Self-contained**: Obelisk must not depend on `@deepseek-ai/*` packages.
 - **Bounded reads**: `ZstdFrameScanner` and `ZstdFrameDecoder.streamFrame()` are local
   additions that let the transcript reader scan and decode a frame from a file in pieces
@@ -43,11 +42,4 @@ copy:
    inline the local types).
 4. Update the vendored-at commit + last-touch hashes in this README and in
    the module header.
-5. Run `node --test tests/deepseek-tree.test.mjs tests/deepseek-identity.test.mjs`
-   — the multi-frame zstd tests cover the vendored path.
-
-Note: the container format is unchanged across session format
-v0–v4 (ADR-0014); the vendored decoder needed no update for multi-version
-support. The v4 codec reuses the released V2 physical framing and only swaps
-the header version, so a `session.v4.jsonl.zstd` artifact decodes through the
-same scanner and frame decoder as v3.
+5. Run `node --test tests/codex-zst.test.mjs`, which covers the vendored path.

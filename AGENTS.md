@@ -28,7 +28,7 @@ before making a decision that depends on it.
 | Schema, indexing, and write ownership | [Schema requirements](CONTRIBUTING.md#schema-and-migrations), [indexing requirements](CONTRIBUTING.md#indexing-daemon-and-write-ownership), and [transaction and concurrency contract](docs/adr/0006-write-transaction-rollback-and-concurrency.md) |
 | CLI and query/tool interfaces | [Runtime contract](docs/adr/0002-two-tier-runtime-contract.md), [bounded retrieval decision](docs/adr/0017-bounded-messages-and-default-retrieval-surface.md), authoritative [API reference](skill-doc/references/api-reference.md), [error message requirements](CONTRIBUTING.md#cli-and-tool-error-messages), and [CLI package guidance](packages/cli/README.md) |
 | Performance changes | [Performance requirements](CONTRIBUTING.md#performance-changes) |
-| Packaging, skills, and DSH integration | [Skill artifact decision](docs/adr/0004-skill-artifact-readable-not-bundled.md), [plugin contract](docs/adr/0012-obelisk-as-dsh-optional-retrieval-plugin.md), and [plugin package guidance](packages/dsh-plugin/README.md) |
+| Packaging and skills | [Skill artifact decision](docs/adr/0004-skill-artifact-readable-not-bundled.md) |
 
 ## Before delivery
 

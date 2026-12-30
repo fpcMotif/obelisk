@@ -12,9 +12,7 @@
 [![CLI version](https://img.shields.io/npm/v/%40obelisk-apps%2Fcli?label=CLI&style=flat-square)](https://www.npmjs.com/package/@obelisk-apps/cli)
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg?style=flat-square)](LICENSE)
 
-Past Antigravity, Antigravity CLI, Claude Code, Codex, GitHub Copilot, DeepSeek Harness, Devin, DS Bot, Hermes Agent, Kiro, Kimi Code, OMP, OpenCode, Pi, and ZCode sessions -- queryable by your agent, browsable by you.
-
-**English** · [中文](README.zh-CN.md)
+Past Antigravity, Antigravity CLI, Claude Code, Codex, OMP, OpenCode, and Pi sessions -- queryable by your agent, browsable by you.
 
 </div>
 
@@ -37,15 +35,11 @@ against in milliseconds.
 
 ## Use it from your agent
 
-<div align="center">
-  <img src=".github/assets/demo.png" alt="Obelisk skill demo" width="720">
-</div>
-
 ```text
-/obelisk 上次 auth bug 最后到底改了哪些文件，为什么这么改
-/obelisk 这个文件最近在哪些 sessions 里被反复修改
-/obelisk 找出最近失败的 tool calls，它们分别发生在哪些任务里
-/obelisk 那个 review workflow 的 subagents 各自结论是什么
+/obelisk which files did the last auth bug fix change, and why
+/obelisk which recent sessions kept editing this file
+/obelisk find recent failed tool calls and the tasks they belong to
+/obelisk what did each subagent of that review workflow conclude
 /obelisk recap this week
 ```
 
@@ -164,10 +158,6 @@ and proceeding card by card.
 
 ## Browse it in the app
 
-<div align="center">
-  <img src=".github/assets/app-screenshot.png" alt="Obelisk app" width="720">
-</div>
-
 - **Sessions** — browse all sessions with search, project filtering, readable tool calls (diffs, terminal output, file viewers)
 - **Memory** — list and detail views for registered memory files
 - **Activity** — GitHub-style heatmap, weekly/cumulative token charts
@@ -204,8 +194,8 @@ where the source tool has the concept:
 | **Sessions** | Title, project, timestamps, git branch, source | all providers |
 | **Messages** | Full text, model, token usage, parent chain | all providers |
 | **Tool calls** | Tool name, input, file paths | all providers |
-| **Subagents** | Agent type, description, full conversation | Claude Code, Codex, DeepSeek Harness, Devin, DS Bot, Hermes Agent, Kiro V3, Kimi Code, OpenCode, ZCode |
-| **Summaries** | Session summaries emitted by the provider | Devin, Kiro V3, Kimi Code, MiniMax Code, OpenCode |
+| **Subagents** | Agent type, description, full conversation | Claude Code, Codex, OpenCode |
+| **Summaries** | Session summaries emitted by the provider | Claude Code, OMP, OpenCode, Pi |
 | **Workflows** | Workflow script, result, and per-agent transcripts | Claude Code |
 | **Memories** | Conclusions linked to source sessions | registered markdown files |
 
@@ -223,18 +213,9 @@ non-Claude IDs are provider-prefixed so they cannot collide.
 | Antigravity CLI | `~/.gemini/antigravity-cli/brain` (`transcript_full.jsonl` / `transcript.jsonl`) + `conversation_summaries.db` |
 | Claude Code | `~/.claude/projects` |
 | Codex | `~/.codex/sessions`, `~/.codex/archived_sessions` |
-| GitHub Copilot | VS Code `User` data roots (Chronicle store + workspace transcripts) |
-| DeepSeek Harness | `~/.dsh/sessions` (or `$DSH_HOME/sessions`) |
-| Devin | `~/.local/share/devin/cli/sessions.db` (or `$XDG_DATA_HOME/devin/cli`; `%APPDATA%\devin\cli` on Windows), shared by Devin CLI and Desktop |
-| DS Bot | `~/.ds-bot/sessions` (override via `providerRoots.dsbot` in `settings.json`) |
-| Hermes Agent | `~/.hermes/state.db` (or `$HERMES_HOME/state.db`) |
-| Kiro | `~/.kiro/sessions` and the platform `kiro-cli/data.sqlite3` store |
-| Kimi Code | `~/.kimi-code/sessions` (or `$KIMI_CODE_HOME/sessions`) |
-| MiniMax Code | `~/.minimax/v2/sessions` (or `$MINIMAX_DATA_DIR`, `$MAVIS_DATA_DIR`) |
 | OMP | `~/.omp/agent/sessions` |
 | OpenCode | `~/.local/share/opencode/opencode.db` (or `$XDG_DATA_HOME/opencode`, `$OPENCODE_DB`, channel stores; V1/V2 SQLite, earlier JSON formats are not indexed) |
 | Pi | `~/.pi/agent/sessions` |
-| ZCode | `~/.zcode/cli/db/db.sqlite` |
 
 Where a provider attests superseded history, Obelisk preserves it as inactive
 rows that normal queries omit; supported query helpers can opt in with
@@ -244,18 +225,12 @@ rows that normal queries omit; supported query helpers can opt in with
 | --- | --- |
 | Pi | Branch, leaf, and compaction state attests inactive history |
 | OMP | Branch, leaf, and compaction state attests inactive history |
-| ZCode | Rewind retention and compaction attest inactive history |
-| Kimi Code | Undo/clear can attest supersession; preservation is a follow-up |
-| Hermes Agent | Superseded history is not split: compaction-archived and rewound rows are both stored as `inactive` |
 | OpenCode | Session revert state attests inactive history |
-| Devin | Messages no live chain reaches (rewound turns, compacted history) are inactive |
 | Claude Code | The source does not attest rewind or current-leaf state |
 | Codex | Sessions have no branching semantics |
 
-Non-default locations — a Pi `--session-dir`, an OMP custom root, a DS Bot
-directory (`providerRoots.dsbot`), an OpenCode data root (an explicit
-configured root overrides `$OPENCODE_DB`), the VS Code Insiders `User`
-directory — can be selected in the app's **Settings**.
+Non-default locations — a Pi `--session-dir`, an OMP custom root, an OpenCode
+data root (an explicit configured root overrides `$OPENCODE_DB`) — can be selected in the app's **Settings**.
 
 To index multiple Claude Code configuration directories (for example,
 separate `CLAUDE_CONFIG_DIR` profiles), set `providerRoots.claude` in
@@ -330,3 +305,5 @@ than from generic style rules. The parts worth knowing up front:
 Copyright (C) 2026 tommy0103 and contributors.
 
 Obelisk is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only); see [LICENSE](LICENSE). Derivative works are welcome: if you distribute a modified version, please keep the per-file copyright notices intact and mark your modifications prominently with a date, as AGPL-3.0 §5 requires.
+
+Third-party material in the Blood app is listed in [THIRD_PARTY.md](THIRD_PARTY.md).

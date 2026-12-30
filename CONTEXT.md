@@ -1,8 +1,8 @@
 # Obelisk
 
 Obelisk is explicit memory infrastructure for coding agents: it indexes local
-Claude Code, Codex, and Kimi Code sessions into a queryable SQLite evidence layer, and a
-CodeAct runtime lets an agent write a small query, run it, and answer from real
+Antigravity, Claude Code, Codex, OMP, OpenCode, and Pi sessions into a queryable
+SQLite evidence layer, and a CodeAct runtime lets an agent write a small query, run it, and answer from real
 session history. This glossary pins the terms that are specific to Obelisk; it is
 not a spec.
 
@@ -29,11 +29,11 @@ promoted to an external tool surface.
 ## Indexing
 
 **Provider adapter**:
-A pure per-source module (claude, codex, kimi, omp, pi, …) that owns its
+A pure per-source module (claude, codex, omp, opencode, pi, …) that owns its
 descriptor, watch roots, discovery, parsing, cursor interpretation, and raw
 record lookup. It discovers `IndexUnit`s rather than assuming one transcript
-file per unit; Kimi uses a session directory containing multiple wire logs. It
-never opens or writes a database; adding a source means adding one adapter and
+file per unit; a Claude Code unit covers a main transcript together with its
+subagent transcripts. It never opens or writes a database; adding a source means adding one adapter and
 registering it. The shared pure
 parse/discover helpers live in `packages/core/src/parsing.ts`, which imports only
 node:fs/path/os — deliberately node:sqlite-free so the compiled providers can be
@@ -77,8 +77,7 @@ _Avoid_: lazy indexing, on-read indexing
 **index_state**:
 The bookkeeping table shared by both indexing modes. It stores the adapter's
 numeric cursor pair in the existing `mtime` and `lines_processed` columns (a
-file adapter can use mtime + line offset; Kimi uses aggregate max-mtime + total
-lines), opaque adapter checkpoints in `cursor`, and heartbeat/last-build markers
+file adapter can use mtime + line offset), opaque adapter checkpoints in `cursor`, and heartbeat/last-build markers
 used for daemon arbitration. `replay_required` prevents an old checkpoint from
 resuming projection while preserving its identity/membership evidence for safe
 retention; a successful persist clears it.

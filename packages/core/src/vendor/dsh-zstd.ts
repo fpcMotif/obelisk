@@ -13,8 +13,8 @@
 // self-contained. Logic follows upstream verbatim. See vendor/README.md for
 // the sync procedure.
 //
-// DeepSeek Harness stores a session log as a concatenation of independent
-// Zstandard frames (one checksummed frame per append batch). Node's one-shot
+// Obelisk uses it for Codex `.jsonl.zst` archives, which can be a concatenation
+// of independent Zstandard frames. Node's one-shot
 // `zstdDecompressSync` stops at the first frame boundary, so callers must scan
 // the structural frame ranges first, then decode each complete frame.
 
