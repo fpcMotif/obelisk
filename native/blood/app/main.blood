@@ -15,6 +15,8 @@ Options:
   -h, --help                 Show this help message and exit
 """
 
+const POLL_MS: i64 = 10
+
 @derive(Copy, Eq, Show)
 priv enum CliMode { Gui, Version, Help, Diagnostics, Measure }
 
@@ -24,22 +26,25 @@ priv struct CliArgs {
     db_path: Option<str> = .None,
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
 priv struct MeasureReport {
-    platform: str,
-    db_path: str,
     db_initialized: bool,
-    session_count: u64,
-    memory_count: u64,
     db_open_ms: f64,
-    initial_query_ms: f64,
-    loom_compile_ms: f64,
+    db_path: str,
     first_frame_ms: f64,
-    launch_to_first_frame_ms: f64,
-    resident_memory_bytes: u64,
-    resident_memory_mb: f64,
     footprint_bytes: u64,
+    @std.Json(rename: "footprintMB")
     footprint_mb: f64,
+    initial_query_ms: f64,
+    launch_to_first_frame_ms: f64,
+    loom_compile_ms: f64,
+    memory_count: u64,
+    platform: str,
+    resident_memory_bytes: u64,
+    @std.Json(rename: "residentMemoryMB")
+    resident_memory_mb: f64,
+    session_count: u64,
 }
 
 priv fn parse_cli_args(args: Vec<str>) -> Result<CliArgs, str> {
@@ -47,191 +52,117 @@ priv fn parse_cli_args(args: Vec<str>) -> Result<CliArgs, str> {
     let i: u64 = 0
     while i < args.len() {
         let arg = args[i]
-        if arg == "-v" || arg == "--version" {
-            return .Ok(CliArgs { mode: .Version })
-        }
-        if arg == "-h" || arg == "--help" {
-            return .Ok(CliArgs { mode: .Help })
-        }
-        if arg == "--diagnostics" || arg == "--check-db" {
-            out.mode = .Diagnostics
-            i += 1
-            continue
-        }
-        if arg == "--measure" {
-            out.mode = .Measure
-            i += 1
-            continue
-        }
-        if arg == "--db" {
-            if i + 1 >= args.len() || args[i + 1].is_empty() {
-                return .Err("--db requires a path argument")
-            }
-            out.db_path = .Some(args[i + 1].clone())
-            i += 2
-            continue
-        }
-        if arg.starts_with("--db=") {
-            let val = arg[5..].clone()
-            if val.is_empty() {
-                return .Err("--db requires a path argument")
-            }
-            out.db_path = .Some(move val)
-            i += 1
-            continue
-        }
-        if arg.starts_with("-psn_") {
-            i += 1
-            continue
-        }
-        if arg.starts_with("-NS") || arg.starts_with("-Apple") {
-            if i + 1 < args.len() && (args[i + 1] == "YES" || args[i + 1] == "NO") {
-                i += 2
-            } else {
+        let next = args.get_cloned(i + 1) ?? ""
+        i += 1
+        match arg {
+            "-v" | "--version" => { return .Ok(CliArgs { mode: .Version }) }
+            "-h" | "--help" => { return .Ok(CliArgs { mode: .Help }) }
+            "--diagnostics" | "--check-db" => { out.mode = .Diagnostics }
+            "--measure" => { out.mode = .Measure }
+            "--db" => {
+                if next.is_empty() { return .Err("--db requires a path argument") }
+                out.db_path = .Some(move next)
                 i += 1
             }
-            continue
+            "--db=" => { return .Err("--db requires a path argument") }
+            _ if arg.starts_with("--db=") => { out.db_path = .Some(arg[5..].clone()) }
+            _ if arg.starts_with("-psn_") => {}
+            _ if arg.starts_with("-NS") || arg.starts_with("-Apple") => { if next == "YES" || next == "NO" { i += 1 } }
+            _ => { return .Err("Unknown option '$arg'; run 'obelisk --help' for usage") }
         }
-        return .Err("Unknown option '$arg'; run 'obelisk --help' for usage")
     }
     .Ok(move out)
 }
 
-priv fn resolve_cli_paths(override_db: Option<str>) -> Result<obelisk.store.Paths, str> needs { std.sys.Env, std.sys.Fs } {
+priv fn resolve_cli_paths(chosen: Option<str>) -> Result<obelisk.store.Paths, str> needs { std.sys.Env, std.sys.Fs } {
     let found = try obelisk.store.default_paths()
     match move found {
         .Ok(resolved) => {
             let paths = move resolved
-            if override_db is .Some(custom) { paths.db_path = custom.clone() }
+            if chosen is .Some(db) { paths.db_path = db.clone() }
             .Ok(move paths)
         }
         .Err(e) => {
-            if override_db is .Some(custom) {
-                let dir = std.path.parent(custom) ?? "."
-                return .Ok(obelisk.store.Paths {
-                    layout: .Custom,
-                    config_dir: dir.clone(),
-                    data_dir: dir.clone(),
-                    settings_path: std.path.join(dir, "settings.json"),
-                    db_path: custom.clone(),
-                    writer_lock_path: std.path.join(dir, "writer.lock.sqlite"),
-                    recap_dir: std.path.join(dir, "recap"),
-                    legacy_dir: dir.clone(),
-                    legacy_db_path: custom.clone(),
-                })
-            }
-            .Err(e.message())
+            let .Some(db) = chosen else { return .Err(e.message()) }
+            let dir = std.path.parent(db) ?? "."
+            .Ok(obelisk.store.Paths {
+                layout: .Custom
+                config_dir: dir.clone()
+                data_dir: dir.clone()
+                settings_path: std.path.join(dir, "settings.json")
+                db_path: db.clone()
+                writer_lock_path: std.path.join(dir, "writer.lock.sqlite")
+                recap_dir: std.path.join(dir, "recap")
+                legacy_dir: dir.clone()
+                legacy_db_path: db.clone()
+            })
         }
     }
 }
 
-priv fn missing_diagnostics_info(paths: obelisk.store.Paths, exists: bool) -> obelisk.store.DiagnosticsInfo needs { std.sys.Fs } {
+priv fn load_diagnostics(paths: obelisk.store.Paths) -> obelisk.store.DiagnosticsInfo needs { obelisk.store.Sqlite, std.sys.Fs } {
     let info = obelisk.store.missing_diagnostics(paths)
     info.pragmas.journal_mode = ""
-    if exists {
-        info.db_exists = true
-        info.db_bytes = obelisk.store.file_bytes(paths.db_path)
-        info.wal_bytes = obelisk.store.file_bytes("${paths.db_path}-wal")
-        info.stats.db_bytes = info.db_bytes
-        info.stats.wal_bytes = info.wal_bytes
-    }
-    info
-}
-
-priv fn load_diagnostics(paths: obelisk.store.Paths) -> obelisk.store.DiagnosticsInfo needs { obelisk.store.Sqlite, std.sys.Fs } {
-    let there = std.sys.Fs.exists(paths.db_path) ?? false
-    if !there { return missing_diagnostics_info(paths, false) }
+    if !(std.sys.Fs.exists(paths.db_path) ?? false) { return info }
     let read = try {
         let db = obelisk.store.Db.open(paths.db_path)?
         defer db.close()
         db.diagnostics_info(paths)?
     }
-    match move read {
-        .Ok(info) => info
-        .Err(_) => missing_diagnostics_info(paths, true)
-    }
+    if move read is .Ok(known) { return known }
+    info.db_exists = true
+    info.db_bytes = obelisk.store.file_bytes(paths.db_path)
+    info.wal_bytes = obelisk.store.file_bytes("${paths.db_path}-wal")
+    info.stats.db_bytes = info.db_bytes
+    info.stats.wal_bytes = info.wal_bytes
+    info
 }
 
-priv fn diagnostics_info_json(info: obelisk.store.DiagnosticsInfo) -> str {
-    let compact = std.json.encode(info)
-    "${(try std.json.format_pretty(compact)).ok() ?? compact}\n"
-}
+priv fn diagnostics_info_json(info: obelisk.store.DiagnosticsInfo) -> str { "${pretty(std.json.encode(info))}\n" }
 
-priv fn elapsed_ns(from: u64, to: u64) -> u64 {
-    if to > from { to - from } else { 0 }
-}
+priv fn measure_report_json(r: MeasureReport) -> str { "${pretty(std.json.encode(r))}\n" }
 
-priv fn ns_to_ms_min(ns: u64) -> f64 {
-    std.num.max((ns + 500) / 1000, 1).to_f64() / 1000.0
-}
+priv fn ms_between(from: u64, to: u64) -> f64 { std.num.max((std.num.max(from, to) - from + 500) / 1000, 1).to_f64() / 1000.0 }
 
-priv fn bytes_to_mb(bytes: u64) -> f64 {
-    ((bytes.to_f64() * 1000.0 / 1048576.0) + 0.5).to_u64().to_f64() / 1000.0
-}
+priv fn megabytes(bytes: u64) -> f64 { (bytes.to_f64() * 1000.0 / 1048576.0 + 0.5).to_u64().to_f64() / 1000.0 }
 
-priv fn host_platform() -> str {
-    if std.os.target() is .MacOs { "macos" } else { "linux-headless" }
+priv fn host_platform() -> str { if std.os.target() is .MacOs { "macos" } else { "linux-headless" } }
+
+priv fn first_state(paths: obelisk.store.Paths) -> State needs { std.sys.Fs } {
+    State { db_path: paths.db_path.clone(), warning: paths.legacy_warning() ?? "", paths: paths.clone() }
 }
 
 priv fn collect_measure(paths: obelisk.store.Paths) -> MeasureReport needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock } {
-    let t0 = std.perf.now_ns()
+    let began = std.perf.now_ns()
     let live = LiveDb.empty()
     defer live.close()
     let opened = live_db_prime(mut live, paths.db_path).is_ok()
-    let t_db_open = std.perf.now_ns()
-    let state = State { db_path: paths.db_path.clone(), warning: paths.legacy_warning() ?? "", paths: paths.clone() }
+    let ready = std.perf.now_ns()
+    let state = first_state(paths)
     provide { ui.desktop.Host = ui.desktop.Host.Memory } {
         let cmds: ui.Cmds<Msg> = ui.Cmds.new()
-        if opened {
-            update_with_db(mut state, mut live, .Start, mut cmds)
-        } else {
-            update(mut state, .Start, mut cmds)
-        }
+        if opened { update_with_db(mut state, mut live, .Start, mut cmds) } else { update(mut state, .Start, mut cmds) }
     }
-    let t_query = std.perf.now_ns()
-    let t_end = std.perf.now_ns()
+    let ended = std.perf.now_ns()
     let mem = obelisk.store.task_memory_info()
-    let rss = if mem.rss_bytes > 0 { mem.rss_bytes } else { std.perf.rss_bytes() ?? 0 }
-    let footprint = if mem.footprint_bytes > 0 { mem.footprint_bytes } else { rss }
+    let resident = if mem.rss_bytes > 0 { mem.rss_bytes } else { std.perf.rss_bytes() ?? 0 }
+    let footprint = if mem.footprint_bytes > 0 { mem.footprint_bytes } else { resident }
     MeasureReport {
-        platform: host_platform(),
-        db_path: paths.db_path.clone(),
-        db_initialized: opened && state.ready,
-        session_count: state.stats.total_sessions,
-        memory_count: state.stats.active_memories,
-        db_open_ms: ns_to_ms_min(elapsed_ns(t0, t_db_open)),
-        initial_query_ms: ns_to_ms_min(elapsed_ns(t_db_open, t_query)),
-        loom_compile_ms: 0.0,
-        first_frame_ms: 0.0,
-        launch_to_first_frame_ms: ns_to_ms_min(elapsed_ns(t0, t_end)),
-        resident_memory_bytes: rss,
-        resident_memory_mb: bytes_to_mb(rss),
-        footprint_bytes: footprint,
-        footprint_mb: bytes_to_mb(footprint),
+        db_initialized: opened && state.ready
+        db_open_ms: ms_between(began, ready)
+        db_path: paths.db_path.clone()
+        first_frame_ms: 0.0
+        footprint_bytes: footprint
+        footprint_mb: megabytes(footprint)
+        initial_query_ms: ms_between(ready, ended)
+        launch_to_first_frame_ms: ms_between(began, ended)
+        loom_compile_ms: 0.0
+        memory_count: state.stats.active_memories
+        platform: host_platform()
+        resident_memory_bytes: resident
+        resident_memory_mb: megabytes(resident)
+        session_count: state.stats.total_sessions
     }
-}
-
-priv fn measure_report_json(r: MeasureReport) -> str {
-    let w = std.json.Writer.with_capacity(512)
-    w.begin_object()
-    w.field_bool("dbInitialized", r.db_initialized)
-    w.field_f64("dbOpenMs", r.db_open_ms)
-    w.field_str("dbPath", r.db_path)
-    w.field_f64("firstFrameMs", r.first_frame_ms)
-    w.field_u64("footprintBytes", r.footprint_bytes)
-    w.field_f64("footprintMB", r.footprint_mb)
-    w.field_f64("initialQueryMs", r.initial_query_ms)
-    w.field_f64("launchToFirstFrameMs", r.launch_to_first_frame_ms)
-    w.field_f64("loomCompileMs", r.loom_compile_ms)
-    w.field_u64("memoryCount", r.memory_count)
-    w.field_str("platform", r.platform)
-    w.field_u64("residentMemoryBytes", r.resident_memory_bytes)
-    w.field_f64("residentMemoryMB", r.resident_memory_mb)
-    w.field_u64("sessionCount", r.session_count)
-    w.end_object()
-    let compact = w.finish()
-    let pretty = (try std.json.format_pretty(compact)).ok() ?? compact
-    "$pretty\n"
 }
 
 priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
@@ -240,9 +171,10 @@ priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
     0
 }
 
-extern service Appearance {
+shareable extern service Appearance {
     @target(os: "macos") fn dark() -> u32 = "obelisk_dark"
     @target(os: "macos") fn watch() -> i32 = "obelisk_watch_look"
+    @target(os: "macos") fn wake() = "obelisk_wake"
 }
 
 fn system_dark() -> bool needs { Appearance } {
@@ -253,35 +185,57 @@ fn watch_system_look() -> i32 needs { Appearance } {
     if std.os.target() is .MacOs { Appearance.watch() } else { -1 }
 }
 
-priv fn show(mut state: State, mut live: LiveDb, mut watch: obelisk.store.IndexWatch) -> u8 needs { obelisk.store.Sqlite, std.os.KqueueSys, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, ui.WindowHost, ui.desktop.Host, Appearance, Shade } {
-    let job: Option<obelisk.store.BuildJob> = .None
+fn wake_window() needs { Appearance } {
+    if std.os.target() is .MacOs { Appearance.wake() }
+}
+
+fn State.ask(mut s: State, jobs: std.sync.Channel<Job>) { if s.next_job() is .Some(job) { let _ = jobs.try_send(move job) } }
+
+fn State.take(mut s: State, jobs: std.sync.Channel<Job>, move job: Job) {
+    let answer = move job
+    s.accept(mut answer)
+    let _ = jobs.try_send(move answer)
+}
+
+priv fn show(
+    mut state: State, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Job>, news: i32,
+) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, ui.WindowHost, ui.desktop.Host, Appearance, Shade } {
     let app = ui.app.Runner.open<ui.app.Main, Msg>()
     defer app.close()
     app.font(ui.FACE_USER, "/System/Library/Fonts/NewYork.ttf")
-    let fd = watch.fd()
-    let look_fd = watch_system_look()
     state.look = Look.of(system_dark())
+    let changes: i32 = -1
+    if (try answers.recv()) is .Ok(first) {
+        changes = first.changes
+        state.take(jobs, move first)
+    }
+    state.want = Want { files: true, memories: true, pragmas: true, ..state.want }
+    state.ask(jobs)
+    let build: Option<obelisk.store.BuildJob> = .None
     let shaded = false
     while app.next(
         mut state,
         { s, mut sh => {
             sh.window_with(ui.app.MAIN, "Obelisk", ui.app.WindowSpec { theme: hero.kit(s.look.theme), ..ui.app.WindowSpec.standard(1120.0, 760.0) })
-            if fd >= 0 && !s.due { sh.fd(fd, Msg.Changed) }
-            if look_fd >= 0 { sh.fd(look_fd, Msg.Look(true)) }
+            if changes >= 0 && !s.due { sh.fd(changes, Msg.Changed) }
+            if news >= 0 { sh.fd(news, Msg.Look(true)) } else if s.busy { sh.every("news", std.time.millis(POLL_MS), Msg.Look(true)) }
         } },
         { _id, s, mut v => draw(s, mut v) },
         { mut s, move msg, mut cmds => {
-            if msg is .Changed { let _ = watch.sync() }
-            let news = if msg is .Look(_) { Msg.Look(system_dark()) } else { msg }
-            update_with_db(mut s, mut live, move news, mut cmds)
+            let woken = msg is .Look(_)
+            s.handle(if woken { Msg.Look(system_dark()) } else { msg }, mut cmds)
+            while woken && answers.try_recv() is .Ok(job) { s.take(jobs, move job) }
+            s.ask(jobs)
         } },
     ) {
         if app.open_error_count() > 0 { break }
-        job = tend_build(mut state, move job)
+        build = tend_build(mut state, move build)
         let redraw = false
+        let late = false
         if app.find_slot(ui.app.MAIN) is .Some(slot) {
             let taken = app.take_slot(slot)
             if move taken is .Some(w) {
+                late = w.session.has_work()
                 redraw = state.settle(w.session.scene)
                 if !shaded {
                     shaded = true
@@ -290,12 +244,10 @@ priv fn show(mut state: State, mut live: LiveDb, mut watch: obelisk.store.IndexW
                 app.restore_slot(slot, move w)
             }
         }
-        if redraw {
-            app.invalidate(ui.app.MAIN)
-            app.wake_now()
-        }
+        if redraw { app.invalidate(ui.app.MAIN) }
+        if redraw || late { app.wake_now() }
     }
-    if move job is .Some(running) { running.leave() }
+    if move build is .Some(running) { running.leave() }
     if app.open_error_count() > 0 { 2 } else { 0 }
 }
 
@@ -303,8 +255,8 @@ pub fn main() -> u8 {
     provide { std.sys.Host, obelisk.store.Sqlite } {
         let cli = match parse_cli_args(std.os.args()) {
             .Ok(parsed) => parsed
-            .Err(err) => {
-                std.sys.Stdio.eprintln(err)
+            .Err(why) => {
+                std.sys.Stdio.eprintln(why)
                 return 2
             }
         }
@@ -312,28 +264,30 @@ pub fn main() -> u8 {
         if cli.mode is .Help { return write_stdout("$APP_USAGE\n") }
         let paths = match resolve_cli_paths(cli.db_path) {
             .Ok(resolved) => resolved
-            .Err(err) => {
-                std.sys.Stdio.eprintln(err)
+            .Err(why) => {
+                std.sys.Stdio.eprintln(why)
                 return 1
             }
         }
-        if cli.mode is .Diagnostics {
-            let info = load_diagnostics(paths)
-            return write_stdout(diagnostics_info_json(info))
-        }
-        if cli.mode is .Measure {
-            let report = collect_measure(paths)
-            return write_stdout(measure_report_json(report))
-        }
-        provide { std.os.KqueueSys, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, Appearance, Shade } {
-            let state = State { db_path: paths.db_path.clone(), warning: paths.legacy_warning() ?? "", paths: paths.clone() }
-            let live = LiveDb.empty()
-            defer live.close()
-            let watch = obelisk.store.IndexWatch.open(paths.db_path)
-            let start: ui.Cmds<Msg> = ui.Cmds.new()
-            update_with_db(mut state, mut live, .Start, mut start)
-            let status = show(mut state, mut live, mut watch)
-            watch.close()
+        if cli.mode is .Diagnostics { return write_stdout(diagnostics_info_json(load_diagnostics(paths))) }
+        if cli.mode is .Measure { return write_stdout(measure_report_json(collect_measure(paths))) }
+        provide { std.os.KqueueSys, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, Appearance, Shade } {
+            let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
+            let answers: std.sync.Channel<Job> = std.sync.Channel.new(0)
+            let news = watch_system_look()
+            let status: u8 = 0
+            scope {
+                let worker = fork { work(jobs, answers, paths.db_path) }
+                let state = first_state(paths)
+                let start: ui.Cmds<Msg> = ui.Cmds.new()
+                state.handle(.Start, mut start)
+                state.ask(jobs)
+                status = show(mut state, jobs, answers, news)
+                std.sync.Channel.close(jobs)
+                std.tasks.Task.join_ok(move worker)
+            }
+            std.sync.Channel.release(move jobs)
+            std.sync.Channel.release(move answers)
             status
         }
     }

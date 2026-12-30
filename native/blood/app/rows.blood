@@ -42,7 +42,7 @@ priv fn Row.guess(r: Row) -> f32 {
         .Foot => 8.0
         .Rule => 13.0
         .Head => 34.0
-        .Toggle => 30.0
+        .Toggle | .Step => 30.0
         .Line => wrapped_lines(r.text) * 17.0
         .Code => wrapped_lines(r.text) * 17.0 + 8.0
         _ => wrapped_lines(r.text) * 19.0 + 8.0

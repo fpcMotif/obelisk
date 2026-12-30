@@ -25,6 +25,7 @@ pub struct MemoryList {
     pub project: str = "",
     pub top: f32 = 0.0,
     pub picked: str = "",
+    pub place: u64 = 0,
     pub sheet: Sheet = Sheet {},
 }
 
@@ -44,10 +45,7 @@ pub fn body_source_label(source: obelisk.store.BodySource) -> str {
 }
 
 priv fn push_field(mut out: Vec<Row>, base: Row, label: str, value: str) {
-    if value.is_empty() { return }
-    let row = Row.make(base, .Field, value)
-    row.lead = label.clone()
-    out.push(move row)
+    if !value.is_empty() { out.push(Row { lead: label.clone(), ..Row.make(base, .Field, value) }) }
 }
 
 pub fn memory_rows(m: obelisk.store.Memory) -> Vec<Row> {
@@ -74,12 +72,14 @@ pub fn memory_rows(m: obelisk.store.Memory) -> Vec<Row> {
     out
 }
 
-pub fn MemoryList.at(l: MemoryList) -> Option<u64> { l.shown.find_index { i => l.all[i].id == l.picked } }
+pub fn MemoryList.at(l: MemoryList) -> Option<u64> { if l.shown.is_empty() { .None } else { .Some(l.place) } }
 
-pub fn MemoryList.current(l: MemoryList) -> Option<obelisk.store.Memory> {
+fn MemoryList.picked_view(l: MemoryList) -> Option<view obelisk.store.Memory> {
     let .Some(at) = l.at() else { return .None }
-    .Some(l.all[l.shown[at]].clone())
+    l.all.get_view(l.shown[at])
 }
+
+pub fn MemoryList.current(l: MemoryList) -> Option<obelisk.store.Memory> { if l.picked_view() is .Some(m) { .Some(m.to_owned()) } else { .None } }
 
 pub fn MemoryList.projects(l: MemoryList) -> Vec<Facet> {
     let out: Vec<Facet> = []
@@ -94,70 +94,69 @@ pub fn MemoryList.projects(l: MemoryList) -> Vec<Facet> {
 }
 
 priv fn MemoryList.pick(mut l: MemoryList, at: u64) {
-    if at >= l.shown.len() { return }
-    let m = l.all[l.shown[at]]
-    let rows = memory_rows(m)
-    if l.picked == m.id {
-        l.sheet.replace(move rows)
-        return
-    }
-    l.picked = m.id.clone()
-    l.sheet = Sheet { rows }
+    l.place = at
+    let id = if l.shown.get_view(at) is .Some(i) { l.all[i].id.clone() } else { "" }
+    if l.picked == id { return }
+    l.picked = move id
+    l.sheet.anchor = 0
+    l.sheet.within = 0.0
 }
 
-priv fn MemoryList.refilter(mut l: MemoryList) {
-    let shown: Vec<u64> = []
+fn MemoryList.refilter(mut l: MemoryList) {
+    l.shown.clear()
+    let place: u64 = 0
     for i in 0..l.all.len() {
         let m = l.all[i]
-        if m.is_archived() == l.archived && (l.project.is_empty() || or_text(m.project, "") == l.project) { shown.push(i) }
+        if m.is_archived() != l.archived || !(l.project.is_empty() || m.project is .Some(name) && name == l.project) { continue }
+        if m.id == l.picked { place = l.shown.len() }
+        l.shown.push(i)
     }
-    l.shown = move shown
-    if l.shown.is_empty() {
-        l.picked = ""
-        l.sheet = Sheet {}
-        return
-    }
-    l.pick(l.at() ?? 0)
+    l.pick(place)
 }
 
-pub fn MemoryList.load(mut l: MemoryList, db: obelisk.store.Db) needs { obelisk.store.Sqlite, std.sys.Fs } fails { obelisk.store.DbError } {
-    l.all = db.search_memories(l.text, true)?
-    l.refilter()
-}
-
-pub fn MemoryList.update(mut l: MemoryList, msg: MemoryMsg, mut cmds: ui.Cmds<Msg>) -> bool {
-    match msg {
+fn State.recall(mut s: State, move msg: MemoryMsg, mut cmds: ui.Cmds<Msg>) needs { ui.desktop.Host } {
+    match move msg {
         .Typed(text) => {
-            l.text = text.clone()
-            l.typed += 1
-            cmds.after(std.time.millis(TYPING_PAUSE_MS), Msg.Memory(.Search(l.typed)))
+            s.memories.text = move text
+            s.memories.typed += 1
+            cmds.after(std.time.millis(TYPING_PAUSE_MS), Msg.Memory(.Search(s.memories.typed)))
         }
         .Search(n) => {
-            if n != l.typed { return false }
-            l.top = 0.0
-            return true
+            if n != s.memories.typed { return }
+            s.memories.top = 0.0
+            s.want.memories = true
         }
         .Archived(on) => {
-            l.archived = on
-            l.project = ""
-            l.top = 0.0
-            l.refilter()
+            s.memories.archived = on
+            s.memories.project = ""
+            s.memories.top = 0.0
+            s.memories.refilter()
+            s.want.card = true
         }
         .Project(name) => {
-            l.project = name.clone()
-            l.top = 0.0
-            l.refilter()
+            s.memories.project = move name
+            s.memories.top = 0.0
+            s.memories.refilter()
+            s.want.card = true
         }
-        .Scroll { dy, view } => { l.top = std.num.clamp(l.top + dy, 0.0, max_top(l.shown.len(), view)) }
+        .Scroll { dy, view } => { s.memories.top = std.num.clamp(s.memories.top + dy, 0.0, max_top(s.memories.shown.len(), view)) }
         .Move { by, view } => {
-            if l.shown.is_empty() { return false }
-            let next = std.num.clamp((l.at() ?? 0).to_i64() + by, 0, l.shown.len().to_i64() - 1).to_u64()
-            l.top = follow(l.top, next, view)
-            l.pick(next)
+            let .Some(at) = s.memories.at() else { return }
+            let next = std.num.clamp(at.to_i64() + by, 0, s.memories.shown.len().to_i64() - 1).to_u64()
+            s.memories.top = follow(s.memories.top, next, view)
+            s.memories.pick(next)
+            s.want.card = true
         }
-        .Pick(at) => { l.pick(at) }
-        .Source => { return true }
-        .Reveal => {}
+        .Pick(at) => {
+            if at >= s.memories.shown.len() { return }
+            s.memories.pick(at)
+            s.want.card = true
+        }
+        .Source => {
+            let .Some(m) = s.memories.picked_view() else { return }
+            s.reach(.Memory { session: or_text(m.session_id, ""), uuid: or_text(m.message_start, "") })
+            s.to_sessions = true
+        }
+        .Reveal => { if s.memories.picked_view() is .Some(m) && m.path is .Some(path) { s.show_file(path) } }
     }
-    false
 }

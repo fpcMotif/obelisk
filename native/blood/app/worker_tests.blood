@@ -1,0 +1,439 @@
+namespace obelisk.app
+
+const VIEW: f32 = 620.0
+
+fn write_both(dir: std.r#test.TempDir) -> str needs { obelisk.store.Sqlite, std.sys.Fs } fails { obelisk.store.DbError, std.sys.IoError, std.Malformed } {
+    let path = write_memories(dir)?
+    obelisk.store.write_fixture(path, MANY)?
+    path
+}
+
+fn down() -> Msg { .Move { by: 1, view: VIEW } }
+
+fn far() -> Msg { .Scroll { dy: 31000.0, view: VIEW } }
+
+fn start(path: str, before: Vec<Msg>) -> State needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    let s = State { db_path: path.clone() }
+    send(mut s, .Start)
+    for msg in before { send(mut s, msg) }
+    s.stamp = ""
+    if !s.trail.is_empty() { s.trail[0].seen = "old" }
+    if s.selected is .Some(picked) {
+        let old = picked.clone()
+        old.title = .Some("old")
+        s.selected = .Some(move old)
+        s.header = s.selected.clone()
+    }
+    s
+}
+
+fn State.post(mut s: State, mut held: Vec<Job>, msg: Msg) needs { std.sys.Clock, ui.desktop.Host } {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    s.handle(msg.clone(), mut cmds)
+    if s.next_job() is .Some(job) && job.want != (Want {}) { held.push(move job) }
+}
+
+fn State.answer(mut s: State, mut live: LiveDb, mut held: Vec<Job>) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock } {
+    let job = held.remove(0) catch { std.NotFound { .. } => { return } }
+    live.run(mut job)
+    s.accept(mut job)
+    if s.next_job() is .Some(next) && next.want != (Want {}) { held.push(move next) }
+}
+
+fn State.finish(mut s: State, mut live: LiveDb, mut held: Vec<Job>) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock } {
+    while !held.is_empty() { s.answer(mut live, mut held) }
+}
+
+fn post_calmly(mut s: State, mut live: LiveDb, msg: Msg) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update_with_db(mut s, mut live, msg.clone(), mut cmds)
+}
+
+fn facts(row: Option<obelisk.store.Session>) -> str { if row is .Some(r) { "${r.id} '${r.title ?? ""}' ${r.message_count}" } else { "none" } }
+
+fn difference(a: State, b: State) -> str {
+    if b.busy || b.waiting || b.goal.is_some() || b.want != (Want {}) || !b.spent.is_empty() { return "something is still open" }
+    if a.tab != b.tab || a.ready != b.ready || a.due != b.due { return "tab" }
+    if a.error != b.error || a.notice != b.notice { return "notice '${a.notice}' '${b.notice}' or error '${a.error}' '${b.error}'" }
+    if a.text != b.text || a.source != b.source || a.project != b.project || a.quiet != b.quiet { return "filters" }
+    if a.page.total != b.page.total || a.top != b.top || a.cursor != b.cursor {
+        return "place in the list: ${a.page.total} ${a.top} ${a.cursor}, ${b.page.total} ${b.top} ${b.cursor}"
+    }
+    for ix in (a.top / ROW_H).to_u64()..std.num.min(((a.top + VIEW) / ROW_H).to_u64() + 1, a.page.total) {
+        let .Some(old) = a.row(ix) else { return "row $ix is missing" }
+        let .Some(new) = b.row(ix) else { return "row $ix is missing later" }
+        if old.id != new.id { return "row $ix" }
+    }
+    if a.selected != b.selected { return "selected session ${facts(a.selected)}, ${facts(b.selected)}" }
+    if a.header != b.header { return "header ${facts(a.header)}, ${facts(b.header)}" }
+    if a.hits != b.hits || a.hits_open != b.hits_open { return "hits" }
+    if a.sources != b.sources || a.projects != b.projects { return "facets" }
+    if a.trail.len() != b.trail.len() { return "depth ${a.trail.len()} ${b.trail.len()}" }
+    for i in 0..a.trail.len() {
+        let old = a.trail[i]
+        let new = b.trail[i]
+        if new.part || old.session != new.session || old.agent != new.agent || old.name != new.name || old.note != new.note { return "timeline $i" }
+        if old.items != new.items || old.mark != new.mark { return "items of timeline $i" }
+        if shape(old.sheet) != shape(new.sheet) { return "rows of timeline $i" }
+        if old.sheet.anchor != new.sheet.anchor || old.sheet.within != new.sheet.within {
+            return "place in timeline $i: ${old.sheet.anchor} ${old.sheet.within}, ${new.sheet.anchor} ${new.sheet.within}"
+        }
+    }
+    if shown_ids(a.memories) != shown_ids(b.memories) || a.memories.picked != b.memories.picked { return "memories" }
+    if a.memories.project != b.memories.project { return "project of the memories" }
+    if shape(a.memories.sheet) != shape(b.memories.sheet) { return "open memory" }
+    if a.config.files != b.config.files || a.config.marked != b.config.marked { return "files in the settings" }
+    if a.config.pragmas.is_some() != b.config.pragmas.is_some() { return "pragmas" }
+    ""
+}
+
+fn shape(sheet: Sheet) -> Vec<str> { sheet.rows.map { r => "${r.kind} ${r.open} ${r.lead} ${r.text} ${r.note}" } }
+
+fn check_burst(path: str, before: Vec<Msg>, burst: Vec<Msg>) needs { obelisk.store.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.desktop.Host } {
+    let first = start(path, before)
+    let live = LiveDb.empty()
+    defer live.close()
+    let calm = first.clone()
+    for msg in burst { post_calmly(mut calm, mut live, msg) }
+    for schedule in 0..1 << burst.len() {
+        let s = first.clone()
+        let held: Vec<Job> = []
+        for i in 0..burst.len() {
+            s.post(mut held, burst[i])
+            if schedule >> i & 1 == 1 { s.answer(mut live, mut held) }
+        }
+        s.finish(mut live, mut held)
+        let found = difference(calm, s)
+        if !found.is_empty() { std.sys.Stdio.eprintln("answers after $schedule: $found") }
+        assert found.is_empty()
+    }
+}
+
+test "a burst in the list ends like the same messages one by one, whenever the answers come" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        check_burst(path, [], [.Typed("n"), .Typed("needle"), .Search(1), .Search(2), .Tab(.Settings), .Tab(.Sessions)])
+        check_burst(path, [], [.Pick(0), .Pick(1), .Pick(4), .Pick(1), .ToggleHits, .Find])
+        check_burst(path, [], [down(), down(), .Open(1), down(), .Open(2), .Open(3)])
+        check_burst(path, [], [.Scroll { dy: 9000.0, view: VIEW }, .Scroll { dy: 9000.0, view: VIEW }, down(), .Scroll { dy: -400.0, view: VIEW }, .Open(1)])
+        let filters: Vec<Msg> = [.Source(.Only("codex")), .Project("obelisk"), .Quiet(true), .Quiet(false), .Source(.All), .Project("loom")]
+        check_burst(path, [far()], filters)
+        check_burst(path, [.Typed("needle"), .Search(1)], [.PickHit(0), .Pick(0), .PickHit(1), .Refresh, .ToggleHits])
+    }
+}
+
+test "a burst in an open session ends like the same messages one by one, whenever the answers come" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        let open = start(path, [.Pick(0)])
+        let edit = open.trail[0].sheet.rows.find_index { r => r.lead == "Edit" } ?? 0
+        let task = open.trail[0].sheet.rows.find_index { r => !r.agent.is_empty() } ?? 0
+        assert edit > 0 && task > 0
+        check_burst(path, [.Pick(0)], [.Toggle(edit), .Wheel(40.0), .Refresh, .Toggle(edit), .Wheel(-15.0), .Toggle(task)])
+        check_burst(path, [.Pick(1)], [.Wheel(700.0), .Changed, .Refresh, .Wheel(900.0), .Reload, .Page(1.0)])
+        check_burst(path, [.Pick(0)], [.Agent(task), .Back, .Agent(task), .Changed, .Refresh])
+        check_burst(path, [.Pick(0)], [.Agent(task), .Back, .Wheel(20.0), .Toggle(edit), .Refresh, .Pick(0)])
+        check_burst(path, [.Pick(0)], [.Refresh, .Agent(task)])
+    }
+}
+
+test "an action that overtakes another ends like the same messages one by one, whenever the answers come" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        check_burst(path, [.Typed("needle"), .Search(1)], [down(), .PickHit(0), .Open(1)])
+        check_burst(path, [.Typed("needle"), .Search(1)], [down(), .PickHit(1), .Open(1)])
+        check_burst(path, [.Typed("needle"), .Search(1)], [.Refresh, .PickHit(1), down(), .ToggleHits, .Open(1)])
+        check_burst(path, [.Pick(0)], [.Tab(.Sessions), .Reload, down(), .ToggleHits, .Open(1)])
+        check_burst(path, [.Tab(.Memories)], [.Memory(.Source), .Tab(.Settings), .Tab(.Memories)])
+        check_burst(path, [.Tab(.Memories)], [.Refresh, .Pick(1), .Memory(.Pick(1)), .Memory(.Source)])
+        check_burst(path, [.Tab(.Memories), .Memory(.Pick(1))], [down(), .Memory(.Source), .Open(1), .Memory(.Source)])
+        check_burst(path, [.Tab(.Memories)], [down(), .Memory(.Source), .Open(1)])
+        check_burst(path, [far()], [down(), far(), .Open(1)])
+        check_burst(path, [far()], [down(), .Quiet(true), .Open(1)])
+        check_burst(path, [far()], [.Tab(.Sessions), down(), .Quiet(true), .Open(1)])
+        check_burst(path, [far()], [.Tab(.Sessions), down(), .Typed("needle"), .Open(1), .Search(1)])
+    }
+}
+
+test "a burst between the tabs ends like the same messages one by one, whenever the answers come" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        check_burst(path, [.Tab(.Memories)], [.Memory(.Pick(1)), .Memory(.Move { by: 1, view: VIEW }), .Memory(.Pick(0)), .Refresh, .Memory(.Source)])
+        let filters: Vec<Msg> = [
+            .Memory(.Project("loom")), .Memory(.Archived(true)), .Memory(.Archived(false)),
+            .Memory(.Typed("LAST token")), .Memory(.Search(1)), .Tab(.Settings),
+        ]
+        check_burst(path, [.Tab(.Memories)], filters)
+        check_burst(path, [], [.Reload, .Pick(1), .Tab(.Memories), .Changed, .Refresh, .Config(.Protect)])
+    }
+}
+
+test "a late answer to an old question changes nothing" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        let live = LiveDb.empty()
+        defer live.close()
+        let held: Vec<Job> = []
+
+        let s = start(path, [.Pick(4)])
+        let kept = s.trail[0].session.clone()
+        s.post(mut held, .Pick(0))
+        s.post(mut held, .Pick(1))
+        s.answer(mut live, mut held)
+        assert s.trail.len() == 1 && s.trail[0].session == kept && s.header is .Some(shown) && shown.id == kept
+        assert s.selected is .Some(wanted) && wanted.id == "r2"
+        s.finish(mut live, mut held)
+        assert s.trail.len() == 1 && s.trail[0].session == "r2" && s.selected is .Some(last) && last.id == "r2"
+
+        s = start(path, [])
+        for msg in [Msg.Typed("needle"), Msg.Search(1), Msg.Typed(""), Msg.Search(2)] { s.post(mut held, msg) }
+        s.answer(mut live, mut held)
+        assert s.page.total == 1002 && s.hits.is_empty()
+        s.finish(mut live, mut held)
+        assert s.page.total == 1002 && s.hits.is_empty()
+
+        s = start(path, [.Pick(0)])
+        let task = s.trail[0].sheet.rows.find_index { r => !r.agent.is_empty() } ?? 0
+        s.post(mut held, .Agent(task))
+        s.post(mut held, .Back)
+        s.answer(mut live, mut held)
+        assert s.trail.len() == 1 && s.trail[0].agent.is_empty()
+        s.finish(mut live, mut held)
+        assert s.trail.len() == 1
+
+        s = start(path, [.Pick(0)])
+        s.page.rows[1].title = .Some("old")
+        s.post(mut held, .Refresh)
+        s.post(mut held, .Pick(1))
+        assert facts(s.selected) == "r2 'old' 400"
+        s.finish(mut live, mut held)
+        assert facts(s.selected) == "r2 'Long session' 400" && s.header == s.selected && s.trail[0].session == "r2"
+
+        s = start(path, [.Pick(0)])
+        for msg in [down(), Msg.Refresh, Msg.Open(1)] {
+            s.post(mut held, msg)
+            s.finish(mut live, mut held)
+        }
+        assert s.trail[0].session == "r2" && s.header == s.selected
+
+        s = start(path, [.Typed("haystack"), .Search(1)])
+        for msg in [down(), Msg.PickHit(0), Msg.Open(1)] {
+            s.post(mut held, msg)
+            s.finish(mut live, mut held)
+        }
+        assert s.trail.len() == 2 && s.trail[1].agent == "agent-1"
+    }
+}
+
+test "a first page becomes the whole session without moving what is on screen" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        let live = LiveDb.empty()
+        defer live.close()
+        for dy in [0.0f32, 333.0, 4321.0, 1000000.0] {
+            let s = start(path, [])
+            let held: Vec<Job> = []
+            s.post(mut held, .Pick(1))
+            s.answer(mut live, mut held)
+            assert s.trail[0].part && s.trail[0].items.len() == FIRST_MESSAGES.to_u64() && held.len() == 1
+            let w = ui.Scene.open<Msg>(4096, 1120.0, 760.0)
+            w.prefer(.Instant)
+            assert paint(mut s, mut w) > 0
+            for _ in 0..3 {
+                s.post(mut held, .Wheel(dy))
+                assert paint(mut s, mut w) > 0
+            }
+            let before: Vec<(str, f32)> = []
+            let seen = s.trail[0].sheet.shown(760.0)
+            for ix in seen.first..seen.end { if w.rect_of(pane().index(ix)) is .Some(r) { before.push((s.trail[0].sheet.rows[ix].text.clone(), r.y)) } }
+            assert before.len() > 5
+            s.finish(mut live, mut held)
+            assert !s.trail[0].part && s.trail[0].items.len() == 400
+            assert paint(mut s, mut w) > 0
+            for i in 0..before.len() {
+                let (text, y) = before[i].clone()
+                assert s.trail[0].sheet.rows[seen.first + i].text == text
+                assert w.rect_of(pane().index(seen.first + i)) is .Some(r) && r.y == y
+            }
+        }
+    }
+}
+
+test "a session that leaves the index stays open as far as it was read" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        let live = LiveDb.empty()
+        defer live.close()
+        let held: Vec<Job> = []
+        let s = start(path, [])
+        let late = s.clone()
+        s.post(mut held, .Pick(1))
+        s.answer(mut live, mut held)
+        assert s.trail[0].part && held.len() == 1
+        obelisk.store.write_fixture(path, "DELETE FROM messages WHERE session_id = 'r2'; DELETE FROM sessions WHERE id = 'r2';")?
+        s.finish(mut live, mut held)
+        assert !s.trail[0].part && s.trail[0].items.len() == 400
+        s.post(mut held, .Refresh)
+        s.finish(mut live, mut held)
+        assert s.page.total == 1001 && s.trail[0].items.len() == 400 && facts(s.header) == "r2 'Long session' 400"
+        late.post(mut held, .Pick(1))
+        late.finish(mut live, mut held)
+        assert !late.trail[0].part && late.trail[0].items.is_empty()
+    }
+}
+
+test "an arrow key to a session that leaves the list opens no other session" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        let s = start(path, [.Pick(0), down()])
+        assert s.trail[0].session == "r1" && facts(s.selected) == "r2 'old' 400"
+        obelisk.store.write_fixture(path, "DELETE FROM messages WHERE session_id = 'r2'; DELETE FROM sessions WHERE id = 'r2';")?
+        for msg in [Msg.Refresh, Msg.Open(1)] { send(mut s, msg) }
+        assert s.page.total == 1001 && s.trail[0].session == "r1" && s.header == s.selected
+    }
+}
+
+fn draw_as_the_runner(mut s: State, mut w: ui.Scene<Msg>) {
+    let sh = ui.Window.headless(.Dark)
+    w.invalidate()
+    let _ = s.settle(w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+fn empty_share(s: State, w: ui.Scene<Msg>) -> f32 {
+    let .Some(box) = w.rect_of(pane()) else { return 1.0 }
+    let .Some(last) = w.rect_of(pane().index(s.trail[0].sheet.rows.len() - 1)) else { return 1.0 }
+    (box.y + box.h - last.y - last.h) / box.h
+}
+
+test "the first drawing after a change is at its place" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        let s = start(path, [.Pick(0)])
+        let low = ui.Scene.open<Msg>(4096, 1120.0, 300.0)
+        low.prefer(.Instant)
+        let edit = s.trail[0].sheet.rows.find_index { r => r.lead == "Edit" } ?? 0
+        send(mut s, .Toggle(edit))
+        assert paint(mut s, mut low) > 0
+        send(mut s, .Wheel(100000.0))
+        assert paint(mut s, mut low) > 0
+        send(mut s, .Toggle(edit))
+        draw_as_the_runner(mut s, mut low)
+        assert empty_share(s, low).abs() < 0.02
+
+        let tall = ui.Scene.open<Msg>(4096, 1120.0, 760.0)
+        tall.prefer(.Instant)
+        assert paint(mut s, mut tall) > 0
+        send(mut s, .Typed("Line 399"))
+        send(mut s, .Search(1))
+        send(mut s, .PickHit(0))
+        assert s.trail[0].session == "r2" && s.trail[0].mark == .Some(399)
+        draw_as_the_runner(mut s, mut tall)
+        assert empty_share(s, tall) < 0.5
+    }
+}
+
+test "the header changes together with its messages" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        let live = LiveDb.empty()
+        defer live.close()
+        let held: Vec<Job> = []
+        let finder = ui.key("app").child("detail").child("top").child("title").child("reveal")
+        let s = start(path, [.Pick(0)])
+        let w = ui.Scene.open<Msg>(4096, 1120.0, 760.0)
+        w.prefer(.Instant)
+        assert paint(mut s, mut w) > 0 && w.rect_of(finder).is_some()
+        for msg in [Msg.Pick(1), down(), Msg.Pick(1)] {
+            s.post(mut held, msg)
+            assert s.selected is .Some(clicked) && clicked.id != "r1"
+            assert paint(mut s, mut w) > 0 && w.rect_of(finder).is_some() && s.trail[0].session == "r1"
+        }
+        s.finish(mut live, mut held)
+        assert paint(mut s, mut w) > 0 && w.rect_of(finder).is_none() && s.trail[0].session == "r2"
+    }
+}
+
+test "a second draw comes only when measured heights moved something" {
+    provide { std.sys.Host, obelisk.store.Sqlite, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        let s = start(path, [.Pick(1)])
+        let w = ui.Scene.open<Msg>(4096, 1120.0, 760.0)
+        w.prefer(.Instant)
+        assert paint(mut s, mut w) == 1
+        for _ in 0..20 {
+            send(mut s, .Wheel(90.0))
+            assert paint(mut s, mut w) == 1
+        }
+        send(mut s, .Typed("Line 251"))
+        send(mut s, .Search(1))
+        send(mut s, .PickHit(0))
+        let mark = s.trail[0].mark
+        assert mark.is_some()
+        assert paint(mut s, mut w) == 2
+        let span = s.trail[0].sheet.shown(760.0)
+        for ix in span.first..span.end {
+            let row = s.trail[0].sheet.rows[ix].clone()
+            if mark == .Some(row.item) { assert w.rect_of(pane().index(ix)) is .Some(r) && r.h == row.h }
+        }
+    }
+}
+
+test "the worker thread answers through its channels and stops when the window closes" {
+    provide { std.sys.Host, obelisk.store.Sqlite, std.os.KqueueSys, std.tasks.PoolTasks, Appearance, ui.desktop.Host = ui.desktop.Host.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("obelisk-blood")?
+        defer dir.close_quiet()
+        let path = write_both(dir)?
+        let burst: Vec<Msg> = [.Start, .Pick(0), .Tab(.Memories), .Pick(1), .Tab(.Sessions), .Pick(0), .Typed("needle"), .Search(1)]
+        let calm = State { db_path: path.clone() }
+        for msg in burst { send(mut calm, msg) }
+        let s = State { db_path: path.clone() }
+        let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
+        let answers: std.sync.Channel<Job> = std.sync.Channel.new(0)
+        scope {
+            let worker = fork { work(jobs, answers, path) }
+            for msg in burst {
+                let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+                s.handle(msg.clone(), mut cmds)
+                s.ask(jobs)
+                if msg is .Start && (try answers.recv()) is .Ok(first) {
+                    assert first.changes >= 0
+                    s.take(jobs, move first)
+                    s.ask(jobs)
+                }
+            }
+            while s.busy && (try answers.recv()) is .Ok(job) {
+                s.take(jobs, move job)
+                s.ask(jobs)
+            }
+            std.sync.Channel.close(jobs)
+            std.tasks.Task.join_ok(move worker)
+        }
+        assert answers.try_recv().is_err()
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move answers)
+        assert difference(calm, s) == ""
+    }
+}

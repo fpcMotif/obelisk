@@ -185,8 +185,8 @@ priv fn draw_crumb(mut v: ui.View<Msg>, k: Look, t: Timeline) {
 pub fn draw_detail(mut v: ui.View<Msg>, s: State) {
     let k: view Look = s.look
     let depth = s.trail.len()
-    if depth == 0 || s.selected.is_none() { return draw_none(mut v, k, .Fill, .MessageSquare, "Select a session") }
-    let .Some(row) = s.selected else { return }
+    if depth == 0 || s.header.is_none() { return draw_none(mut v, k, .Fill, .MessageSquare, "Select a session") }
+    let .Some(row) = s.header else { return }
     let title = or_text(row.title, "").trim().replace("\n", " ")
     let span = "${short_time(or_text(row.started_at, ""))} to ${short_time(or_text(row.ended_at, ""))}"
     let facts: Vec<str> = [or_text(row.project, ""), or_text(row.git_branch, ""), span, "${row.message_count} messages"]

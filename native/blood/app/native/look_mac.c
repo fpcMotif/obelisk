@@ -1,9 +1,14 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <string.h>
 #include <unistd.h>
 
+enum { WOKEN = 0, LOOK_CHANGED = 1 };
+
 static int look_pipe[2] = {-1, -1};
+
+static void tell(uint8_t byte) { (void)!write(look_pipe[1], &byte, 1); }
 
 static void look_changed(CFNotificationCenterRef center, void *observer, CFNotificationName name, const void *object, CFDictionaryRef info) {
     (void)center;
@@ -11,17 +16,23 @@ static void look_changed(CFNotificationCenterRef center, void *observer, CFNotif
     (void)name;
     (void)object;
     (void)info;
-    uint8_t one = 1;
-    (void)!write(look_pipe[1], &one, 1);
+    tell(LOOK_CHANGED);
 }
 
+void obelisk_wake(void) { tell(WOKEN); }
+
 uint32_t obelisk_dark(void) {
-    uint8_t sink[64];
-    while (look_pipe[0] >= 0 && read(look_pipe[0], sink, sizeof sink) > 0) {
+    static uint32_t known, dark;
+    uint8_t bytes[64];
+    ssize_t got;
+    while (look_pipe[0] >= 0 && (got = read(look_pipe[0], bytes, sizeof bytes)) > 0) {
+        if (memchr(bytes, LOOK_CHANGED, (size_t)got) != NULL) known = 0;
     }
+    if (known) return dark;
+    known = 1;
     CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
     CFPropertyListRef style = CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesCurrentApplication);
-    uint32_t dark = style != NULL && CFGetTypeID(style) == CFStringGetTypeID() && CFStringHasPrefix(style, CFSTR("Dark"));
+    dark = style != NULL && CFGetTypeID(style) == CFStringGetTypeID() && CFStringHasPrefix(style, CFSTR("Dark"));
     if (style != NULL) CFRelease(style);
     return dark;
 }
