@@ -79,7 +79,7 @@ by union so a sibling provider's accepted files remain accepted.
    session or source checkpoint. If a new shared checkpoint contract becomes
    necessary, explain it before adopting it.
 2. **Identity and watcher safety.** Add failing real-seam regressions for raw lookup
-   and restored tombstones under delimiter-bearing paths, plus merged Hermes /
+   and restored tombstones under delimiter-bearing paths, plus merged
    OpenCode watcher targets. Centralize codec; authenticate destructive metadata.
 3. **Decode and project.** Reject damaged legacy tool shapes without retracting
    last-good data. Decode native pre-split completed compaction and V2 lifecycle
@@ -182,8 +182,8 @@ and a failed forced child replay is forgotten after its parent commits and
 cascades the child's relationship away. Successful-cursor recovery generations
 alone do not prove which source inventory was previously observed.
 
-Use a provider-private observation cursor, following Hermes' existing recordless
-IndexUnit convention (`sessionId: ''`). It stores source identity/schema/stamp,
+Use a provider-private observation cursor, as a recordless IndexUnit
+(`sessionId: ''`). It stores source identity/schema/stamp,
 metadata inventory digest, observation revision, and pending per-session replay or
 reconciliation requirements. It asserts **observed**, never **completed**. Session
 cursors independently acknowledge required revisions only after successful persist.
@@ -289,7 +289,7 @@ was not merged; final verification applies to this PR's code and the recorded ba
 ### Merge preparation against current main
 
 Main advanced to `63b041e3cf9e613d7e00ea6eb5b1734a7785d1d4` (#238/#239).
-The merge preserves both the DeepSeek atomic publication/retention/replay-required
+The merge preserves both the atomic publication/retention/replay-required
 contract and OpenCode's recordless-control/prerequisite contract. Prerequisites
 are checked per item inside the existing atomic batch transaction. Only a batch
 containing transcript units schedules canonical replay; source-control cursors

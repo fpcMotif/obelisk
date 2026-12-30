@@ -59,8 +59,7 @@ Two properties of the actual source set decide the shape of the fix:
    decodes it once. Neither backend decides where a frame ends; the scanned range does, and
    only a native failure is reported as `frame at byte N failed validation` — a read error
    or an exception from the consumer propagates unchanged. `decode(source, frames)` stays as it
-   is, for its callers (DeepSeek's checkpoint decoder, `tests/deepseek-tree.test.mjs`,
-   `scripts/context-window-ab-eval.mjs`).
+   is, the whole-buffer form of the upstream port.
 2. **The structural scanner becomes one state machine with two drivers.**
    `scanZstdFrames(buffer)` drives it over a buffer, `scanZstdFile(path)` over read windows
    from a file descriptor. Both must accept and reject identically, because the scanner
@@ -76,10 +75,8 @@ Two properties of the actual source set decide the shape of the fix:
    decoded to its end, so validation is unchanged.
 4. **`readCodexLines()`** keeps its name and its `.jsonl.zst` boundary. Its compressed
    branch calls `readZstdLines`; its plaintext branch keeps `readLines()`, whose `false`
-   still ends the read. No cross-provider dispatcher is introduced: DeepSeek's
-   `.jsonl.zstd` checkpoints hash committed frame bytes (`deepseek.ts:1140-1144`,
-   `:1164-1173`; ADR 0011) and Pi hashes raw file bytes (`pi.ts:472-477`), so outside Codex
-   the requirement is bytes, not lines.
+   still ends the read. No cross-provider dispatcher is introduced: Pi
+   hashes raw file bytes (`pi.ts:472-477`), so it needs bytes, not lines.
 5. **`readCodexRolloutInfo(path)` replaces `readCodexGuardianThreadInfo()`.** One pass
    returns `{ meta, guardian }`: `meta` is the first `session_meta` payload, `guardian`
    comes from the existing classifier, which keeps its own `metaRecord` and its own stop
@@ -182,7 +179,7 @@ Two properties of the actual source set decide the shape of the fix:
   future sync has to keep them beside the ported functions.
 - **Rejected:** head-only decode (changes the rejection table above); async streams (sync
   indexer and adapter contracts); keeping `readFileSync` and freeing earlier (the peak has
-  already happened); a shared cross-provider line reader (DeepSeek and Pi need bytes).
+  already happened); a shared cross-provider line reader (Pi needs bytes).
 
 **Verification.**
 
@@ -234,7 +231,6 @@ Two properties of the actual source set decide the shape of the fix:
 - Same-workload before/after for discover, and for a full parse of the largest archive with
   the extra decode stated: wall time, peak RSS, unit classification, cache conditions.
 
-**Out of scope.** Other providers' whole-file reads (kimi, copilot, minimax, pi,
-antigravity-cli, and DeepSeek's header and checkpoint hashing) are listed in #341. Each
-carries its own correctness constraint, such as raw-byte hashing or tree checkpoints, so
-none of them is served by this reader. Record staging in Codex and OpenCode stays.
+**Out of scope.** Other providers' whole-file reads (pi and antigravity-cli) are listed in
+#341. Each carries its own correctness constraint, such as raw-byte hashing, so neither is
+served by this reader. Record staging in Codex and OpenCode stays.

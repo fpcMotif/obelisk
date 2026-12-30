@@ -15,7 +15,7 @@ authoritative regardless of how indexing was sliced.
 
 - A provider that stores a value (codex) wins. The query layer never
   overwrites or re-derives over a stored value.
-- When the stored value is null (deepseek), `subagents()` and `context()`
+- When the stored value is null (OpenCode), `subagents()` and `context()`
   derive it at query time as `SUM(input_tokens + output_tokens)` over the
   subagent's sidechain messages. The derivation is null only when no
   usage-bearing message exists; a legitimate zero stays zero. Derivation is a presentation-layer null-fill,
