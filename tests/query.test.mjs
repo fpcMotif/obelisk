@@ -704,7 +704,7 @@ test('memories requires English query terms', () => {
   const api = createQueryApi(db);
 
   assert.throws(
-    () => api.memories({ query: '记忆层', limit: 5 }),
+    () => api.memories({ query: '\u{8bb0}\u{5fc6}', limit: 5 }),
     /memories\(\) query must use English terms/,
   );
 
@@ -764,8 +764,8 @@ test('sessions resolves raw provider native ids to canonical ids', () => {
   const rawAntigravity = '88888888-8888-4888-8888-888888888888';
   const rawAntigravityCli = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const rawNativeAntigravity = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-  // Canonical ids in each provider's own shape: pi/omp/deepseek/kiro namespace by
-  // project, kimi/codex prefix the native id, claude keeps the bare uuid.
+  // Canonical ids in each provider's own shape: pi/omp namespace by
+  // project, codex prefixes the native id, claude keeps the bare uuid.
   const piHeader = (cwd) => ({ type: 'session', id: rawPi, cwd });
   const canonicalPiA = piFamilySessionId(piHeader('/Users/me/a'), 'pi');
   const canonicalPiB = piFamilySessionId(piHeader('/Users/me/b'), 'pi');
@@ -859,10 +859,9 @@ test('sessions resolves raw provider native ids to canonical ids', () => {
 
 test('every provider embeds the native session id verbatim in its canonical id', () => {
   // Fragment resolution in sessions() depends on this: a native id is only
-  // findable while it appears verbatim inside the canonical id. pi-family,
-  // deepseek, copilot, hermes, kiro, and opencode encode native ids with
-  // encodeURIComponent, which preserves this UUID-shaped fixture and Hermes's
-  // timestamp-shaped lookup fixture above. URL-unsafe native ids need explicit coverage.
+  // findable while it appears verbatim inside the canonical id. pi-family
+  // and opencode encode native ids with encodeURIComponent, which preserves
+  // this UUID-shaped fixture. URL-unsafe native ids need explicit coverage.
   const native = '99999999-9999-4999-8999-999999999999';
   const piHeader = { type: 'session', id: native, cwd: '/Users/me/obelisk' };
   const canonical = {
@@ -1158,7 +1157,7 @@ test('remember requires English summaries', () => {
     () => api.remember({
       path: '.obelisk/memories/decision.md',
       session_id: 'sid-1',
-      summary: '决策：记忆摘要必须使用英文。',
+      summary: '\u{8bb0}\u{5fc6}',
     }),
     /remember\(\) summary must be written in English/,
   );

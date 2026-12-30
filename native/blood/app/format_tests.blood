@@ -8,7 +8,7 @@ test "timestamps read as RFC 3339, SQLite text, dates and epoch numbers" {
     assert epoch_seconds("2026-12-17") == .Some(1797465600)
     assert epoch_seconds("1797508800000") == .Some(1797508800)
     assert epoch_seconds("").is_none() && epoch_seconds("not a time").is_none()
-    assert epoch_seconds("日本語日本語日本語").is_none() && epoch_seconds("2026-12-17T12:00:0日").is_none()
+    assert epoch_seconds("€€€€€€€€€").is_none() && epoch_seconds("2026-12-17T12:00:0€").is_none()
 }
 
 test "ages and age colors follow the session list" {
@@ -25,7 +25,7 @@ test "ages and age colors follow the session list" {
 
 test "short times survive text that is not a timestamp" {
     assert short_time("2026-12-17T12:34:56Z") == "2026-12-17 12:34"
-    assert short_time("2026-12-修复修复修复") == "2026-12-修复修复修复"
+    assert short_time("2026-12-€€€€€€") == "2026-12-€€€€€€"
     assert short_time(" ") == "—"
 }
 
@@ -34,8 +34,8 @@ test "a long snippet keeps its first match visible" {
     assert line.len() == 3 && line[1].hit && line[1].text == "needle"
     assert line[0].text.starts_with("…") && line[0].text.ends_with("ten ") && line[0].text.str_width() <= 10
     assert line[2].text.ends_with("…")
-    let cjk = snippet_line("修复索引会话修复索引会话修复索引会话 «索引» 修复", 30)
-    assert cjk[1].hit && cjk[1].text == "索引"
+    let wide = snippet_line("🔧📁💬🔧📁💬🔧📁💬🔧📁💬🔧📁💬🔧📁💬 «📁💬» 🔧", 30)
+    assert wide[1].hit && wide[1].text == "📁💬"
 }
 
 test "snippet marks become highlighted segments on one line" {
@@ -81,12 +81,12 @@ test "snippet segments and head_of preserve UTF-8 boundaries and multi-hit offse
         Segment { text: "two", hit: true },
         Segment { text: " gamma", hit: false },
     ]
-    assert snippet_segments("前缀 «命中一» 中间 «命中二» 后缀") == [
-        Segment { text: "前缀 ", hit: false },
-        Segment { text: "命中一", hit: true },
-        Segment { text: " 中间 ", hit: false },
-        Segment { text: "命中二", hit: true },
-        Segment { text: " 后缀", hit: false },
+    assert snippet_segments("début «été» où «naïf» là") == [
+        Segment { text: "début ", hit: false },
+        Segment { text: "été", hit: true },
+        Segment { text: " où ", hit: false },
+        Segment { text: "naïf", hit: true },
+        Segment { text: " là", hit: false },
     ]
     assert head_of("aé🙂b", 0) == ""
     assert head_of("aé🙂b", 1) == "a"

@@ -13,7 +13,7 @@ const appRoot = join(here, '..');
 
 const CODEX_SESSION_ID = 'codex:worktree:thread-42';
 const UUID_SESSION_ID = '550e8400-e29b-41d4-a716-446655440000';
-const DEEPSEEK_SESSION_ID = 'deepseek:chat%20session:9';
+const ENCODED_SESSION_ID = 'opencode:chat%20session:9';
 const UNTITLED_SESSION_ID = 'pi:untitled-session-001';
 const RAW_HTML_CODE_ID = 'codex:raw-html-code-1';
 const UPPERCASE_RAW_HTML_CODE_ID = 'codex:uppercase-raw-code-1';
@@ -56,12 +56,12 @@ const sessionsById = new Map([
     message_count: 1,
     git_branch: 'main',
   }],
-  [DEEPSEEK_SESSION_ID, {
-    id: DEEPSEEK_SESSION_ID,
-    title: 'DeepSeek Encoded Session',
+  [ENCODED_SESSION_ID, {
+    id: ENCODED_SESSION_ID,
+    title: 'Encoded OpenCode Session',
     project: '-Users-dev-obelisk',
     project_path: '/Users/dev/obelisk',
-    source: 'deepseek',
+    source: 'opencode',
     started_at: '2026-07-16T03:00:00.000Z',
     ended_at: '2026-07-16T03:15:00.000Z',
     message_count: 1,
@@ -127,7 +127,7 @@ const sessionsById = new Map([
 const primaryMarkdown = [
   `Follow-up from \`${CODEX_SESSION_ID}\` and \`${UUID_SESSION_ID}\`.`,
   '',
-  `Also inspect \`${DEEPSEEK_SESSION_ID}\` and untitled \`${UNTITLED_SESSION_ID}\`.`,
+  `Also inspect \`${ENCODED_SESSION_ID}\` and untitled \`${UNTITLED_SESSION_ID}\`.`,
   '',
   `Raw HTML <code>${RAW_HTML_CODE_ID}</code> inline.`,
   '',
@@ -562,7 +562,7 @@ async function run() {
   assert(byId.get(CODEX_SESSION_ID)?.text === 'Codex Investigation Title', 'codex session shows title');
   assert(byId.get(CODEX_SESSION_ID)?.titleAttr === CODEX_SESSION_ID, 'codex button exposes exact ID in title');
   assert(byId.get(UUID_SESSION_ID)?.text === 'Plain UUID Session Title', 'UUID session shows title');
-  assert(byId.get(DEEPSEEK_SESSION_ID)?.text === 'DeepSeek Encoded Session', 'deepseek percent-encoded ID shows title');
+  assert(byId.get(ENCODED_SESSION_ID)?.text === 'Encoded OpenCode Session', 'opencode percent-encoded ID shows title');
   assert(byId.get(UNTITLED_SESSION_ID)?.text === UNTITLED_SESSION_ID, 'untitled session falls back to full ID');
   assert(byId.get(UNTITLED_SESSION_ID)?.titleAttr === UNTITLED_SESSION_ID, 'untitled button exposes full ID in title');
   assert(byId.get(RAW_HTML_CODE_ID)?.text === 'Raw HTML Code Session', 'raw HTML <code> in paragraph resolves and shows title');
@@ -630,12 +630,12 @@ async function run() {
   await waitFor(win.webContents, `document.querySelector('.markdown-body button.session-link')`, 'restored rendered view');
   const navCountBeforeSessionClick = navigatedAway.length;
   await win.webContents.executeJavaScript(
-    `document.querySelector(${JSON.stringify(`.markdown-body button.session-link[data-session-id="${DEEPSEEK_SESSION_ID}"]`)}).click()`,
+    `document.querySelector(${JSON.stringify(`.markdown-body button.session-link[data-session-id="${ENCODED_SESSION_ID}"]`)}).click()`,
     true,
   );
   await waitFor(
     win.webContents,
-    `window.location.hash.startsWith('#/sessions/') && document.querySelector('.session-title')?.textContent.includes('DeepSeek Encoded Session')`,
+    `window.location.hash.startsWith('#/sessions/') && document.querySelector('.session-title')?.textContent.includes('Encoded OpenCode Session')`,
     'navigation to SessionDetail',
   );
   assert(navigatedAway.length === navCountBeforeSessionClick, 'in-app navigation triggers zero will-navigate events');

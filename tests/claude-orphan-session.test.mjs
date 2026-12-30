@@ -178,7 +178,7 @@ test('title backfill fills blanks only, truncates, and skips message-less sessio
   insertMessage.run('m-wrap-1', 'wrapped', '2026-08-31T00:00:03Z', '<command-name>/clear</command-name>');
   insertMessage.run(
     'm-wrap-2', 'wrapped', '2026-08-31T00:00:04Z',
-    '<user_info>\nPlatform: darwin\n</user_info>\n实现歌房增量报表',
+    '<user_info>\nPlatform: darwin\n</user_info>\nBuild the incremental room report',
   );
 
   // Nothing but plumbing: stay untitled rather than invent a name.
@@ -194,7 +194,7 @@ test('title backfill fills blanks only, truncates, and skips message-less sessio
   assert.equal(title('blank-title'), 'first real line');
   assert.equal(title('long-title').length, 80);
   assert.equal(title('long-title').endsWith('…'), true);
-  assert.equal(title('wrapped'), '实现歌房增量报表');
+  assert.equal(title('wrapped'), 'Build the incremental room report');
   assert.equal(title('all-plumbing'), null);
   assert.equal(title('no-messages'), null);
 

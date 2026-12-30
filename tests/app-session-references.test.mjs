@@ -187,7 +187,7 @@ test('collectSessionReferenceCandidatesFromRoot collects linkable code, excludes
     'div',
     el('h1', el('code', '  codex:head-1  ')),
     el('ul', el('li', el('strong', el('code', '550e8400-e29b-41d4-a716-446655440000')))),
-    el('blockquote', el('code', 'deepseek:chat%20session')),
+    el('blockquote', el('code', 'opencode:chat%20session')),
     el('table', el('tr', el('td', el('code', 'pi:row-1')), el('td', el('code', 'codex:head-1')))),
     el('p', el('code', ''), el('code', '   '), el('code', 'has\nnewline'), el('code', maxLen), el('code', tooLong)),
     el('pre', el('code', 'inside-pre')),
@@ -200,7 +200,7 @@ test('collectSessionReferenceCandidatesFromRoot collects linkable code, excludes
   assert.deepEqual(collectSessionReferenceCandidatesFromRoot(root), [
     'codex:head-1',
     '550e8400-e29b-41d4-a716-446655440000',
-    'deepseek:chat%20session',
+    'opencode:chat%20session',
     'pi:row-1',
     maxLen,
   ]);
@@ -283,7 +283,7 @@ test('db:resolveSessionReferences resolves across all providers, untitled sessio
     const insert = db.prepare('INSERT INTO sessions (id, title, source) VALUES (?, ?, ?)');
     insert.run('codex:abc', 'Codex session title', 'codex');
     insert.run('550e8400-e29b-41d4-a716-446655440000', 'Claude UUID session', 'claude');
-    insert.run('deepseek:with%20space', null, 'deepseek');
+    insert.run('opencode:with%20space', null, 'opencode');
     insert.run('pi:blank-title', '   ', 'pi');
     for (let i = 0; i < 250; i++) {
       insert.run(`batch-session-${i}`, `Batch ${i}`, i % 2 === 0 ? 'codex' : 'claude');
@@ -299,7 +299,7 @@ test('db:resolveSessionReferences resolves across all providers, untitled sessio
       '  codex:abc  ',
       'codex:abc',
       '550e8400-e29b-41d4-a716-446655440000',
-      'deepseek:with%20space',
+      'opencode:with%20space',
       'pi:blank-title',
       'unknown-session',
     ]);
@@ -308,7 +308,7 @@ test('db:resolveSessionReferences resolves across all providers, untitled sessio
       new Map([
         ['codex:abc', 'Codex session title'],
         ['550e8400-e29b-41d4-a716-446655440000', 'Claude UUID session'],
-        ['deepseek:with%20space', null],
+        ['opencode:with%20space', null],
         ['pi:blank-title', '   '],
       ]),
     );

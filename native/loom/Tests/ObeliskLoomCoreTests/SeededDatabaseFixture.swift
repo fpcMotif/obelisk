@@ -350,7 +350,7 @@ enum SeededDatabaseFixture {
         // 1c & 1d. Timestamp tie-breaking pair at COALESCE(ended_at, started_at) = '2026-12-17T08:00:00.000Z'
         try writer.run(insertSessionSQL, [
             .text("sess-tie-a"),
-            .text("Kimi workflow session A"),
+            .text("OMP workflow session A"),
             .text("beta-engine"),
             .text(projectBetaDir.path),
             .text("2026-12-17T08:00:00.000Z"),
@@ -358,8 +358,8 @@ enum SeededDatabaseFixture {
             .text("main"),
             .text("2.1.0"),
             .int(2),
-            .text("/mock/kimi/sess-tie-a.jsonl"),
-            .text("kimi"),
+            .text("/mock/omp/sess-tie-a.jsonl"),
+            .text("omp"),
             .null,
         ])
 

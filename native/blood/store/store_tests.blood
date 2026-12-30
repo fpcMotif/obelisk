@@ -115,7 +115,7 @@ test "message search marks the snippet, recovers from FTS syntax and falls back 
 
 test "safe FTS queries quote at most twelve words in any script" {
     assert safe_fts_query("err:404 NOT", " ") == "\"err\" \"404\" \"NOT\""
-    assert safe_fts_query("修复-索引", " OR ") == "\"修复\" OR \"索引\""
+    assert safe_fts_query("λύση-δείκτης", " OR ") == "\"λύση\" OR \"δείκτης\""
     assert safe_fts_query("a b c d e f g h i j k l m n", " ").split(" ").len() == 12
     assert safe_fts_query("***", " ") == ""
 }

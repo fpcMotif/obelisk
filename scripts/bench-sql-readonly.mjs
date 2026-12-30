@@ -67,7 +67,7 @@ function makeDb() {
   const insertMessage = db.prepare('INSERT INTO messages VALUES (?,?,?,?,?,?,?,?)');
   for (let i = 0; i < 1000; i += 1) {
     insertMessage.run(`u${i}`, `s${i % 100}`, `message ${i % 50} body with realistic text content`,
-      'user', `2026-08-01T00:00:${String(i % 60).padStart(2, '0')}Z`, 0, 'visible', 'kimi');
+      'user', `2026-08-01T00:00:${String(i % 60).padStart(2, '0')}Z`, 0, 'visible', 'omp');
   }
   db.exec("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')");
   return db;

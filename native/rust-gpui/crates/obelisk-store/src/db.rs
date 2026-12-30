@@ -1597,8 +1597,8 @@ mod tests {
             "\"err\" \"404\" \"foo\" \"bar\" \"baz\""
         );
         assert_eq!(
-            ObeliskReadStore::build_safe_fts_query("café naïve 東京", " OR "),
-            "\"café\" OR \"naïve\" OR \"東京\""
+            ObeliskReadStore::build_safe_fts_query("café naïve Ωμέγα", " OR "),
+            "\"café\" OR \"naïve\" OR \"Ωμέγα\""
         );
         let thirteen = "t1 t2 t3 t4 t5 t6 t7 t8 t9 t10 t11 t12 t13";
         let built = ObeliskReadStore::build_safe_fts_query(thirteen, " ");
