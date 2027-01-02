@@ -1,48 +1,83 @@
-use coffee::*;
-use obelisk_store::{SessionSummary, TimelineItem, TimelineItemKind};
+// Copyright (C) 2026 tommy0103 and contributors.
+// SPDX-License-Identifier: AGPL-3.0-only
 
+use coffee::{Cx, Node, View, col, pt, rgb, row, spacer};
+
+use crate::sessions_view::SESSION_H;
 use crate::theme::{
-    ACCENT, ACCENT_SOFT_BG, BG_APP, BG_CARD, BG_HOVER, BG_PANEL, BG_SELECTED, BORDER_HAIRLINE,
-    FG_MUTED, FG_PRIMARY, FG_SUBTLE, WARNING_BG, WARNING_FG, format_relative_age,
-    format_timestamp_short, obelisk_age_color,
+    BG_APP, BG_PANEL, BORDER_HAIRLINE, DIFF_DEL_BG, DIFF_DEL_FG, FG_SUBTLE, WARNING_BG, WARNING_FG,
 };
+use crate::ui::{action_button, label, pill};
 use crate::viewer::{Tab, Viewer};
-
-const SESSION_H: f32 = 52.0;
-const ITEM_H: f32 = 64.0;
 
 impl View for Viewer {
     fn render(&mut self, cx: &mut Cx) -> Node {
+        let win = cx.window_size();
         let top = (cx.scroll_offset("sessions").y.max(0.0) / SESSION_H) as usize;
-        let shown = (cx.window_size().h / SESSION_H) as usize + 2;
+        let shown = (win.h / SESSION_H) as usize + 2;
         self.show_rows(top, top + shown);
+
+        if self.tab == Tab::Sessions {
+            if !self.active_items().is_empty() {
+                self.last_timeline_scroll_y = cx.scroll_offset("timeline").y.max(0.0);
+            } else {
+                self.last_timeline_scroll_y = 0.0;
+            }
+            let pane_w = (win.w - 370.0).max(320.0);
+            self.ensure_timeline_heights(pane_w);
+            if !self.active_items().is_empty() {
+                if let Some(ix) = self.pending_scroll_to_item.take() {
+                    let y: f32 = (0..ix).map(|i| self.timeline_row_height(i)).sum();
+                    self.pending_scroll_y = None;
+                    self.last_timeline_scroll_y = y;
+                    cx.scroll_to("timeline", pt(0.0, y), false);
+                } else if let Some(y) = self.pending_scroll_y.take() {
+                    let target = y.max(0.0);
+                    self.last_timeline_scroll_y = target;
+                    cx.scroll_to("timeline", pt(0.0, target), false);
+                }
+            } else {
+                self.pending_scroll_to_item = None;
+                self.pending_scroll_y = None;
+            }
+        }
+
         let body = match self.tab {
             Tab::Sessions => row()
                 .grow()
                 .min_h(0)
-                .child(self.sidebar())
-                .child(self.timeline()),
-            Tab::Memories => pending("memories", "Memories are not ported yet"),
-            Tab::Settings => pending("settings", "Settings are not ported yet"),
+                .child(self.render_sessions_sidebar())
+                .child(self.render_timeline_pane()),
+            Tab::Memories => self.render_memories_tab(),
+            Tab::Settings => self.render_settings_tab(),
         };
-        col()
+
+        let mut root = col()
             .size_full()
             .bg(rgb(BG_APP))
             .on_key("cmd-1", |v: &mut Viewer, _, _| v.tab = Tab::Sessions)
             .on_key("cmd-2", |v: &mut Viewer, _, _| v.tab = Tab::Memories)
             .on_key("cmd-3", |v: &mut Viewer, _, _| v.tab = Tab::Settings)
-            .on_key("cmd-r", |v: &mut Viewer, _, _| v.refresh())
+            .on_key("cmd-r", |v: &mut Viewer, _, _| {
+                v.refresh();
+                v.status_notice = Some("Refreshed read-only SQLite WAL snapshot".into());
+            })
             .on_key("cmd-f", |v: &mut Viewer, _, cx| {
                 v.tab = Tab::Sessions;
                 cx.focus("sessions-search");
             })
             .on_key("escape", |v: &mut Viewer, _, cx| {
-                v.back();
-                cx.blur();
+                v.back(cx);
             })
-            .child(self.chrome())
-            .when(self.error.is_some(), |n| n.child(self.error_banner()))
-            .child(body)
+            .child(self.chrome());
+
+        if let Some(warning) = self.legacy_warning.as_deref() {
+            root = root.child(self.legacy_warning_banner(warning));
+        }
+        if let Some(message) = self.error.as_deref() {
+            root = root.child(self.error_banner(message));
+        }
+        root.child(body)
     }
 }
 
@@ -72,246 +107,34 @@ impl Viewer {
             )
     }
 
-    fn error_banner(&self) -> Node {
-        let message = self.error.as_deref().unwrap_or_default();
+    fn legacy_warning_banner(&self, message: &str) -> Node {
         row()
-            .key("error")
+            .key("legacy-warning")
             .shrink(0.0)
+            .w_full()
             .px(14)
             .py(6)
             .bg(rgb(WARNING_BG))
-            .child(label(message, 11.0, WARNING_FG))
-    }
-
-    fn sidebar(&self) -> Node {
-        let side = col()
-            .w(370)
-            .h_full()
-            .shrink(0.0)
-            .bg(rgb(BG_PANEL))
-            .border_r(1, rgb(BORDER_HAIRLINE))
-            .child(self.filters());
-        if !self.has_store() {
-            return side.child(pending(
-                "no-database",
-                "No index yet. Run `obelisk --build` to create it.",
-            ));
-        }
-        if self.total == 0 {
-            return side.child(pending("no-sessions", "No sessions match."));
-        }
-        side.child(
-            list(self.total)
-                .key("sessions")
-                .grow()
-                .indicators()
-                .item_height(SESSION_H)
-                .item(|v: &Viewer, i| match v.session(i) {
-                    Some(session) => v.session_row(session),
-                    None => row().h(SESSION_H),
-                }),
-        )
-    }
-
-    fn filters(&self) -> Node {
-        let normal = format!("Normal ({})", self.stats.titled_sessions);
-        let quiet = format!("Quiet ({})", self.stats.quiet_sessions);
-        col()
-            .shrink(0.0)
-            .p(10)
-            .gap(8)
             .border_b(1, rgb(BORDER_HAIRLINE))
-            .child(
-                input(&self.query)
-                    .key("sessions-search")
-                    .label("Search sessions")
-                    .placeholder("Search sessions (⌘F)")
-                    .h(28)
-                    .px(8)
-                    .py(6)
-                    .rounded(6)
-                    .size(12)
-                    .color(rgb(FG_PRIMARY))
-                    .bg(rgb(BG_CARD))
-                    .border(1, rgb(BORDER_HAIRLINE))
-                    .on_change(|v: &mut Viewer, e, _| v.find(e.text)),
-            )
-            .child(
-                row()
-                    .gap(4)
-                    .items_center()
-                    .child(
-                        pill("normal-sessions", &normal, !self.quiet)
-                            .on_click(|v: &mut Viewer, _, _| v.set_quiet(false)),
-                    )
-                    .child(
-                        pill("quiet-sessions", &quiet, self.quiet)
-                            .on_click(|v: &mut Viewer, _, _| v.set_quiet(true)),
-                    )
-                    .child(spacer())
-                    .child(
-                        label(format!("{} shown", self.total), 11.0, FG_SUBTLE).key("shown-count"),
-                    ),
-            )
+            .child(label(message, 11.5, WARNING_FG).grow().min_w(0))
     }
 
-    fn session_row(&self, session: &SessionSummary) -> Node {
-        let id = session.id.clone();
-        let when = session.effective_timestamp();
-        let selected = self.selected.as_deref() == Some(id.as_str());
-        let about = format!(
-            "{} · {} · {} messages",
-            session.source,
-            session.project.as_deref().unwrap_or("no project"),
-            session.message_count
-        );
+    fn error_banner(&self, message: &str) -> Node {
         row()
-            .key(format!("session-{id}"))
-            .ax(Role::Row)
-            .ax_selected(selected)
-            .label(title(session))
-            .h(SESSION_H)
+            .key("error")
+            .shrink(0.0)
             .w_full()
-            .pr(10)
-            .gap(9)
+            .px(14)
+            .py(6)
+            .gap(10)
             .items_center()
-            .cursor(Cursor::Pointer)
+            .justify_between()
+            .bg(rgb(DIFF_DEL_BG))
             .border_b(1, rgb(BORDER_HAIRLINE))
-            .when(selected, |n| n.bg(rgb(BG_SELECTED)))
-            .hover(|n| n.bg(rgb(BG_HOVER)))
-            .on_click(move |v: &mut Viewer, _, cx| {
-                v.select(&id);
-                cx.scroll_to("timeline", pt(0.0, 0.0), false);
-            })
-            .child(col().w(3).h_full().shrink(0.0).bg(obelisk_age_color(when)))
+            .child(label(message, 11.5, DIFF_DEL_FG).grow().min_w(0))
             .child(
-                col()
-                    .grow()
-                    .min_w(0)
-                    .gap(3)
-                    .child(label(title(session), 12.0, FG_PRIMARY).truncate())
-                    .child(label(about, 10.5, FG_MUTED).truncate()),
-            )
-            .child(label(format_relative_age(when), 10.5, FG_SUBTLE).shrink(0.0))
-    }
-
-    fn timeline(&self) -> Node {
-        let Some((detail, session)) = self
-            .detail
-            .as_ref()
-            .and_then(|detail| Some((detail, detail.session.as_ref()?)))
-        else {
-            return pending("no-selection", "Choose a session to read it.");
-        };
-        let about = format!(
-            "{} · {} · {}",
-            session.source,
-            session.git_branch.as_deref().unwrap_or("no branch"),
-            format_timestamp_short(session.started_at.as_deref())
-        );
-        col()
-            .key("session-detail")
-            .grow()
-            .min_w(0)
-            .h_full()
-            .child(
-                col()
-                    .shrink(0.0)
-                    .p(14)
-                    .gap(4)
-                    .border_b(1, rgb(BORDER_HAIRLINE))
-                    .child(
-                        label(title(session), 15.0, FG_PRIMARY)
-                            .bold()
-                            .truncate()
-                            .key("detail-title"),
-                    )
-                    .child(label(about, 11.0, FG_MUTED).key("detail-about")),
-            )
-            .child(
-                list(detail.items.len())
-                    .key("timeline")
-                    .grow()
-                    .indicators()
-                    .item_height(ITEM_H)
-                    .item(|v: &Viewer, i| {
-                        let item = v.detail.as_ref().and_then(|d| d.items.get(i));
-                        item.map_or_else(|| row().h(ITEM_H), timeline_row)
-                    }),
+                action_button("dismiss-error-banner", "Dismiss", false)
+                    .on_click(|v: &mut Viewer, _, _| v.error = None),
             )
     }
-}
-
-fn timeline_row(item: &TimelineItem) -> Node {
-    let kind = match item.kind {
-        TimelineItemKind::Message => item.message.msg_type.as_deref().unwrap_or("message"),
-        TimelineItemKind::Thinking => "thinking",
-        TimelineItemKind::Meta => "meta",
-        TimelineItemKind::Skill => "skill",
-        TimelineItemKind::Workflow { .. } => "workflow",
-        TimelineItemKind::WorkflowTools { .. } => "workflow tools",
-    };
-    let body = item
-        .message
-        .text
-        .as_deref()
-        .or(item.message.thinking.as_deref())
-        .unwrap_or_default();
-    let preview: String = body.chars().take(400).collect();
-    col()
-        .key(format!("item-{}", item.key))
-        .h(ITEM_H)
-        .w_full()
-        .px(14)
-        .py(8)
-        .gap(3)
-        .clip()
-        .border_b(1, rgb(BORDER_HAIRLINE))
-        .child(label(kind, 10.5, ACCENT))
-        .child(label(preview.replace('\n', " "), 12.0, FG_PRIMARY).lines(2))
-}
-
-fn title(session: &SessionSummary) -> &str {
-    session
-        .title
-        .as_deref()
-        .filter(|title| !title.is_empty())
-        .unwrap_or("Untitled session")
-}
-
-fn label(value: impl std::fmt::Display, size: f32, color: u32) -> Node {
-    text(value).size(size).color(rgb(color))
-}
-
-fn pending(key: &str, message: &str) -> Node {
-    col()
-        .key(key)
-        .label(message)
-        .grow()
-        .h_full()
-        .p(20)
-        .items_center()
-        .justify_center()
-        .child(label(message, 12.0, FG_SUBTLE))
-}
-
-fn pill(key: &str, name: &str, selected: bool) -> Node {
-    row()
-        .key(key)
-        .ax(Role::Button)
-        .ax_selected(selected)
-        .label(name)
-        .h(24)
-        .px(10)
-        .rounded(5)
-        .items_center()
-        .cursor(Cursor::Pointer)
-        .bg(rgb(if selected { ACCENT_SOFT_BG } else { BG_CARD }))
-        .border(1, rgb(if selected { ACCENT } else { BORDER_HAIRLINE }))
-        .hover(move |n| n.border(1, rgb(if selected { ACCENT } else { FG_SUBTLE })))
-        .child(label(
-            name,
-            11.0,
-            if selected { FG_PRIMARY } else { FG_MUTED },
-        ))
 }

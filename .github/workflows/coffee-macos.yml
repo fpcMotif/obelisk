@@ -15,6 +15,10 @@ on:
       - 'native/rust-gpui/crates/obelisk-store/**'
       - 'packages/core/src/schema.sql'
 
+concurrency:
+  group: coffee-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -47,6 +51,8 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
 
       - name: Run the parity cases
+        env:
+          PARITY_STRICT: '1'
         run: cargo test --locked
 
       - name: Build the release binary and run the smoke check
@@ -56,11 +62,28 @@ jobs:
           ./target/release/obelisk-coffee --smoke-check
           stat -f '%z bytes' target/release/obelisk-coffee
 
-      - name: Fail while anything is still to port
-        if: inputs.strict
-        env:
-          PARITY_STRICT: '1'
-        run: cargo test --locked --test parity
+      - name: Run the GUI benchmark
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          db="$RUNNER_TEMP/bench.sqlite"
+          python3 native/coffee/bench/seed-db.py "$db"
+          ./native/coffee/target/release/obelisk-coffee --smoke-check --db "$db"
+          binary=native/coffee/target/release/obelisk-coffee
+          LAUNCHES=5 ACTIONS=50 native/coffee/bench/gui.sh coffee "$binary" "$binary" --db "$db" | tee native/coffee/gui-bench.json
+          {
+            echo '### Coffee GUI bench'
+            echo '```json'
+            cat native/coffee/gui-bench.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coffee-gui-bench
+          path: native/coffee/gui-bench.json
+          if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
         if: always()
