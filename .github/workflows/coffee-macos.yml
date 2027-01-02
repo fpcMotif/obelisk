@@ -1,0 +1,70 @@
+name: Coffee Native Viewer
+
+on:
+  workflow_dispatch:
+    inputs:
+      strict:
+        description: Fail while any parity item is still to port
+        type: boolean
+        default: false
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/coffee-macos.yml'
+      - 'native/coffee/**'
+      - 'native/rust-gpui/crates/obelisk-store/**'
+      - 'packages/core/src/schema.sql'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-macos:
+    name: macOS arm64 (Metal, FSEvents, system SQLite)
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      PARITY_SHOTS: ${{ github.workspace }}/native/coffee/shots
+    defaults:
+      run:
+        working-directory: native/coffee
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/coffee -> target
+
+      - name: Check formatting and lints
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run the parity cases
+        run: cargo test --locked
+
+      - name: Build the release binary and run the smoke check
+        run: |
+          set -euo pipefail
+          cargo build --locked --release
+          ./target/release/obelisk-coffee --smoke-check
+          stat -f '%z bytes' target/release/obelisk-coffee
+
+      - name: Fail while anything is still to port
+        if: inputs.strict
+        env:
+          PARITY_STRICT: '1'
+        run: cargo test --locked --test parity
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coffee-parity-shots
+          path: native/coffee/shots
+          if-no-files-found: warn
